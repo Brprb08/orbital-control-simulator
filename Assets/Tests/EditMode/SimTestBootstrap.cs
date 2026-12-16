@@ -284,6 +284,9 @@ public static class SimTestBootstrap
         if (type == typeof(string))
             return name;
 
+        if (typeof(ScriptableObject).IsAssignableFrom(type))
+            return type.IsAbstract ? null : ScriptableObject.CreateInstance(type);
+
         if (type.IsClass && type.GetConstructor(Type.EmptyTypes) != null)
             return Activator.CreateInstance(type, true);
 
@@ -562,7 +565,18 @@ public sealed class SimTestRig : IDisposable
 
     public void Dispose()
     {
+        // ScriptableObjects do not belong to the GameObject hierarchy.
+        var generatedAssets = new HashSet<ScriptableObject>();
+        if (UIRefs != null)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var field in typeof(UIReferences).GetFields(flags))
+                if (field.GetValue(UIRefs) is ScriptableObject asset)
+                    generatedAssets.Add(asset);
+        }
         if (Root != null)
             UnityEngine.Object.DestroyImmediate(Root);
+        foreach (var asset in generatedAssets)
+            if (asset != null) UnityEngine.Object.DestroyImmediate(asset);
     }
 }

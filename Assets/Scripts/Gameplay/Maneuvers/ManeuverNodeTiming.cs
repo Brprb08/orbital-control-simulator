@@ -24,38 +24,40 @@ public static class ManeuverNodeTiming
         return true;
     }
 
-    public static float ResolveFutureBurnTime(float burnTime, float simulationTime, float orbitalPeriod)
+    public static double ResolveFutureBurnTime(double burnTime, double simulationTime, float orbitalPeriod)
     {
-        if (!CanWrap(orbitalPeriod) || !float.IsFinite(burnTime) || !float.IsFinite(simulationTime))
+        if (!CanWrap(orbitalPeriod) || !double.IsFinite(burnTime) || !double.IsFinite(simulationTime))
             return burnTime;
 
-        float timeToNode = burnTime - simulationTime;
+        double timeToNode = burnTime - simulationTime;
         if (timeToNode > 0f)
             return burnTime;
 
-        float wrappedTimeToNode = WrapTimeToNode(timeToNode, orbitalPeriod);
-        if (Mathf.Approximately(wrappedTimeToNode, 0f))
+        double wrappedTimeToNode = WrapTimeToNode(timeToNode, orbitalPeriod);
+        // A node exactly at the current phase belongs to the next orbit when rescheduled.
+        if (System.Math.Abs(wrappedTimeToNode) <= 1e-10)
             wrappedTimeToNode = orbitalPeriod;
 
         return simulationTime + wrappedTimeToNode;
     }
 
-    public static float GetTimeToNode(float burnTime, float simulationTime, float orbitalPeriod)
+    public static double GetTimeToNode(double burnTime, double simulationTime, float orbitalPeriod)
     {
-        if (!float.IsFinite(burnTime) || !float.IsFinite(simulationTime))
+        if (!double.IsFinite(burnTime) || !double.IsFinite(simulationTime))
             return float.NaN;
 
-        float timeToNode = burnTime - simulationTime;
+        double timeToNode = burnTime - simulationTime;
         if (timeToNode >= 0f || !CanWrap(orbitalPeriod))
             return timeToNode;
 
         return WrapTimeToNode(timeToNode, orbitalPeriod);
     }
 
-    private static float WrapTimeToNode(float timeToNode, float orbitalPeriod)
+    private static double WrapTimeToNode(double timeToNode, float orbitalPeriod)
     {
-        float wrapped = Mathf.Repeat(timeToNode, orbitalPeriod);
-        return Mathf.Approximately(wrapped, orbitalPeriod) ? 0f : wrapped;
+        double wrapped = timeToNode % orbitalPeriod;
+        if (wrapped < 0) wrapped += orbitalPeriod;
+        return System.Math.Abs(wrapped - orbitalPeriod) <= 1e-10 ? 0f : wrapped;
     }
 
     private static bool CanWrap(float orbitalPeriod)

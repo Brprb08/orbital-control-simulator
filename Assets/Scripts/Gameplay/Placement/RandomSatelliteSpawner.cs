@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -31,14 +30,12 @@ public class RandomSatelliteSpawner : MonoBehaviour
     [SerializeField] private int maxRetries = 8; // attempts per satellite
 
     private ICameraTracker cameraTracker;
-    private SimContext ctx;
 
     /// <summary>
     /// Injects the sim context and caches core references.
     /// </summary>
     public void Initialize(SimContext ctx)
     {
-        this.ctx = ctx;
         cameraTracker = ctx.CameraTracker;
         placementManager = ctx.ObjectPlacementManager;
     }
@@ -176,7 +173,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
         double earthRadiusMeters = placementManager.EarthRadiusMeters;
         double metersPerUnit = placementManager.MetersPerUnit;
 
-        for (int r = 0; r < maxRetries; r++)
+        for (int attempt = 0; attempt < maxRetries; attempt++)
         {
             float mass = UnityEngine.Random.Range(massRangeKg.x, massRangeKg.y);
 
@@ -189,28 +186,31 @@ public class RandomSatelliteSpawner : MonoBehaviour
 
             float apogeeAltKm = UnityEngine.Random.Range(minApogeeAllowedKm, maxApogeeAllowedKm);
 
-            double rp = earthRadiusMeters + perigeeAltKm * (double)SimulationUnits.MetersPerKilometer;
-            double ra = earthRadiusMeters + apogeeAltKm * (double)SimulationUnits.MetersPerKilometer;
+            double perigeeRadiusMeters = earthRadiusMeters + perigeeAltKm * (double)SimulationUnits.MetersPerKilometer;
+            double apogeeRadiusMeters = earthRadiusMeters + apogeeAltKm * (double)SimulationUnits.MetersPerKilometer;
 
-            double a = 0.5 * (rp + ra);
-            double e = (ra - rp) / (ra + rp);
+            // Ellipse endpoints give a = (rp + ra)/2 and e = (ra - rp)/(ra + rp).
+            double semiMajorAxisMeters = 0.5 * (perigeeRadiusMeters + apogeeRadiusMeters);
+            double eccentricity = (apogeeRadiusMeters - perigeeRadiusMeters) / (apogeeRadiusMeters + perigeeRadiusMeters);
 
-            e = Mathf.Clamp((float)e, eccentricityRange.x, eccentricityRange.y);
+            eccentricity = Mathf.Clamp((float)eccentricity, eccentricityRange.x, eccentricityRange.y);
 
-            float incDeg = UnityEngine.Random.Range(0f, 180f);
+            float inclinationDeg = UnityEngine.Random.Range(0f, 180f);
             float raanDeg = UnityEngine.Random.Range(0f, 360f);
-            float argpDeg = UnityEngine.Random.Range(0f, 360f);
-            float truDeg = UnityEngine.Random.Range(0f, 360f);
+            float argumentOfPerigeeDeg = UnityEngine.Random.Range(0f, 360f);
+            float trueAnomalyDeg = UnityEngine.Random.Range(0f, 360f);
 
             try
             {
-                var (rEci, vEci) = KeplerUtils.FromElements(a, e, incDeg, raanDeg, argpDeg, truDeg, mu);
+                var (positionEci, velocityEci) = KeplerUtils.FromElements(
+                    semiMajorAxisMeters, eccentricity, inclinationDeg, raanDeg,
+                    argumentOfPerigeeDeg, trueAnomalyDeg, mu);
 
-                if (rEci.magnitude <= earthRadiusMeters * SimulationLimits.OrbitClearanceRadiusMultiplier)
+                if (positionEci.magnitude <= earthRadiusMeters * SimulationLimits.OrbitClearanceRadiusMultiplier)
                     continue;
 
-                var pos = FrameUtils.EciToUnity(rEci, metersPerUnit);
-                var vel = FrameUtils.VelEciToUnity(vEci, metersPerUnit);
+                var pos = FrameUtils.EciToUnity(positionEci, metersPerUnit);
+                var vel = FrameUtils.VelEciToUnity(velocityEci, metersPerUnit);
 
                 string name = $"Rand Sat {satelliteSpawner.NextSatelliteIndex}";
                 if (name.Length > 15)

@@ -2,16 +2,7 @@ using UnityEngine;
 
 public static class ManeuverBurnMath
 {
-    public static bool IsBurnActiveForStep(ManeuverNode node, NBody targetBody, int simulationStep)
-    {
-        return node != null &&
-               node.isFinalized &&
-               node.targetBody == targetBody &&
-               simulationStep >= node.burnStartStep &&
-               simulationStep < node.burnStartStep + node.burnStepCount;
-    }
-
-    public static bool IsBurnActiveAtTime(ManeuverNode node, NBody targetBody, float simulationTime)
+    public static bool IsBurnActiveAtTime(ManeuverNode node, NBody targetBody, double simulationTime)
     {
         return node != null &&
                node.isFinalized &&
@@ -29,10 +20,10 @@ public static class ManeuverBurnMath
                startTime < GetBurnEndTime(node);
     }
 
-    public static float GetBurnEndTime(ManeuverNode node)
+    public static double GetBurnEndTime(ManeuverNode node)
     {
         return node != null
-            ? node.burnTime + Mathf.Max(0f, node.duration)
+            ? node.burnTime + System.Math.Max(0, node.duration)
             : 0f;
     }
 
@@ -76,10 +67,20 @@ public static class ManeuverBurnMath
             : AttitudeMath.ComputeBurnDirection(burnType, worldPos, worldVel, center,
                 ref vCache, ref hCache);
 
+        if (!float.IsFinite(burnDir.x) || !float.IsFinite(burnDir.y) || !float.IsFinite(burnDir.z) ||
+            !float.IsFinite(burnDir.sqrMagnitude))
+            return false;
+
+        if (usesVectorDirection && burnDir.sqrMagnitude < 1e-8f)
+            return false;
+
         if (burnDir.sqrMagnitude < 1e-8f)
             burnDir = worldVel.sqrMagnitude > 1e-8f ? worldVel.normalized : Vector3.forward;
         else
             burnDir.Normalize();
+
+        if (!float.IsFinite(burnDir.x) || !float.IsFinite(burnDir.y) || !float.IsFinite(burnDir.z))
+            return false;
 
         thrustForce = burnDir * scaledMagnitude;
         return true;

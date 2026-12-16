@@ -23,67 +23,70 @@ public static class KeplerPropagator
         if (Math.Abs(deltaTime) < 1e-9)
             return true;
 
-        double r0 = math.length(position);
-        double v0Sq = math.lengthsq(velocity);
-        if (!(r0 > Small) || !(v0Sq > Small))
+        double initialRadius = math.length(position);
+        double initialSpeedSquared = math.lengthsq(velocity);
+        if (!(initialRadius > Small) || !(initialSpeedSquared > Small))
             return false;
 
         double sqrtMu = Math.Sqrt(mu);
-        double radialVelocity0 = math.dot(position, velocity) / r0;
-        double alpha = 2.0 / r0 - v0Sq / mu;
-        double chi = InitialUniversalAnomaly(alpha, sqrtMu, deltaTime, r0, radialVelocity0);
+        double radialVelocity0 = math.dot(position, velocity) / initialRadius;
+        // Reciprocal semi-major axis; negative values describe hyperbolic motion.
+        double alpha = 2.0 / initialRadius - initialSpeedSquared / mu;
+        double universalAnomaly = InitialUniversalAnomaly(alpha, sqrtMu, deltaTime, initialRadius, radialVelocity0);
 
-        if (!IsFinite(chi))
+        if (!IsFinite(universalAnomaly))
             return false;
 
+        // Newton correction solves the universal-variable time-of-flight equation.
         for (int i = 0; i < MaxIterations; i++)
         {
-            double z = alpha * chi * chi;
+            double z = alpha * universalAnomaly * universalAnomaly;
             double c = StumpffC(z);
             double s = StumpffS(z);
 
-            double f =
-                r0 * radialVelocity0 / sqrtMu * chi * chi * c +
-                (1.0 - alpha * r0) * chi * chi * chi * s +
-                r0 * chi -
+            double timeResidual =
+                initialRadius * radialVelocity0 / sqrtMu * universalAnomaly * universalAnomaly * c +
+                (1.0 - alpha * initialRadius) * universalAnomaly * universalAnomaly * universalAnomaly * s +
+                initialRadius * universalAnomaly -
                 sqrtMu * deltaTime;
 
-            double df =
-                r0 * radialVelocity0 / sqrtMu * chi * (1.0 - z * s) +
-                (1.0 - alpha * r0) * chi * chi * c +
-                r0;
+            double timeDerivative =
+                initialRadius * radialVelocity0 / sqrtMu * universalAnomaly * (1.0 - z * s) +
+                (1.0 - alpha * initialRadius) * universalAnomaly * universalAnomaly * c +
+                initialRadius;
 
-            if (Math.Abs(df) < Small)
+            if (Math.Abs(timeDerivative) < Small)
                 return false;
 
-            double correction = f / df;
-            chi -= correction;
+            double correction = timeResidual / timeDerivative;
+            universalAnomaly -= correction;
 
             if (Math.Abs(correction) < 1e-9)
                 break;
         }
 
-        double finalZ = alpha * chi * chi;
+        double finalZ = alpha * universalAnomaly * universalAnomaly;
         double finalC = StumpffC(finalZ);
         double finalS = StumpffS(finalZ);
 
-        double lagrangeF = 1.0 - chi * chi / r0 * finalC;
-        double lagrangeG = deltaTime - chi * chi * chi * finalS / sqrtMu;
-        double3 r = lagrangeF * position + lagrangeG * velocity;
-        double rMag = math.length(r);
+        // Lagrange coefficients map the initial state onto the propagated state.
+        double lagrangeF = 1.0 - universalAnomaly * universalAnomaly / initialRadius * finalC;
+        double lagrangeG = deltaTime - universalAnomaly * universalAnomaly * universalAnomaly * finalS / sqrtMu;
+        double3 finalPosition = lagrangeF * position + lagrangeG * velocity;
+        double finalRadius = math.length(finalPosition);
 
-        if (!(rMag > Small))
+        if (!(finalRadius > Small))
             return false;
 
-        double lagrangeFDot = sqrtMu / (rMag * r0) * (alpha * chi * chi * chi * finalS - chi);
-        double lagrangeGDot = 1.0 - chi * chi / rMag * finalC;
-        double3 v = lagrangeFDot * position + lagrangeGDot * velocity;
+        double lagrangeFDot = sqrtMu / (finalRadius * initialRadius) * (alpha * universalAnomaly * universalAnomaly * universalAnomaly * finalS - universalAnomaly);
+        double lagrangeGDot = 1.0 - universalAnomaly * universalAnomaly / finalRadius * finalC;
+        double3 finalVelocity = lagrangeFDot * position + lagrangeGDot * velocity;
 
-        if (!IsFinite(r) || !IsFinite(v))
+        if (!IsFinite(finalPosition) || !IsFinite(finalVelocity))
             return false;
 
-        propagatedPosition = r;
-        propagatedVelocity = v;
+        propagatedPosition = finalPosition;
+        propagatedVelocity = finalVelocity;
         return true;
     }
 
@@ -91,13 +94,13 @@ public static class KeplerPropagator
         double alpha,
         double sqrtMu,
         double deltaTime,
-        double r0,
+        double initialRadius,
         double radialVelocity0)
     {
         if (Math.Abs(alpha) > 1e-8)
             return sqrtMu * Math.Abs(alpha) * deltaTime;
 
-        double denom = r0 * Math.Max(1e-8, Math.Abs(radialVelocity0));
+        double denom = initialRadius * Math.Max(1e-8, Math.Abs(radialVelocity0));
         return sqrtMu * deltaTime / denom;
     }
 
@@ -115,6 +118,7 @@ public static class KeplerPropagator
             return (Math.Cosh(sqrtNegZ) - 1.0) / -z;
         }
 
+        // Series near zero avoids cancellation in the trigonometric form.
         return 0.5 - z / 24.0 + z * z / 720.0 - z * z * z / 40320.0;
     }
 
@@ -132,6 +136,7 @@ public static class KeplerPropagator
             return (Math.Sinh(sqrtNegZ) - sqrtNegZ) / (sqrtNegZ * sqrtNegZ * sqrtNegZ);
         }
 
+        // Series near zero avoids cancellation in the trigonometric form.
         return 1.0 / 6.0 - z / 120.0 + z * z / 5040.0 - z * z * z / 362880.0;
     }
 

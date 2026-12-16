@@ -3,30 +3,30 @@ using System;
 using Unity.Mathematics;
 
 /// <summary>
-/// Computes orbital parameters from position/velocity relative to a central body.
+/// Computes orbital parameters from position/velocity relative to semiMajorAxis central body.
 /// Uses energy + angular momentum formulations for better stability near e ≈ 1,
 /// and tries to fail quietly when inputs aren’t usable.
 /// </summary>
 public static class OrbitalCalculations
 {
-    private const double R_MIN = 1.0;
-    private const double V_MIN = 1e-12;
-    private const double H_MIN = 1e-12;
-    private const double ECC_TINY = 5e-6;
-    private const double ECC_CIRC = 1e-6;
-    private const double TWO_PI = 2.0 * Math.PI;
+    private const double MinimumRadiusUnits = 1.0;
+    private const double MinimumSpeedUnits = 1e-12;
+    private const double MinimumAngularMomentum = 1e-12;
+    private const double SmallEccentricity = 5e-6;
+    private const double CircularEccentricity = 1e-6;
+    private const double TwoPi = 2.0 * Math.PI;
 
-    private static double Clamp(double v, double min, double max) =>
-        v < min ? min : (v > max ? max : v);
+    private static double Clamp(double value, double min, double max) =>
+        value < min ? min : (value > max ? max : value);
 
     /// <summary>
     /// Calculates classical orbital parameters (supports closed and open orbits).
     /// </summary>
     public static OrbitalParameters CalculateOrbitalParameters(
-     double centralMass,
-     double3 centerPos,
-     double3 pos,
-     double3 vel)
+        double centralMass,
+        double3 centerPos,
+        double3 pos,
+        double3 vel)
     {
         var result = new OrbitalParameters(false);
 
@@ -34,61 +34,64 @@ public static class OrbitalCalculations
         if (!(mu > 0.0))
             return result;
 
-        double3 r = pos - centerPos;
-        double3 v = vel;
+        double3 relativePosition = pos - centerPos;
+        double3 relativeVelocity = vel;
 
-        double r2 = math.lengthsq(r);
-        double v2 = math.lengthsq(v);
+        double radiusSquared = math.lengthsq(relativePosition);
+        double speedSquared = math.lengthsq(relativeVelocity);
 
-        if (r2 < R_MIN * R_MIN || v2 < V_MIN * V_MIN)
+        if (radiusSquared < MinimumRadiusUnits * MinimumRadiusUnits || speedSquared < MinimumSpeedUnits * MinimumSpeedUnits)
         {
             return result;
         }
 
-        double3 h = new double3(
-            r.y * v.z - r.z * v.y,
-            r.z * v.x - r.x * v.z,
-            r.x * v.y - r.y * v.x
+        double3 angularMomentum = new double3(
+            relativePosition.y * relativeVelocity.z - relativePosition.z * relativeVelocity.y,
+            relativePosition.z * relativeVelocity.x - relativePosition.x * relativeVelocity.z,
+            relativePosition.x * relativeVelocity.y - relativePosition.y * relativeVelocity.x
         );
-        double h2 = math.lengthsq(h);
-        if (h2 < H_MIN * H_MIN)
+        double angularMomentumSquared = math.lengthsq(angularMomentum);
+        if (angularMomentumSquared < MinimumAngularMomentum * MinimumAngularMomentum)
         {
             return result;
         }
 
-        double invR = 1.0 / Math.Sqrt(r2);
+        double invR = 1.0 / Math.Sqrt(radiusSquared);
 
-        double3 cxh = new double3(
-            v.y * h.z - v.z * h.y,
-            v.z * h.x - v.x * h.z,
-            v.x * h.y - v.y * h.x
+        // The eccentricity vector points toward periapsis: (v cross h) / mu - r / |r|.
+        double3 velocityCrossMomentum = new double3(
+            relativeVelocity.y * angularMomentum.z - relativeVelocity.z * angularMomentum.y,
+            relativeVelocity.z * angularMomentum.x - relativeVelocity.x * angularMomentum.z,
+            relativeVelocity.x * angularMomentum.y - relativeVelocity.y * angularMomentum.x
         );
         double invMu = 1.0 / mu;
-        double3 eVec = cxh * invMu - r * invR;
-        double e2_vec = math.lengthsq(eVec);
+        double3 eccentricityVector = velocityCrossMomentum * invMu - relativePosition * invR;
+        double eccentricitySquared = math.lengthsq(eccentricityVector);
 
-        double ecc = Math.Sqrt(Math.Max(0.0, e2_vec));
-        bool isOpen = ecc >= 1.0;
+        double eccentricity = Math.Sqrt(Math.Max(0.0, eccentricitySquared));
+        bool isOpen = eccentricity >= 1.0;
 
-        double a = 0.0;
+        double semiMajorAxis = 0.0;
         if (!isOpen)
         {
-            double p = h2 / mu;
-            double denom = Math.Max(1e-12, 1.0 - ecc * ecc);
-            a = p / denom;
+            // Semi-latus rectum / (1 - e^2) avoids subtracting nearly equal orbital energies.
+            double p = angularMomentumSquared / mu;
+            double denom = Math.Max(1e-12, 1.0 - eccentricity * eccentricity);
+            semiMajorAxis = p / denom;
         }
 
-        result.eccentricity = (float)ecc;
+        result.eccentricity = (float)eccentricity;
 
-        double3 n = new double3(h.z, 0.0, -h.x);
-        double n2 = math.lengthsq(n);
+        // Unity uses the XZ equatorial plane and the project's opposite-normal convention.
+        double3 ascendingNode = new double3(angularMomentum.z, 0.0, -angularMomentum.x);
+        double nodeLengthSquared = math.lengthsq(ascendingNode);
 
-        double invH = 1.0 / Math.Sqrt(h2);
-        double cosInc = Clamp((-h.y) * invH, -1.0, 1.0);
+        double invH = 1.0 / Math.Sqrt(angularMomentumSquared);
+        double cosInc = Clamp((-angularMomentum.y) * invH, -1.0, 1.0);
         double incDeg = Math.Acos(cosInc) * (180.0 / Math.PI);
         result.inclination = (float)incDeg;
 
-        result.RAAN = (float)ComputeRaanDegrees(n, n2);
+        result.RAAN = (float)ComputeRaanDegrees(ascendingNode, nodeLengthSquared);
 
         if (isOpen)
         {
@@ -96,12 +99,12 @@ public static class OrbitalCalculations
                 ref result,
                 mu,
                 Vector3.zero,
-                h2,
-                ecc,
-                eVec,
-                e2_vec,
-                n,
-                n2
+                angularMomentumSquared,
+                eccentricity,
+                eccentricityVector,
+                eccentricitySquared,
+                ascendingNode,
+                nodeLengthSquared
             );
         }
         else
@@ -110,16 +113,16 @@ public static class OrbitalCalculations
                 ref result,
                 mu,
                 Vector3.zero,
-                h2,
-                ecc,
-                eVec,
-                e2_vec,
-                n,
-                n2,
-                r,
-                v,
-                r2,
-                a
+                angularMomentumSquared,
+                eccentricity,
+                eccentricityVector,
+                eccentricitySquared,
+                ascendingNode,
+                nodeLengthSquared,
+                relativePosition,
+                relativeVelocity,
+                radiusSquared,
+                semiMajorAxis
             );
         }
 
@@ -127,14 +130,14 @@ public static class OrbitalCalculations
         return result;
     }
 
-    private static double ComputeRaanDegrees(double3 n, double n2)
+    private static double ComputeRaanDegrees(double3 ascendingNode, double nodeLengthSquared)
     {
-        if (n2 <= H_MIN * H_MIN)
+        if (nodeLengthSquared <= MinimumAngularMomentum * MinimumAngularMomentum)
             return 0.0;
 
-        double invN = 1.0 / Math.Sqrt(n2);
-        double nx_n = n.x * invN;
-        double nz_n = n.z * invN;
+        double invN = 1.0 / Math.Sqrt(nodeLengthSquared);
+        double nx_n = ascendingNode.x * invN;
+        double nz_n = ascendingNode.z * invN;
         double raan = Math.Atan2(nz_n, nx_n) * (180.0 / Math.PI);
         if (raan < 0.0) raan += 360.0;
 
@@ -145,28 +148,28 @@ public static class OrbitalCalculations
         ref OrbitalParameters result,
         double mu,
         Vector3 centralBodyPosition,
-        double h2,
-        double ecc,
-        double3 eVec,
-        double e2_vec,
-        double3 n,
-        double n2)
+        double angularMomentumSquared,
+        double eccentricity,
+        double3 eccentricityVector,
+        double eccentricitySquared,
+        double3 ascendingNode,
+        double nodeLengthSquared)
     {
         result.semiMajorAxis = 0f;
         result.isCircular = false;
 
-        double eSafe = Math.Max(ecc, 1.0);
-        double rp = h2 / (mu * (1.0 + eSafe));
+        double openEccentricity = Math.Max(eccentricity, 1.0);
+        double perigeeRadius = angularMomentumSquared / (mu * (1.0 + openEccentricity));
 
-        result.perigeeRadius = (float)rp;
+        result.perigeeRadius = (float)perigeeRadius;
         result.apogeeRadius = -1f;
 
-        double3 dir = SelectPeriapsisDirectionOpen(eVec, e2_vec, n, n2);
+        double3 dir = SelectPeriapsisDirectionOpen(eccentricityVector, eccentricitySquared, ascendingNode, nodeLengthSquared);
 
         Vector3 perigeeOffset = new Vector3(
-            (float)(dir.x * rp),
-            (float)(dir.y * rp),
-            (float)(dir.z * rp)
+            (float)(dir.x * perigeeRadius),
+            (float)(dir.y * perigeeRadius),
+            (float)(dir.z * perigeeRadius)
         );
 
         result.perigeePosition = centralBodyPosition + perigeeOffset;
@@ -182,93 +185,93 @@ public static class OrbitalCalculations
         ref OrbitalParameters result,
         double mu,
         Vector3 centralBodyPosition,
-        double h2,
-        double ecc,
-        double3 eVec,
-        double e2_vec,
-        double3 n,
-        double n2,
-        double3 r,
-        double3 v,
-        double r2,
-        double a)
+        double angularMomentumSquared,
+        double eccentricity,
+        double3 eccentricityVector,
+        double eccentricitySquared,
+        double3 ascendingNode,
+        double nodeLengthSquared,
+        double3 relativePosition,
+        double3 relativeVelocity,
+        double radiusSquared,
+        double semiMajorAxis)
     {
-        result.semiMajorAxis = (float)a;
+        result.semiMajorAxis = (float)semiMajorAxis;
 
-        double period = 2.0 * Math.PI * Math.Sqrt((a * a * a) / mu);
+        double period = 2.0 * Math.PI * Math.Sqrt((semiMajorAxis * semiMajorAxis * semiMajorAxis) / mu);
         result.orbitalPeriod = (float)period;
 
-        double p = h2 / mu;
-        double rp = p / (1.0 + ecc);
-        double ra = p / Math.Max(1e-12, (1.0 - ecc));
+        double p = angularMomentumSquared / mu;
+        double perigeeRadius = p / (1.0 + eccentricity);
+        double apogeeRadius = p / Math.Max(1e-12, (1.0 - eccentricity));
 
-        result.perigeeRadius = (float)rp;
-        result.apogeeRadius = (float)ra;
+        result.perigeeRadius = (float)perigeeRadius;
+        result.apogeeRadius = (float)apogeeRadius;
 
-        double3 periDir = SelectPeriapsisDirectionClosed(ecc, eVec, e2_vec, n, n2);
-        result.isCircular = (ecc < ECC_CIRC);
+        double3 periapsisDirection = SelectPeriapsisDirectionClosed(eccentricity, eccentricityVector, eccentricitySquared, ascendingNode, nodeLengthSquared);
+        result.isCircular = (eccentricity < CircularEccentricity);
 
         Vector3 center = centralBodyPosition;
-        Vector3 periOff = new Vector3(
-            (float)(periDir.x * rp),
-            (float)(periDir.y * rp),
-            (float)(periDir.z * rp)
+        Vector3 perigeeOffset = new Vector3(
+            (float)(periapsisDirection.x * perigeeRadius),
+            (float)(periapsisDirection.y * perigeeRadius),
+            (float)(periapsisDirection.z * perigeeRadius)
         );
-        Vector3 apoOff = new Vector3(
-            (float)(periDir.x * ra),
-            (float)(periDir.y * ra),
-            (float)(periDir.z * ra)
+        Vector3 apogeeOffset = new Vector3(
+            (float)(periapsisDirection.x * apogeeRadius),
+            (float)(periapsisDirection.y * apogeeRadius),
+            (float)(periapsisDirection.z * apogeeRadius)
         );
 
-        result.perigeePosition = center + periOff;
-        result.apogeePosition = center - apoOff;
+        result.perigeePosition = center + perigeeOffset;
+        result.apogeePosition = center - apogeeOffset;
 
         ComputeAnomaliesAndTimes(
             ref result,
             mu,
-            a,
-            ecc,
-            periDir,
-            r,
-            v,
-            r2
+            semiMajorAxis,
+            eccentricity,
+            periapsisDirection,
+            relativePosition,
+            relativeVelocity,
+            radiusSquared
         );
     }
 
-    private static double3 SelectPeriapsisDirectionOpen(double3 eVec, double e2_vec, double3 n, double n2)
+    private static double3 SelectPeriapsisDirectionOpen(double3 eccentricityVector, double eccentricitySquared, double3 ascendingNode, double nodeLengthSquared)
     {
-        if (e2_vec > 1e-18)
+        if (eccentricitySquared > 1e-18)
         {
-            double invE = 1.0 / Math.Sqrt(e2_vec);
-            return eVec * invE;
+            double invE = 1.0 / Math.Sqrt(eccentricitySquared);
+            return eccentricityVector * invE;
         }
 
-        if (n2 > H_MIN * H_MIN)
+        if (nodeLengthSquared > MinimumAngularMomentum * MinimumAngularMomentum)
         {
-            double invN = 1.0 / Math.Sqrt(n2);
-            return n * invN;
+            double invN = 1.0 / Math.Sqrt(nodeLengthSquared);
+            return ascendingNode * invN;
         }
 
         return new double3(1.0, 0.0, 0.0);
     }
 
     private static double3 SelectPeriapsisDirectionClosed(
-        double ecc,
-        double3 eVec,
-        double e2_vec,
-        double3 n,
-        double n2)
+        double eccentricity,
+        double3 eccentricityVector,
+        double eccentricitySquared,
+        double3 ascendingNode,
+        double nodeLengthSquared)
     {
-        if (ecc > ECC_TINY && e2_vec > 0.0)
+        if (eccentricity > SmallEccentricity && eccentricitySquared > 0.0)
         {
-            double invE = 1.0 / Math.Sqrt(e2_vec);
-            return eVec * invE;
+            double invE = 1.0 / Math.Sqrt(eccentricitySquared);
+            return eccentricityVector * invE;
         }
 
-        if (n2 > H_MIN * H_MIN)
+        if (nodeLengthSquared > MinimumAngularMomentum * MinimumAngularMomentum)
         {
-            double invN = 1.0 / Math.Sqrt(n2);
-            return n * invN;
+            double invN = 1.0 / Math.Sqrt(nodeLengthSquared);
+            return ascendingNode * invN;
         }
 
         return new double3(1.0, 0.0, 0.0);
@@ -277,88 +280,88 @@ public static class OrbitalCalculations
     private static void ComputeAnomaliesAndTimes(
         ref OrbitalParameters result,
         double mu,
-        double a,
-        double ecc,
-        double3 periDir,
-        double3 r,
-        double3 v,
-        double r2)
+        double semiMajorAxis,
+        double eccentricity,
+        double3 periapsisDirection,
+        double3 relativePosition,
+        double3 relativeVelocity,
+        double radiusSquared)
     {
-        double M_now;
-        double nu_now;
+        double meanAnomaly;
+        double trueAnomaly;
 
-        if (ecc < ECC_TINY)
+        if (eccentricity < SmallEccentricity)
         {
-            double r_mag = Math.Sqrt(r2);
-            M_now = 0.0;
-            nu_now = 0.0;
+            double radiusMagnitude = Math.Sqrt(radiusSquared);
+            meanAnomaly = 0.0;
+            trueAnomaly = 0.0;
 
-            if (r_mag > 0.0)
+            if (radiusMagnitude > 0.0)
             {
-                double cosNu = (r.x * periDir.x + r.y * periDir.y + r.z * periDir.z) / r_mag;
+                double cosNu = (relativePosition.x * periapsisDirection.x + relativePosition.y * periapsisDirection.y + relativePosition.z * periapsisDirection.z) / radiusMagnitude;
                 cosNu = Clamp(cosNu, -1.0, 1.0);
-                nu_now = Math.Acos(cosNu);
+                trueAnomaly = Math.Acos(cosNu);
 
-                double rv = r.x * v.x + r.y * v.y + r.z * v.z;
-                if (rv < 0.0)
-                    nu_now = TWO_PI - nu_now;
+                double radialVelocityDot = relativePosition.x * relativeVelocity.x + relativePosition.y * relativeVelocity.y + relativePosition.z * relativeVelocity.z;
+                if (radialVelocityDot < 0.0)
+                    trueAnomaly = TwoPi - trueAnomaly;
 
-                M_now = nu_now;
+                meanAnomaly = trueAnomaly;
             }
         }
         else
         {
-            double r_mag = Math.Sqrt(r2);
-            double dotEr = eVecDotR(periDir, ecc, r, r_mag);
+            double radiusMagnitude = Math.Sqrt(radiusSquared);
+            double dotEr = EccentricityDotPosition(periapsisDirection, eccentricity, relativePosition, radiusMagnitude);
 
-            double cosNu = dotEr / (ecc * r_mag);
+            double cosNu = dotEr / (eccentricity * radiusMagnitude);
             cosNu = Clamp(cosNu, -1.0, 1.0);
-            nu_now = Math.Acos(cosNu);
+            trueAnomaly = Math.Acos(cosNu);
 
-            double rv = r.x * v.x + r.y * v.y + r.z * v.z;
-            if (rv < 0.0)
-                nu_now = TWO_PI - nu_now;
+            double radialVelocityDot = relativePosition.x * relativeVelocity.x + relativePosition.y * relativeVelocity.y + relativePosition.z * relativeVelocity.z;
+            if (radialVelocityDot < 0.0)
+                trueAnomaly = TwoPi - trueAnomaly;
 
-            double cosNuVal = Math.Cos(nu_now);
-            double sinNuVal = Math.Sin(nu_now);
+            double cosNuVal = Math.Cos(trueAnomaly);
+            double sinNuVal = Math.Sin(trueAnomaly);
 
-            double cosE = (ecc + cosNuVal) / (1.0 + ecc * cosNuVal);
-            double sinE = Math.Sqrt(1.0 - ecc * ecc) * sinNuVal / (1.0 + ecc * cosNuVal);
+            // Convert true anomaly to eccentric anomaly, then apply Kepler's equation.
+            double cosE = (eccentricity + cosNuVal) / (1.0 + eccentricity * cosNuVal);
+            double sinE = Math.Sqrt(1.0 - eccentricity * eccentricity) * sinNuVal / (1.0 + eccentricity * cosNuVal);
 
-            double E = Math.Atan2(sinE, cosE);
-            if (E < 0.0) E += TWO_PI;
+            double eccentricAnomaly = Math.Atan2(sinE, cosE);
+            if (eccentricAnomaly < 0.0) eccentricAnomaly += TwoPi;
 
-            M_now = E - ecc * Math.Sin(E);
-            M_now %= TWO_PI;
-            if (M_now < 0.0) M_now += TWO_PI;
+            meanAnomaly = eccentricAnomaly - eccentricity * Math.Sin(eccentricAnomaly);
+            meanAnomaly %= TwoPi;
+            if (meanAnomaly < 0.0) meanAnomaly += TwoPi;
         }
 
-        result.trueAnomaly = (float)nu_now;
-        result.meanAnomaly = (float)M_now;
+        result.trueAnomaly = (float)trueAnomaly;
+        result.meanAnomaly = (float)meanAnomaly;
 
-        double n_mean = Math.Sqrt(mu / (a * a * a));
+        // Mean anomaly advances uniformly, so angle / mean motion gives time to an apsis.
+        double meanMotion = Math.Sqrt(mu / (semiMajorAxis * semiMajorAxis * semiMajorAxis));
 
-        double dM_peri = TWO_PI - M_now;
-        double timeToPeri = dM_peri / n_mean;
+        double meanAngleToPerigee = TwoPi - meanAnomaly;
+        double timeToPeri = meanAngleToPerigee / meanMotion;
 
-        double dM_apo = Math.PI - M_now;
-        if (dM_apo < 0.0) dM_apo += TWO_PI;
-        double timeToApo = dM_apo / n_mean;
+        double meanAngleToApogee = Math.PI - meanAnomaly;
+        if (meanAngleToApogee < 0.0) meanAngleToApogee += TwoPi;
+        double timeToApo = meanAngleToApogee / meanMotion;
 
         result.timeToPerigee = (float)timeToPeri;
         result.timeToApogee = (float)timeToApo;
     }
 
-    private static double eVecDotR(double3 periDir, double ecc, double3 r, double r_mag)
+    private static double EccentricityDotPosition(double3 periapsisDirection, double eccentricity, double3 relativePosition, double radiusMagnitude)
     {
-        return ecc * r_mag * (
-            periDir.x * (r.x / r_mag) +
-            periDir.y * (r.y / r_mag) +
-            periDir.z * (r.z / r_mag)
+        return eccentricity * radiusMagnitude * (
+            periapsisDirection.x * (relativePosition.x / radiusMagnitude) +
+            periapsisDirection.y * (relativePosition.y / radiusMagnitude) +
+            periapsisDirection.z * (relativePosition.z / radiusMagnitude)
         );
     }
-
-    private static double3 ToD3(Vector3 v) => new double3(v.x, v.y, v.z);
 
     public static OrbitalParameters TryParams(NBody body, BodyService svc)
     {
@@ -380,13 +383,13 @@ public static class OrbitalCalculations
             return default;
 
         double3 rel = pos - centerPos;
-        double r2 = math.lengthsq(rel);
-        double v2 = math.lengthsq(vel);
+        double radiusSquared = math.lengthsq(rel);
+        double speedSquared = math.lengthsq(vel);
 
         const double R_MIN_TRY = 1.0;
         const double V_MIN_TRY = 1e-6;
 
-        if (!(centralMass > 0.0) || r2 < R_MIN_TRY * R_MIN_TRY || v2 < V_MIN_TRY * V_MIN_TRY)
+        if (!(centralMass > 0.0) || radiusSquared < R_MIN_TRY * R_MIN_TRY || speedSquared < V_MIN_TRY * V_MIN_TRY)
             return default;
 
         return CalculateOrbitalParameters(
@@ -427,58 +430,58 @@ public static class OrbitalCalculations
             svc.CentralBody.transform.position.z
         );
 
-        double3 r = body.state.position - center;
-        double3 v = body.state.velocity;
+        double3 relativePosition = body.state.position - center;
+        double3 relativeVelocity = body.state.velocity;
 
-        double r2 = math.lengthsq(r);
-        double v2 = math.lengthsq(v);
+        double radiusSquared = math.lengthsq(relativePosition);
+        double speedSquared = math.lengthsq(relativeVelocity);
 
-        if (!(r2 > 0.0) || !(v2 >= 0.0))
+        if (!(radiusSquared > 0.0) || !(speedSquared >= 0.0))
             return dbg;
 
-        double rMag = Math.Sqrt(r2);
-        double vMag = Math.Sqrt(v2);
+        double rMag = Math.Sqrt(radiusSquared);
+        double vMag = Math.Sqrt(speedSquared);
 
-        double3 h = new double3(
-            r.y * v.z - r.z * v.y,
-            r.z * v.x - r.x * v.z,
-            r.x * v.y - r.y * v.x
+        double3 angularMomentum = new double3(
+            relativePosition.y * relativeVelocity.z - relativePosition.z * relativeVelocity.y,
+            relativePosition.z * relativeVelocity.x - relativePosition.x * relativeVelocity.z,
+            relativePosition.x * relativeVelocity.y - relativePosition.y * relativeVelocity.x
         );
-        double hMag = math.length(h);
+        double hMag = math.length(angularMomentum);
 
         double invR = 1.0 / rMag;
-        double energy = 0.5 * v2 - mu * invR;
+        double energy = 0.5 * speedSquared - mu * invR;
 
-        double3 cxh = new double3(
-            v.y * h.z - v.z * h.y,
-            v.z * h.x - v.x * h.z,
-            v.x * h.y - v.y * h.x
+        double3 velocityCrossMomentum = new double3(
+            relativeVelocity.y * angularMomentum.z - relativeVelocity.z * angularMomentum.y,
+            relativeVelocity.z * angularMomentum.x - relativeVelocity.x * angularMomentum.z,
+            relativeVelocity.x * angularMomentum.y - relativeVelocity.y * angularMomentum.x
         );
-        double3 eVec = cxh * (1.0 / mu) - r * invR;
-        double ecc = math.length(eVec);
+        double3 eccentricityVector = velocityCrossMomentum * (1.0 / mu) - relativePosition * invR;
+        double eccentricity = math.length(eccentricityVector);
 
-        double a = double.NaN;
-        double rp = double.NaN;
-        double ra = double.NaN;
+        double semiMajorAxis = double.NaN;
+        double perigeeRadius = double.NaN;
+        double apogeeRadius = double.NaN;
 
-        if (ecc < 1.0)
+        if (eccentricity < 1.0)
         {
             double p = hMag * hMag / mu;
-            double denom = Math.Max(1e-12, 1.0 - ecc * ecc);
-            a = p / denom;
-            rp = p / (1.0 + ecc);
-            ra = p / Math.Max(1e-12, 1.0 - ecc);
+            double denom = Math.Max(1e-12, 1.0 - eccentricity * eccentricity);
+            semiMajorAxis = p / denom;
+            perigeeRadius = p / (1.0 + eccentricity);
+            apogeeRadius = p / Math.Max(1e-12, 1.0 - eccentricity);
         }
 
         dbg.valid = true;
         dbg.specificEnergy = energy;
         dbg.angularMomentumMag = hMag;
-        dbg.eccentricity = ecc;
-        dbg.semiMajorAxis = a;
+        dbg.eccentricity = eccentricity;
+        dbg.semiMajorAxis = semiMajorAxis;
         dbg.radius = rMag;
         dbg.speed = vMag;
-        dbg.apogeeRadius = ra;
-        dbg.perigeeRadius = rp;
+        dbg.apogeeRadius = apogeeRadius;
+        dbg.perigeeRadius = perigeeRadius;
         return dbg;
     }
 }

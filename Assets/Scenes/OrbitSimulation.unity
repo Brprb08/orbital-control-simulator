@@ -50208,6 +50208,12 @@ MonoBehaviour:
   accumulatedSimulationTime: 0
   bodyDropdown: {fileID: 1744299771}
   confirmDialog: {fileID: 1354312602}
+  impactEffectPrefab: {fileID: 2342291993314903651, guid: 30249df8351262d459ad7416d39aec7d, type: 3}
+  impactEffectScale: 3
+  scaleImpactWithCameraDistance: 1
+  impactScaleReferenceDistance: 1
+  impactMaxCameraScale: 10
+  impactHoldSeconds: 7
 --- !u!114 &1354312602
 MonoBehaviour:
   m_ObjectHideFlags: 0

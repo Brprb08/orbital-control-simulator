@@ -40,14 +40,29 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     public TMP_Dropdown bodyDropdown;
     public ConfirmDialog confirmDialog;
 
+    [Header("Satellite Impact")]
+    [Tooltip("Optional explosion prefab spawned at satellite contact.")]
+    [SerializeField] private GameObject impactEffectPrefab;
+    [SerializeField, Min(0.01f)] private float impactEffectScale = 1f;
+    [Tooltip("Grow the effect as the camera zooms out, up to Max Camera Scale.")]
+    [SerializeField] private bool scaleImpactWithCameraDistance;
+    [Tooltip("Camera distance in scene units at which the prefab keeps its normal size.")]
+    [SerializeField, Min(0.001f)] private float impactScaleReferenceDistance = 1f;
+    [SerializeField, Min(1f)] private float impactMaxCameraScale = 10f;
+    [Tooltip("Real seconds to hold the impact before removing satellites and switching tracking.")]
+    [SerializeField, Range(5f, 10f)] private float impactHoldSeconds = 7f;
+    private readonly Dictionary<NBody, double> impactRemovalTimes = new();
+    private double impactMessageUntil;
+    private GUIStyle impactMessageStyle;
+
     private readonly List<NBody> _pendingRemovals = new();
     private readonly HashSet<NBody> _pendingRemovalSet = new();
-    /// <summary>Raised before a satellite impact is removed, for future visual effects.</summary>
+    /// <summary>Raised after impact state is captured and before the affected satellites are removed.</summary>
     public event Action<NBody, NBody, double3> SatellitesCollided;
 
     /// <summary>
     /// Initializes connections between body services, visibility controllers,
-    /// and dropdown managers. Called by <see SimulationBootstrap.
+    /// and dropdown managers. Called by <see cref="SimulationBootstrap"/>.
     /// </summary>
     public void Initialize(SimContext ctx)
     {
@@ -69,14 +84,24 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     private void OnDestroy() => UnsubscribeBodyEvents();
 
-    /// <summary>
-    /// Advances internal simulation time based on Unity’s fixed update step.
-    /// </summary>
-    public void AdvanceSimulationStep()
+    // Cleanup also runs while simulation time is paused or no satellites remain active.
+    private void Update()
     {
-        AdvanceSimulation(ctx?.TimeController != null
-            ? ctx.TimeController.SimulationStepSeconds
-            : Time.fixedDeltaTime);
+        if (impactRemovalTimes.Count > 0) FlushPendingRemovals();
+    }
+
+    private void OnGUI()
+    {
+        if (!Application.isPlaying || Time.realtimeSinceStartupAsDouble >= impactMessageUntil)
+            return;
+        if (impactMessageStyle == null)
+            impactMessageStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 24,
+                fontStyle = FontStyle.Bold
+            };
+        GUI.Box(new Rect((Screen.width - 320f) * 0.5f, 32f, 320f, 56f), "Impact confirmed", impactMessageStyle);
     }
 
     public void AdvanceSimulation(float deltaTime)
@@ -84,11 +109,6 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         simulationStep++;
         accumulatedSimulationTime += Mathf.Max(0f, deltaTime);
     }
-
-    /// <summary>
-    /// Returns all satellite bodies from the <see BodyService.
-    /// </summary>
-    public IReadOnlyList<NBody> GetAllSatellites() => bodyService.GetSatellites();
 
     /// <summary>
     /// Handles body collisions, removes the lighter object, updates visuals and tracking,
@@ -110,12 +130,68 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     internal void HandleSatelliteCollision(NBody a, NBody b, double3 position)
     {
-        if (a == null || b == null || IsPendingRemoval(a) || IsPendingRemoval(b)) return;
+        if (a == null || b == null || IsPendingRemoval(a) || IsPendingRemoval(b))
+            return;
         QueueRemoval(a);
         QueueRemoval(b);
+        if (Application.isPlaying)
+        {
+            float hold = Mathf.Clamp(impactHoldSeconds, 5f, 10f);
+            double deadline = Time.realtimeSinceStartupAsDouble + hold;
+            impactMessageUntil = deadline;
+            HoldImpactBody(a, position, deadline);
+            HoldImpactBody(b, position, deadline);
+            if (impactEffectPrefab != null)
+            {
+                GameObject effect = Instantiate(impactEffectPrefab, position.ToVector3(), Quaternion.identity);
+                effect.SetActive(true);
+                foreach (ParticleSystem particles in effect.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    var main = particles.main;
+                    main.useUnscaledTime = true;
+                    main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+                    particles.Play();
+                }
+                StartCoroutine(CleanupImpactEffect(effect, hold, effect.transform.localScale * Mathf.Max(0.01f, impactEffectScale)));
+            }
+        }
         SatellitesCollided?.Invoke(a, b, position);
         Debug.Log($"[NBODY]: [SATELLITE COLLISION] {a.name} and {b.name}");
     }
+
+    private void HoldImpactBody(NBody body, double3 position, double deadline)
+    {
+        impactRemovalTimes[body] = deadline;
+        ctx?.ThrustController?.StopThrustForBody(body);
+        body.ForceStopBurnEffects();
+        body.state.position = position;
+        body.state.velocity = double3.zero;
+        body.SyncAfterBatch(position);
+        body.enabled = false;
+        if (body.TryGetComponent(out AttitudeController attitude)) attitude.enabled = false;
+        foreach (Renderer visual in body.GetComponentsInChildren<Renderer>(true))
+            visual.enabled = false;
+        foreach (Collider collider in body.GetComponentsInChildren<Collider>(true))
+            collider.enabled = false;
+    }
+
+    private System.Collections.IEnumerator CleanupImpactEffect(GameObject effect, float hold, Vector3 baseScale)
+    {
+        double deadline = Time.realtimeSinceStartupAsDouble + hold;
+        while (effect != null && Time.realtimeSinceStartupAsDouble < deadline)
+        {
+            Camera camera = Camera.main;
+            float factor = scaleImpactWithCameraDistance && camera != null
+                ? Mathf.Clamp(Vector3.Distance(camera.transform.position, effect.transform.position) /
+                    Mathf.Max(0.001f, impactScaleReferenceDistance), 1f, Mathf.Max(1f, impactMaxCameraScale))
+                : 1f;
+            effect.transform.localScale = baseScale * factor;
+            yield return null;
+        }
+        if (effect != null) Destroy(effect);
+    }
+
+    internal bool IsImpactHeld(NBody body) => body != null && impactRemovalTimes.ContainsKey(body);
 
     internal void CheckPostStepRemoval(NBody body)
     {
@@ -150,7 +226,8 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     public void QueueRemoval(NBody body)
     {
-        if (body == null) return;
+        if (body == null)
+            return;
 
         if (_pendingRemovalSet.Add(body))
         {
@@ -163,11 +240,23 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (_pendingRemovals.Count == 0)
             return;
 
-        for (int i = 0; i < _pendingRemovals.Count; i++)
+        bool removedAny = false;
+        for (int i = 0; i < _pendingRemovals.Count;)
         {
             var remove = _pendingRemovals[i];
-            if (remove == null) continue;
-            if (!bodyService.Bodies.Contains(remove)) continue;
+            if (remove != null && impactRemovalTimes.TryGetValue(remove, out double deadline) &&
+                Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                i++;
+                continue;
+            }
+            if (remove == null || !bodyService.Bodies.Contains(remove))
+            {
+                _pendingRemovals.RemoveAt(i);
+                _pendingRemovalSet.Remove(remove);
+                if (!ReferenceEquals(remove, null)) impactRemovalTimes.Remove(remove);
+                continue;
+            }
 
             remove.ForceStopBurnEffects();
             ClearNodeStateForBody(remove);
@@ -177,13 +266,15 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             bodyService.Deregister(remove);
             Destroy(remove.gameObject);
 
+            _pendingRemovals.RemoveAt(i);
+            _pendingRemovalSet.Remove(remove);
+            impactRemovalTimes.Remove(remove);
+            removedAny = true;
+
             Debug.Log($"[GRAVITY]: Removed {remove.name} due to collision.");
         }
 
-        _pendingRemovals.Clear();
-        _pendingRemovalSet.Clear();
-
-        ctx.BodyDropdownManager?.UpdateDropdownSelection();
+        if (removedAny) ctx.BodyDropdownManager?.UpdateDropdownSelection();
     }
 
     public void RemoveSatellite()

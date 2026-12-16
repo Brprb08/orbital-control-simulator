@@ -2,9 +2,9 @@ using UnityEngine;
 
 public static class OrbitalFrameUtility
 {
-    private const float EPS = 1e-8f;
-    private const float V_MIN = 0.01f;
-    private const float H_MIN = 1e-5f;
+    private const float NormalizationTolerance = 1e-8f;
+    private const float MinimumSpeed = 0.01f;
+    private const float MinimumAngularMomentum = 1e-5f;
 
     public static OrbitalFrame Build(
         Vector3 worldPos,
@@ -13,36 +13,36 @@ public static class OrbitalFrameUtility
         ref Vector3 vCache,
         ref Vector3 hCache)
     {
-        Vector3 r = worldPos - center;
+        Vector3 radialOffset = worldPos - center;
 
-        Vector3 radialOut = SafeNorm(r, Vector3.up);
+        Vector3 radialOut = SafeNorm(radialOffset, Vector3.up);
         Vector3 radialIn = -radialOut;
 
-        bool hasVelocity = worldVel.magnitude > V_MIN;
+        bool hasVelocity = worldVel.magnitude > MinimumSpeed;
         Vector3 prograde = hasVelocity ? worldVel.normalized : SafeNorm(vCache, Vector3.right);
         Vector3 retrograde = -prograde;
 
-        Vector3 h = Vector3.Cross(r, worldVel);
-        bool hasNormal = h.magnitude > H_MIN;
+        Vector3 angularMomentum = Vector3.Cross(radialOffset, worldVel);
+        bool hasNormal = angularMomentum.magnitude > MinimumAngularMomentum;
 
         Vector3 normal;
         Vector3 antiNormal;
 
         if (hasNormal)
         {
-            Vector3 hHat = h.normalized;
+            Vector3 angularMomentumDirection = angularMomentum.normalized;
 
-            // Project convention: normal = -(r × v).normalized
-            normal = -hHat;
-            antiNormal = hHat;
+            // Project convention: normal = -(radialOffset × v).normalized
+            normal = -angularMomentumDirection;
+            antiNormal = angularMomentumDirection;
 
-            hCache = hHat;
+            hCache = angularMomentumDirection;
         }
         else
         {
-            Vector3 fallbackH = SafeNorm(hCache, Vector3.up);
-            normal = -fallbackH;
-            antiNormal = fallbackH;
+            Vector3 fallbackMomentumDirection = SafeNorm(hCache, Vector3.up);
+            normal = -fallbackMomentumDirection;
+            antiNormal = fallbackMomentumDirection;
         }
 
         if (hasVelocity)
@@ -64,11 +64,11 @@ public static class OrbitalFrameUtility
     private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
     {
         float m = v.magnitude;
-        if (m > EPS)
+        if (m > NormalizationTolerance)
             return v / m;
 
         float fb = fallback.magnitude;
-        if (fb > EPS)
+        if (fb > NormalizationTolerance)
             return fallback / fb;
 
         return Vector3.forward;

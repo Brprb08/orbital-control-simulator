@@ -5,8 +5,8 @@ internal readonly struct ScheduledBurn
 {
     public NBody TargetBody { get; }
     public ManeuverNode SourceNode { get; }
-    public float StartTime { get; }
-    public float EndTime { get; }
+    public double StartTime { get; }
+    public double EndTime { get; }
     private readonly BurnType burnType;
     private readonly bool usesVectorDirection;
     private readonly Vector3 vectorDirectionWorld;

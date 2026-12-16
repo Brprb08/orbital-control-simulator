@@ -3,17 +3,17 @@ using UnityEngine;
 
 /// <summary>
 /// Kepler/ECI utilities: transforms classical orbital elements into ECI position/velocity.
-/// Uses the standard Q = R3(Ω) * R1(i) * R3(ω) rotation sequence from perifocal to ECI.
+/// Uses the standard perifocalToEci = RotationAboutZ(raan) * RotationAboutX(inclination) * RotationAboutZ(argumentOfPerigee) rotation sequence from perifocal to ECI.
 /// </summary>
 public static class KeplerUtils
 {
-    private struct M33
+    private struct Matrix3x3
     {
         public double m00, m01, m02, m10, m11, m12, m20, m21, m22;
 
-        public static M33 operator *(M33 A, M33 B)
+        public static Matrix3x3 operator *(Matrix3x3 A, Matrix3x3 B)
         {
-            M33 C;
+            Matrix3x3 C;
             C.m00 = A.m00 * B.m00 + A.m01 * B.m10 + A.m02 * B.m20;
             C.m01 = A.m00 * B.m01 + A.m01 * B.m11 + A.m02 * B.m21;
             C.m02 = A.m00 * B.m02 + A.m01 * B.m12 + A.m02 * B.m22;
@@ -27,25 +27,34 @@ public static class KeplerUtils
         }
     }
 
-    private static Vector3d Mul(M33 A, Vector3d v) =>
+    private static Vector3d Mul(Matrix3x3 A, Vector3d v) =>
         new Vector3d(A.m00 * v.x + A.m01 * v.y + A.m02 * v.z,
                      A.m10 * v.x + A.m11 * v.y + A.m12 * v.z,
                      A.m20 * v.x + A.m21 * v.y + A.m22 * v.z);
 
-    private static M33 R3(double a)
+    private static Matrix3x3 RotationAboutZ(double a)
     {
-        var c = Math.Cos(a); var s = Math.Sin(a);
-        return new M33 { m00 = c, m01 = -s, m02 = 0, m10 = s, m11 = c, m12 = 0, m20 = 0, m21 = 0, m22 = 1 };
+        double c = Math.Cos(a);
+        double s = Math.Sin(a);
+        return new Matrix3x3 { m00 = c, m01 = -s, m02 = 0, m10 = s, m11 = c, m12 = 0, m20 = 0, m21 = 0, m22 = 1 };
     }
 
-    private static M33 R1(double a)
+    private static Matrix3x3 RotationAboutX(double a)
     {
-        var c = Math.Cos(a); var s = Math.Sin(a);
-        return new M33 { m00 = 1, m01 = 0, m02 = 0, m10 = 0, m11 = c, m12 = -s, m20 = 0, m21 = s, m22 = c };
+        double c = Math.Cos(a);
+        double s = Math.Sin(a);
+        return new Matrix3x3 { m00 = 1, m01 = 0, m02 = 0, m10 = 0, m11 = c, m12 = -s, m20 = 0, m21 = s, m22 = c };
     }
 
     private static double Deg2Rad(double d) => (d % 360.0) * Math.PI / 180.0;
-    private static double Wrap2Pi(double x) { var t = 2 * Math.PI; x %= t; if (x < 0) x += t; return x; }
+    private static double Wrap2Pi(double angle)
+    {
+        double fullTurn = 2 * Math.PI;
+        angle %= fullTurn;
+        if (angle < 0)
+            angle += fullTurn;
+        return angle;
+    }
 
     /// <summary>
     /// Computes ECI state from classical orbital elements (elliptic only).
@@ -53,12 +62,12 @@ public static class KeplerUtils
     /// <param name="a">Semi-major axis (m).</param>
     /// <param name="e">Eccentricity (0 ≤ e &lt; 1).</param>
     /// <param name="iDeg">Inclination (deg).</param>
-    /// <param name="raanDeg">Right ascension of the ascending node Ω (deg).</param>
-    /// <param name="argpDeg">Argument of perigee ω (deg).</param>
-    /// <param name="trueAnomDeg">True anomaly ν (deg).</param>
+    /// <param name="raanDeg">Right ascension of the ascending node (deg).</param>
+    /// <param name="argpDeg">Argument of perigee (deg).</param>
+    /// <param name="trueAnomDeg">True anomaly (deg).</param>
     /// <param name="mu">Gravitational parameter μ (m³/s²).</param>
     /// <returns>(rECI [m], vECI [m/s]).</returns>
-    /// <exception ArgumentException Thrown for non-elliptic or invalid elements.</exception>
+    /// <exception cref="ArgumentException">Thrown for non-elliptic or invalid elements.</exception>
     public static (Vector3d r, Vector3d v) FromElements(
         double a, double e, double iDeg, double raanDeg, double argpDeg, double trueAnomDeg, double mu)
     {
@@ -69,26 +78,36 @@ public static class KeplerUtils
         if (e >= 1.0) throw new ArgumentException("Only elliptical orbits supported (e < 1).");
         if (a <= 0) throw new ArgumentException("Semi-major axis must be > 0.");
 
-        double i = Deg2Rad(iDeg);
-        double Ω = Deg2Rad(raanDeg);
-        double ω = Deg2Rad(argpDeg);
-        double ν = Deg2Rad(trueAnomDeg);
+        double inclination = Deg2Rad(iDeg);
+        double raan = Deg2Rad(raanDeg);
+        double argumentOfPerigee = Deg2Rad(argpDeg);
+        double trueAnomaly = Deg2Rad(trueAnomDeg);
 
         // Handle circular/equatorial degeneracies by absorbing angles consistently
-        if (Math.Abs(e) < 1e-8) { ν = Wrap2Pi(ω + ν); ω = 0.0; }
-        if (Math.Abs(Math.Sin(i)) < 1e-8) { ω = Wrap2Pi(Ω + ω); Ω = 0; }
+        if (Math.Abs(e) < 1e-8)
+        {
+            trueAnomaly = Wrap2Pi(argumentOfPerigee + trueAnomaly);
+            argumentOfPerigee = 0.0;
+        }
+        if (Math.Abs(Math.Sin(inclination)) < 1e-8)
+        {
+            argumentOfPerigee = Wrap2Pi(raan + argumentOfPerigee);
+            raan = 0;
+        }
 
+        // Semi-latus rectum sets radius and velocity in the orbital plane.
         double p = a * (1 - e * e);
-        double cν = Math.Cos(ν), sν = Math.Sin(ν);
-        double rMag = p / (1 + e * cν);
+        double cosTrueAnomaly = Math.Cos(trueAnomaly);
+        double sinTrueAnomaly = Math.Sin(trueAnomaly);
+        double radiusMagnitude = p / (1 + e * cosTrueAnomaly);
 
-        var r_pf = new Vector3d(rMag * cν, rMag * sν, 0);
-        var v_pf = new Vector3d(-Math.Sqrt(mu / p) * sν, Math.Sqrt(mu / p) * (e + cν), 0);
+        var perifocalPosition = new Vector3d(radiusMagnitude * cosTrueAnomaly, radiusMagnitude * sinTrueAnomaly, 0);
+        var perifocalVelocity = new Vector3d(-Math.Sqrt(mu / p) * sinTrueAnomaly, Math.Sqrt(mu / p) * (e + cosTrueAnomaly), 0);
 
-        // Q = R3(Ω) * R1(i) * R3(ω): perifocal -> ECI
-        var Q = Mul(R3(Ω), Mul(R1(i), R3(ω)));
-        var rEci = Mul(Q, r_pf);
-        var vEci = Mul(Q, v_pf);
+        // Rotate from the orbital plane to ECI: Rz(RAAN) * Rx(inclination) * Rz(perigee argument).
+        var perifocalToEci = Mul(RotationAboutZ(raan), Mul(RotationAboutX(inclination), RotationAboutZ(argumentOfPerigee)));
+        var rEci = Mul(perifocalToEci, perifocalPosition);
+        var vEci = Mul(perifocalToEci, perifocalVelocity);
 
         if (!double.IsFinite(rEci.x) || !double.IsFinite(rEci.y) || !double.IsFinite(rEci.z) ||
             !double.IsFinite(vEci.x) || !double.IsFinite(vEci.y) || !double.IsFinite(vEci.z))
@@ -96,7 +115,7 @@ public static class KeplerUtils
         return (rEci, vEci);
     }
 
-    private static M33 Mul(M33 A, M33 B) => A * B;
+    private static Matrix3x3 Mul(Matrix3x3 A, Matrix3x3 B) => A * B;
 }
 
 /// <summary>

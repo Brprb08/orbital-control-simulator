@@ -34,8 +34,6 @@ public class AttitudeController : MonoBehaviour
     private Vector3 vCache = Vector3.right;
     private Vector3 hCache = Vector3.up;
 
-    private const float V_MIN = 0.01f;
-    private const float H_MIN = 1e-5f;
     private const float EPS = 1e-8f;
     private const float CROSS_EPS2 = 1e-10f;
 
@@ -115,7 +113,8 @@ public class AttitudeController : MonoBehaviour
     void FixedUpdate()
     {
         if (!nbody) nbody = GetComponent<NBody>();
-        if (!nbody) return;
+        if (!nbody)
+            return;
 
         bool snapNow = !wasTracked;
         wasTracked = true;

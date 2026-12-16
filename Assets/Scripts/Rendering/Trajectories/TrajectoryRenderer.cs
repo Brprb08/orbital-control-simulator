@@ -355,6 +355,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearPlannedManeuver()
     {
+        nextInterceptPathRefresh = 0f;
         plannedManeuverLine?.Clear();
     }
 
@@ -431,9 +432,18 @@ public class TrajectoryRenderer : MonoBehaviour
         if (trackedBody == null)
             return;
 
+        if (Time.unscaledTime >= nextInterceptPathRefresh && ctx?.ManeuverNodeManager != null && ctx.ManeuverNodeManager.TryGetActiveInterceptPath(
+            trackedBody, out var interceptTimeline, out double interceptStart, out double interceptEnd))
+        {
+            ShowRendezvousPlan(interceptTimeline, interceptStart, interceptEnd);
+            nextInterceptPathRefresh = Time.unscaledTime + 0.1f;
+        }
+
         ApplyEffectiveLineVisibility();
         DrawOriginLine();
     }
+
+    private float nextInterceptPathRefresh;
 
     public void ShowRendezvousPlan(TrajectoryMatchedPredictor.EncounterTimeline timeline, double start, double end)
     {
@@ -615,6 +625,12 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         if (lines == null || trackedBody == null)
             return;
+
+        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsImpactHeld(trackedBody))
+        {
+            lines.ApplyEffectiveVisibility(false, false, false, false, false);
+            return;
+        }
 
         if (IsIdealConstellationOverlayOwningTrackedOrbit())
         {
@@ -1092,6 +1108,23 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private Vector3[] ClipTrackedPrediction(Vector3[] points)
     {
+        // Keep the normal trajectory and its visibility rules. Only shorten its
+        // displayed future when a scheduled intercept has a known arrival time.
+        if (points != null && points.Length > 1 && latestPredictionBody == trackedBody &&
+            latestPredictionDeltaTime > 0 && ctx?.ManeuverNodeManager != null &&
+            ctx.ManeuverNodeManager.TryGetActiveInterceptPath(trackedBody, out _, out double start, out double end))
+        {
+            double untilImpact = bodyRuntimeCoordinator.SimulationTimeSeconds + end - start - latestPredictionStartTime;
+            double sampleIndex = untilImpact / latestPredictionDeltaTime;
+            if (sampleIndex > 0 && sampleIndex < points.Length - 1)
+            {
+                int last = (int)System.Math.Floor(sampleIndex);
+                var clipped = new Vector3[last + 2];
+                Array.Copy(points, clipped, last + 1);
+                clipped[last + 1] = Vector3.Lerp(points[last], points[last + 1], (float)(sampleIndex - last));
+                points = clipped;
+            }
+        }
         points = ClipTrajectorySphere(points);
 
         if (clipToSingleOrbit && centralBodyCache != null)

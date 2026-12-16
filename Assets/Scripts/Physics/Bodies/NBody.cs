@@ -84,7 +84,8 @@ public class NBody : MonoBehaviour
         if (isCentralBody || !CanEditFlightConfiguration ||
             !float.IsFinite(areaOrZeroForAutomatic) || areaOrZeroForAutomatic < 0f)
             return false;
-        if (dragAreaSquareMeters == areaOrZeroForAutomatic) return true;
+        if (dragAreaSquareMeters == areaOrZeroForAutomatic)
+            return true;
         dragAreaSquareMeters = areaOrZeroForAutomatic;
         FlightConfigurationChanged?.Invoke(this);
         return true;
@@ -109,6 +110,7 @@ public class NBody : MonoBehaviour
     public bool HasUsableThrust => EffectiveThrustNewtons > 0f && (UnlimitedPropellant || fuelMassKg > 0.0);
     public const double StandardGravityMetersPerSecondSquared = 9.80665;
     public double FuelFlowKilogramsPerSecond => EffectiveThrustNewtons / (specificImpulseSeconds * StandardGravityMetersPerSecondSquared);
+    // Rocket equation: exhaust velocity * log(total mass / dry mass).
     public double AvailableDeltaVMetersPerSecond => UnlimitedPropellant ? double.PositiveInfinity :
         specificImpulseSeconds * StandardGravityMetersPerSecondSquared * Math.Log(1.0 + fuelMassKg / massKilograms);
     public double MassKilograms => massKilograms;
@@ -124,9 +126,12 @@ public class NBody : MonoBehaviour
         get
         {
             var node = _ctx?.ManeuverNodeManager != null ? _ctx.ManeuverNodeManager.CurrentNode : null;
-            return !isThrusting && !(thrustController != null && thrustController.IsThrusting &&
-                _ctx?.CameraTracker?.CurrentBody == this) &&
-                !(node != null && node.isFinalized && node.targetBody == this);
+            if (isThrusting)
+                return false;
+            if (thrustController != null && thrustController.IsThrusting &&
+                _ctx?.CameraTracker?.CurrentBody == this)
+                return false;
+            return !(node != null && node.isFinalized && node.targetBody == this);
         }
     }
 
@@ -138,8 +143,10 @@ public class NBody : MonoBehaviour
 
     public bool TrySetUnlimitedPropellant(bool unlimited)
     {
-        if (!CanEditFlightConfiguration || isCentralBody) return false;
-        if (finitePropellant == !unlimited) return true;
+        if (!CanEditFlightConfiguration || isCentralBody)
+            return false;
+        if (finitePropellant == !unlimited)
+            return true;
         finitePropellant = !unlimited;
         FlightConfigurationChanged?.Invoke(this);
         return true;
@@ -148,7 +155,8 @@ public class NBody : MonoBehaviour
     // Physics writes consumption without firing configuration-edit events every substep.
     internal void CommitFuelFromPhysics(double remainingKg)
     {
-        if (UnlimitedPropellant) return;
+        if (UnlimitedPropellant)
+            return;
         if (!double.IsFinite(remainingKg) || remainingKg < 0.0 || remainingKg > fuelMassKg)
             throw new ArgumentOutOfRangeException(nameof(remainingKg));
         fuelMassKg = remainingKg;
@@ -262,9 +270,9 @@ public class NBody : MonoBehaviour
 
         // Build the list of attractors used by GPU prediction.
         var allBodies = _bodyService != null ? _bodyService.Bodies : null;
+        _relevantBodies = new List<NBody>();
         if (allBodies != null)
         {
-            _relevantBodies = new List<NBody>();
             for (int i = 0; i < allBodies.Count; i++)
             {
                 var body = allBodies[i];
@@ -274,10 +282,6 @@ public class NBody : MonoBehaviour
                 if (body.isCentralBody || body.name == "Moon")
                     _relevantBodies.Add(body);
             }
-        }
-        else
-        {
-            _relevantBodies = new List<NBody>();
         }
     }
 
@@ -333,7 +337,8 @@ public class NBody : MonoBehaviour
         if (_ctx == null || _ctx.BodyService == null || !_ctx.BodyService.DrivePhysics)
             return false;
 
-        if (!Application.isPlaying) return false;
+        if (!Application.isPlaying)
+            return false;
         if (_smoothingProximityFrame != Time.frameCount)
         {
             _smoothingProximityFrame = Time.frameCount;
@@ -451,6 +456,8 @@ public class NBody : MonoBehaviour
     /// </summary>
     public void AddForce(Vector3 additionalForce)
     {
+        if (additionalForce != Vector3.zero)
+            _ctx?.ManeuverNodeManager?.InvalidateLaterManualNodes(this);
         state.force += additionalForce;
     }
 
@@ -501,12 +508,12 @@ public class NBody : MonoBehaviour
 
 
     public void ComputePredictionForNodes(
-    int steps,
-    float dt,
-    System.Action<List<Vector3>, float, float> onComplete)
+        int steps,
+        float dt,
+        Action<List<Vector3>, double, float> onComplete)
     {
-        float startTime = _bodyRuntimeCoordinator != null
-            ? _bodyRuntimeCoordinator.simulationTime
+        double startTime = _bodyRuntimeCoordinator != null
+            ? _bodyRuntimeCoordinator.SimulationTimeSeconds
             : 0f;
 
         // This must mirror TrajectoryComputeController.CalculateTrajectoryGPU_Async.
@@ -525,7 +532,7 @@ public class NBody : MonoBehaviour
                     startTime,
                     sampleDt
                 );
-                },
+            },
             coalesceKey: "ManeuverNodeSnapshot");
     }
 

@@ -20,7 +20,7 @@ public class ManeuverNode
 {
     public Vector3 position;
 
-    public float burnTime;
+    public double burnTime;
 
     // Net velocity change over the finite burn, including gravity (world units/s).
     // This legacy vector is not propulsive delta-v expenditure.
@@ -32,7 +32,7 @@ public class ManeuverNode
     public GameObject marker;
     public NBody targetBody;
 
-    public float duration;
+    public double duration;
 
     public bool isFinalized;
     public BurnType burnType;
@@ -42,26 +42,26 @@ public class ManeuverNode
 
     // A later manual node starts from the preceding burn's predicted end state.
     public bool hasPredictionSeed;
-    public float predictionSeedTime;
+    public double predictionSeedTime;
     public double3 predictionSeedPosition;
     public double3 predictionSeedVelocity;
     public double predictionSeedMassKg;
     public double predictionSeedFuelKg;
     public bool hasPredictedPostBurnState;
-    public float predictedBurnEndTime;
+    public double predictedBurnEndTime;
     public double3 predictedPostBurnPosition;
     public double3 predictedPostBurnVelocity;
     public double predictedPostBurnMassKg;
     public double predictedPostBurnFuelKg;
 
     public List<Vector3> trajectorySnapshot;
-    public float snapshotStartTime;
+    public double snapshotStartTime;
     public float snapshotDeltaTime;
 
     public bool isPinned;
     public Vector3 pinnedWorldPosition;
 
-    // Mirrors using BodyRuntimeCoordinator.BaseSimulationStep for old UI/tests/debug.
+    // Capped legacy debug mirrors; execution uses burnTime and duration.
     public int burnStartStep;
     public int burnStepCount;
 }
