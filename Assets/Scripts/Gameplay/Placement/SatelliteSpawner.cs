@@ -18,6 +18,7 @@ public class SatelliteSpawner : MonoBehaviour
 
     public int SatelliteCount => satelliteCount;
     public int NextSatelliteIndex => satelliteCount + 1;
+    public int RemainingSatelliteSlots => ctx.BodyService.RemainingSatelliteSlots;
 
     /// <summary>
     /// Must be called by a higher-level manager (e.g. ObjectPlacementManager) after context is ready.
@@ -35,6 +36,7 @@ public class SatelliteSpawner : MonoBehaviour
     public NBody SpawnSatellite(string name, Vector3 position, float mass, Vector3 initialVelocity, bool trackAfterSpawn,
         bool isGhost = false, double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
     {
+        if (RemainingSatelliteSlots == 0) return null;
         if (!NBody.IsValidMassComposition(mass, fuelMassKg))
             throw new System.ArgumentException("Invalid satellite dry/fuel mass.");
         satelliteCount++;

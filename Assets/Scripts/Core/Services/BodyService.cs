@@ -9,6 +9,9 @@ public class BodyService : MonoBehaviour, IBodyService
     private readonly List<NBody> _bodies = new();
     public IReadOnlyList<NBody> Bodies => _bodies;
     public NBody CentralBody => _central;
+    public int SatelliteCount { get; private set; }
+    public int RemainingSatelliteSlots => SimulationLimits.MaxSatellites - SatelliteCount;
+    private static bool CountsTowardLimit(NBody body) => !body.isCentralBody && !body.CompareTag("Planet");
     private NBody _central;
     private SimContext ctx;
     private BodyPhysicsStepper physicsStepper;
@@ -54,11 +57,18 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body || _bodies.Contains(body)) return;
         if (ctx == null) { Debug.LogError("[BodyService] ctx is NULL at Register!"); return; }
+        bool satellite = CountsTowardLimit(body);
+        if (satellite && RemainingSatelliteSlots == 0)
+        {
+            Debug.LogWarning(SimulationLimits.SatelliteLimitMessage);
+            return;
+        }
 
         body.Initialize(ctx);
         SatelliteSizing.ApplyVisualScale(body);
 
         _bodies.Add(body);
+        if (satellite) SatelliteCount++;
         if (body.isCentralBody) { _central = body; }
 
         if (!body.TryGetComponent(out AttitudeController att))
@@ -84,6 +94,7 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body) return;
         if (!_bodies.Remove(body)) return;
+        if (CountsTowardLimit(body)) SatelliteCount--;
 
         if (body == _central) { _central = null; }
 

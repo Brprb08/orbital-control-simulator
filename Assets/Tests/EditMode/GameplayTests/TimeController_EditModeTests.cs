@@ -63,28 +63,59 @@ public class TimeController_EditModeTests
     }
 
     [TestCase(0, 250f)]
-    [TestCase(10, 250f)]
-    [TestCase(11, 150f)]
-    [TestCase(25, 150f)]
-    [TestCase(26, 100f)]
-    [TestCase(50, 100f)]
-    [TestCase(51, 75f)]
-    [TestCase(100, 75f)]
-    [TestCase(150, 75f)]
-    [TestCase(200, 75f)]
-    [TestCase(201, 75f)]
-    [TestCase(299, 75f)]
-    [TestCase(300, 50f)]
-    [TestCase(301, 50f)]
+    [TestCase(250, 250f)]
+    [TestCase(251, 150f)]
+    [TestCase(500, 150f)]
+    [TestCase(501, 100f)]
+    [TestCase(750, 100f)]
+    [TestCase(751, 75f)]
+    [TestCase(1000, 75f)]
     public void Satellite_count_sets_warp_ceiling(int count, float expected)
     {
         Assert.AreEqual(expected, TimeController.MaxTimeScaleForSatelliteCount(count));
     }
 
     [Test]
+    public void Bulk_registration_enforces_capacity_and_removal_reopens_one_slot()
+    {
+        rig = SimTestBootstrap.CreateBasic(0);
+        var service = rig.BodyService;
+        controller.Initialize(rig.Ctx);
+        controller.SetTimeScale(250);
+        service.BeginBulkRegistration();
+        for (int i = 0; i < SimulationLimits.MaxSatellites; i++)
+        {
+            var sat = new GameObject().AddComponent<NBody>();
+            sat.transform.SetParent(rig.Root.transform);
+            service.Register(sat);
+        }
+        var extra = new GameObject().AddComponent<NBody>();
+        extra.transform.SetParent(rig.Root.transform);
+        service.Register(extra);
+        service.EndBulkRegistration();
+        Assert.AreEqual(75, controller.ActiveTimeScale);
+        Assert.AreEqual(0, service.RemainingSatelliteSlots);
+        Assert.AreEqual(1001, service.Bodies.Count);
+        CollectionAssert.DoesNotContain(service.Bodies, extra);
+        var spawner = rig.Root.AddComponent<SatelliteSpawner>();
+        spawner.Initialize(rig.Ctx);
+        Assert.IsNull(spawner.SpawnSatellite("Full", Vector3.zero, 500f, Vector3.zero, false));
+        Assert.AreEqual(0, spawner.SatelliteCount);
+        var launch = new ManualVelocityLaunchService(rig.Ctx, service, null);
+        var result = launch.TryLaunch(extra.gameObject, Vector3.right, 500f, Vector3.one * 10);
+        Assert.AreEqual(SimulationLimits.SatelliteLimitMessage, result.Error);
+        service.Deregister(service.Bodies[1]);
+        Assert.AreEqual(1, service.RemainingSatelliteSlots);
+        service.Register(extra);
+        service.Register(extra);
+        Assert.AreEqual(1000, service.SatelliteCount);
+        CollectionAssert.Contains(service.Bodies, extra);
+    }
+
+    [Test]
     public void Membership_changes_clamp_active_warp_and_update_slider_range()
     {
-        rig = SimTestBootstrap.CreateWithUI(50);
+        rig = SimTestBootstrap.CreateWithUI(750);
         controller.Initialize(rig.Ctx);
         var slider = rig.UIRefs.timeSlider;
 
@@ -95,7 +126,7 @@ public class TimeController_EditModeTests
         Assert.AreEqual(BodyRuntimeCoordinator.BaseSimulationStep * 100f, controller.SimulationStepSeconds, 0.0001f);
         Assert.AreEqual(BodyRuntimeCoordinator.BaseSimulationStep * 100f, Time.fixedDeltaTime, 0.0001f);
 
-        var extra = new GameObject("Satellite 51").AddComponent<NBody>();
+        var extra = new GameObject("Satellite 751").AddComponent<NBody>();
         extra.transform.SetParent(rig.Root.transform, false);
         extra.isCentralBody = false;
         extra.radius = 5f;
@@ -121,7 +152,7 @@ public class TimeController_EditModeTests
     [Test]
     public void Population_limit_applies_while_paused_and_when_temporary_limit_ends()
     {
-        rig = SimTestBootstrap.CreateBasic(51);
+        rig = SimTestBootstrap.CreateBasic(751);
         controller.Initialize(rig.Ctx);
         controller.SetTimeScale(250f);
         Assert.AreEqual(75f, controller.ActiveTimeScale);

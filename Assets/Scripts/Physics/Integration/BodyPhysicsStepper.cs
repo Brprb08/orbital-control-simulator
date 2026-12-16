@@ -24,11 +24,13 @@ internal sealed class BodyPhysicsStepper : IDisposable
     {
         public readonly int Index;
         public readonly double3 Min, Max;
-        public SweptBounds(int index, double3 min, double3 max)
+        public readonly double Reach;
+        public SweptBounds(int index, double3 min, double3 max, double reach = 0)
         {
             Index = index;
             Min = min;
             Max = max;
+            Reach = reach;
         }
     }
     private double[] massBuffer;
@@ -140,17 +142,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
         ResizeBuffer(ref dragAreaBuffer, n);
         ResizeBuffer(ref deltaVBuffer, n);
 
-        if (isThrustingBuffer == null || isThrustingBuffer.Length != n)
-            isThrustingBuffer = new byte[n]; // zeroed
-
-        if (latchedParityBuffer == null || latchedParityBuffer.Length != n)
-            latchedParityBuffer = new sbyte[n]; // zeroed
-
-        if (normalSignBuffer == null || normalSignBuffer.Length != n)
-            normalSignBuffer = new sbyte[n];
-
-        if (baseNormalSignBuffer == null || baseNormalSignBuffer.Length != n)
-            baseNormalSignBuffer = new sbyte[n];
+        ResizeBuffer(ref isThrustingBuffer, n);
+        ResizeBuffer(ref latchedParityBuffer, n);
+        ResizeBuffer(ref normalSignBuffer, n);
+        ResizeBuffer(ref baseNormalSignBuffer, n);
     }
 
     private void StepAllBodiesBatch(float stepDt, ScheduledBurn burn)
@@ -163,8 +158,6 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
         EnsureBufferCapacity(n);
         UpdateGravitationalParameter();
-        Array.Clear(normalSignBuffer, 0, n);
-        Array.Clear(baseNormalSignBuffer, 0, n);
         BodyRuntimeCoordinator runtime = ctx?.BodyRuntimeCoordinator;
         double simulationTime = runtime != null ? runtime.SimulationTimeSeconds : 0;
 
@@ -210,13 +203,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 velocityBuffer[i] = default;
                 massBuffer[i] = 0.0;
                 finiteFuelBuffer[i] = 0;
-                thrustBuffer[i] = Vector3.zero;
                 baseThrustBuffer[i] = Vector3.zero;
                 dragCoefficientBuffer[i] = 0f;
                 dragAreaBuffer[i] = 0f;
-                normalSignBuffer[i] = 0;
                 baseNormalSignBuffer[i] = 0;
-                isThrustingBuffer[i] = 0;
                 // Native integration clears parity when this entry is not thrusting.
                 continue;
             }
@@ -250,16 +240,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 baseNormalSignBuffer[i] = 0;    // Free thrust: native uses thrust vector as-is
             }
 
-            // any nonzero thrust
-            bool thrusting = baseThrustBuffer[i].sqrMagnitude > 1e-12f;
-            isThrustingBuffer[i] = thrusting ? (byte)1 : (byte)0;
-
-            if (thrusting)
+            if (baseThrustBuffer[i].sqrMagnitude > 1e-12f)
                 ctx?.ConstellationRegistry?.MarkDepartedIdeal(b);
 
-            // This path does not retain normal-burn parity between batches.
-            if (latchedParityBuffer != null)
-                latchedParityBuffer[i] = 0;
+            latchedParityBuffer[i] = 0;
 
             // Drag inputs
             double3 relativeToCentral = b.state.position - centerD;
@@ -403,10 +387,9 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return true;
     }
 
-    // Conservative synchronous broad phase: gravity and thrust bound departure
-    // from the straight relative path. Drag cannot accelerate a craft beyond
-    // the atmospheric wind speed; include that displacement when reachable.
-    private bool MayContact(double duration)
+    // Each center stays within 1/2 a t² of its unaccelerated path. Use the
+    // native drag cap (0.1 km/s²), even at the densest part of re-entry.
+    private bool MayContact(double duration, int burnTarget)
     {
         var runtime = ctx?.BodyRuntimeCoordinator;
         if (runtime == null || satellites.Count < 2)
@@ -414,19 +397,22 @@ internal sealed class BodyPhysicsStepper : IDisposable
         sweptBounds.Clear();
         double earthRadius = CentralBody != null ? CentralBody.radius : PhysicsConstants.EarthRadiusUnits;
         double gravity = gravitationalParameter / (earthRadius * earthRadius);
+        const double maxDrag = 0.1 / SimulationUnits.KilometersPerUnit;
+        double halfTimeSquared = 0.5 * duration * duration;
         for (int i = 0; i < satellites.Count; i++)
         {
             var body = satellites[i];
-            if (body == null || !body.isActiveAndEnabled || body.isReferenceOrbit || runtime.IsPendingRemoval(body))
+            if (body == null || !body.isActiveAndEnabled || body.isReferenceOrbit ||
+                runtime.IsPendingRemoval(body) || !(body.radius > 0))
                 continue;
-            double accel = gravity + (body.EffectiveThrustNewtons / 10000.0 + baseThrustBuffer[i].magnitude) /
-                Math.Max(1e-9, body.DryMassKilograms);
-            double padding = .5 * accel * duration * duration;
-            if (math.length(positionBuffer[i]) - math.length(velocityBuffer[i]) * duration - padding <= earthRadius + AtmosphericDragCutoffUnits)
-                padding += (math.length(velocityBuffer[i]) + .1) * duration;
+            double thrust = baseThrustBuffer[i].magnitude;
+            if (i == burnTarget) thrust += body.EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
+            double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
+            if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0) accel += maxDrag;
+            double reach = body.radius + ContactTolerance + halfTimeSquared * accel;
             double3 end = positionBuffer[i] + velocityBuffer[i] * duration;
-            double3 extent = new double3(body.radius + padding);
-            sweptBounds.Add(new SweptBounds(i, math.min(positionBuffer[i], end) - extent, math.max(positionBuffer[i], end) + extent));
+            sweptBounds.Add(new SweptBounds(i, math.min(positionBuffer[i], end) - reach,
+                math.max(positionBuffer[i], end) + reach, reach));
         }
         sweptBounds.Sort((a, b) => a.Min.x.CompareTo(b.Min.x));
         for (int i = 0; i < sweptBounds.Count; i++)
@@ -435,8 +421,15 @@ internal sealed class BodyPhysicsStepper : IDisposable
             for (int j = i + 1; j < sweptBounds.Count && sweptBounds[j].Min.x <= a.Max.x; j++)
             {
                 var b = sweptBounds[j];
-                if (b.Min.y <= a.Max.y && b.Max.y >= a.Min.y && b.Min.z <= a.Max.z && b.Max.z >= a.Min.z)
-                    return true;
+                if (b.Min.y > a.Max.y || b.Max.y < a.Min.y || b.Min.z > a.Max.z || b.Max.z < a.Min.z)
+                    continue;
+                // Swept boxes can overlap at different times, especially in a convoy.
+                double3 r = positionBuffer[a.Index] - positionBuffer[b.Index];
+                double3 v = velocityBuffer[a.Index] - velocityBuffer[b.Index];
+                double speedSq = math.lengthsq(v);
+                double t = speedSq > 0 ? math.clamp(-math.dot(r, v) / speedSq, 0, duration) : 0;
+                double reach = a.Reach + b.Reach;
+                if (math.lengthsq(r + t * v) <= reach * reach) return true;
             }
         }
         return false;
@@ -521,17 +514,21 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 if (toArrival > 0)
                     slice = Math.Min(slice, toArrival);
             }
-            bool contact = MayContact(slice);
-            while (contact && slice > BodyRuntimeCoordinator.BaseSimulationStep)
+            // Test the exact float duration that native integration will receive.
+            float dt = (float)slice;
+            bool contact = MayContact(dt, nodeTargetIndex);
+            while (contact && dt > BodyRuntimeCoordinator.BaseSimulationStep)
             {
-                slice = Math.Max(BodyRuntimeCoordinator.BaseSimulationStep, slice * .5);
-                contact = MayContact(slice);
+                dt = Math.Max(BodyRuntimeCoordinator.BaseSimulationStep, dt * .5f);
+                contact = MayContact(dt, nodeTargetIndex);
             }
-            float dt = (float)Math.Min(slice, remaining);
             if (!(dt > 0))
                 break;
-            Array.Copy(positionBuffer, stepStartPositionBuffer, n);
-            Array.Copy(velocityBuffer, stepStartVelocityBuffer, n);
+            if (contact)
+            {
+                Array.Copy(positionBuffer, stepStartPositionBuffer, n);
+                Array.Copy(velocityBuffer, stepStartVelocityBuffer, n);
+            }
             // Cancellation during this batch must invalidate its cached command.
             var command = burn.IsValid && manager != null && manager.CurrentNode == burn.SourceNode ? burn : default;
             IntegrateSlice(n, dt, command, nodeTargetIndex, center);

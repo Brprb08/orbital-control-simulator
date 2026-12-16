@@ -1,16 +1,62 @@
 #include <cmath>
 #include <algorithm>
-#include <fstream>
-#include <sstream>
-#include <iomanip>
-#include <vector> // NEW
 #include <cstdint>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <atomic>
 #define EXPORT extern "C" __declspec(dllexport)
 #else
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #endif
+
+// Only independent bodies run in parallel. Each body retains its
+// original integration order. Workers borrow the caller's buffers until the join.
+template<class Step>
+static void ForEachBody(int count, int substeps, const Step &step)
+{
+#if defined(_WIN32)
+    // Keep short ticks and prediction pairs off the thread pool.
+    const int maxWorkers = std::min(6, int(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) / 2);
+    const int workers = static_cast<int>(std::min<int64_t>({maxWorkers, count / 8,
+                                                            int64_t(count) * substeps / 256}));
+    if (workers > 1)
+    {
+        struct Batch
+        {
+            const Step &step;
+            int count, block;
+            std::atomic<int> next{0};
+            static void CALLBACK Run(PTP_CALLBACK_INSTANCE, void *context, PTP_WORK)
+            {
+                auto &job = *static_cast<Batch *>(context);
+                // Dynamic blocks balance drag-heavy and coasting satellites.
+                for (;;)
+                {
+                    int begin = job.next.fetch_add(job.block, std::memory_order_relaxed);
+                    if (begin >= job.count) return;
+                    int end = std::min(begin + job.block, job.count);
+                    for (int i = begin; i < end; ++i) job.step(i);
+                }
+            }
+        } job{step, count, std::max(1, count / (workers * 4))};
+
+        if (auto work = CreateThreadpoolWork(Batch::Run, &job, nullptr))
+        {
+            for (int i = 1; i < workers; ++i) SubmitThreadpoolWork(work);
+            Batch::Run(nullptr, &job, work);
+            WaitForThreadpoolWorkCallbacks(work, TRUE);
+            CloseThreadpoolWork(work);
+            return;
+        }
+    }
+#endif
+    for (int i = 0; i < count; ++i) step(i);
+}
 
 extern "C"
 {
@@ -27,19 +73,11 @@ extern "C"
         double x, y, z;
     };
 
-    // inline Vector3d ToVector3dFromVector3(const Vector3 &v) { return {v.x, v.y, v.z}; }
     inline Vector3d ToVector3dFromDouble3(const double3 &v) { return {v.x, v.y, v.z}; }
     inline double3 ToDouble3(const Vector3d &v) { return {v.x, v.y, v.z}; }
 
-    void LogDebug(const std::string &msg)
-    {
-        std::ofstream log("physics_debug.log", std::ios::app);
-        log << msg << std::endl;
-    }
-
     // ---- Constants / Units ------------------------------------------------------
     // 1 Unity unit = 10 km
-    const double G = 6.67430e-23; // matches your Unity-side G
     const double UNIT_TO_KM = 10.0;
     const double EARTH_RADIUS_KM = 6378.137; // WGS-84 mean equatorial radius
     const double OMEGA_EARTH = 7.2921150e-5; // rad/s, Earth rotation
@@ -217,9 +255,9 @@ extern "C"
     {
         Vector3d n;
 #if NORMAL_IS_RXV
-        Cross(r, v, n); // h = r × v  (typical)
+        Cross(r, v, n); // h = r Ã— v  (typical)
 #else
-        Cross(v, r, n); // h = v × r  (if that’s your convention)
+        Cross(v, r, n); // h = v Ã— r  (if thatâ€™s your convention)
 #endif
         const double n2 = Dot(n, n);
         if (n2 <= 1e-30)
@@ -227,18 +265,6 @@ extern "C"
         const double invn = 1.0 / std::sqrt(n2);
         nHatOut = {n.x * invn, n.y * invn, n.z * invn};
         return true;
-    }
-
-    // NEW: returns +1 for prograde (incl <= 90°), -1 for retrograde (incl > 90°)
-    // Reference "up" is +Y.
-    static inline double OrbitParityY(const Vector3d &r, const Vector3d &v)
-    {
-        Vector3d nHat;
-        if (!NormalHat(r, v, nHat))
-            return +1.0;
-        // cos(incl) = n̂ · k, with k = +Y = (0,1,0)
-        const double cosi = nHat.y;
-        return (cosi >= 0.0) ? +1.0 : -1.0;
     }
 
     static void IntegrateBatch(
@@ -249,8 +275,6 @@ extern "C"
         const float *dragCoeffs,
         const float *areasUU,
         const int8_t *normalSign,   // 0=free, +1=Normal, -1=AntiNormal
-        const uint8_t *isThrusting, // NEW: 0/1 per body
-        int8_t *latchedParityIO,    // NEW: in/out per body: 0=no latch, +1/-1 latched parity
         int count,
         double mu,
         float totalDt,
@@ -275,8 +299,7 @@ extern "C"
             return Vector3d{s * r.x, s * r.y, s * r.z};
         };
 
-        // #pragma omp parallel for
-        for (int i = 0; i < count; ++i)
+        ForEachBody(count, substeps, [&](int i)
         {
             if (deltaVOut)
                 deltaVOut[i] = 0.0;
@@ -286,7 +309,7 @@ extern "C"
             const double initialMass = finite ? dryMass + fuel : masses[i];
             if (!std::isfinite(initialMass) || dryMass <= 1e-6 || fuel < 0.0 ||
                 (finite && (!std::isfinite(ispSeconds[i]) || ispSeconds[i] <= 0.0)))
-                continue;
+                return;
 
             Vector3d pos = ToVector3dFromDouble3(positions[i]);
             Vector3d vel = ToVector3dFromDouble3(velocities[i]);
@@ -296,7 +319,7 @@ extern "C"
 
             const double Cd = static_cast<double>(dragCoeffs[i]);
             const double Auu = static_cast<double>(areasUU[i]);
-            const int8_t flag = normalSign ? normalSign[i] : 0; // 0 = free, ±1 = lateral shaping
+            const int8_t flag = normalSign ? normalSign[i] : 0; // 0 = free, Â±1 = lateral shaping
             const bool lateralMode = (flag != 0);
             int localSubsteps = substeps;
 
@@ -326,7 +349,7 @@ extern "C"
                 while (remaining > 0.0)
                 {
                     const double msc = finite ? dryMass + fuel : initialMass;
-                    bool firing = !finite || fuel > 0.0;
+                    bool firing = forceMagnitude > 0.0 && (!finite || fuel > 0.0);
                     // Do not spend propellant on a rejected/degenerate normal command.
                     if (finite && firing && lateralMode)
                     {
@@ -348,60 +371,10 @@ extern "C"
                         if (exhausted)
                             dt = burnSeconds;
                     }
-                    const Vector3d thBase = firing ? Vector3d{Ti.x / msc, Ti.y / msc, Ti.z / msc} : Vector3d{0, 0, 0};
-                    const double thMag = std::sqrt(thBase.x * thBase.x + thBase.y * thBase.y + thBase.z * thBase.z);
                     Vector3d kx[7], kv[7];
                     double thrustAcceleration[7] = {};
 
-                    // ---- Stage 0 ----
-                    kx[0] = vel;
-                    kv[0] = gravA(pos);
-
-                    if (!lateralMode)
-                    {
-                        // Free thrust: use the acceleration from the thrust vector as-is.
-                        kv[0].x += thBase.x;
-                        kv[0].y += thBase.y;
-                        kv[0].z += thBase.z;
-                        thrustAcceleration[0] = thMag;
-                    }
-                    else
-                    {
-                        // Lateral mode (Normal/AntiNormal): project onto instantaneous orbital normal
-                        Vector3d nHat;
-                        if (NormalHat(pos, vel, nHat) && thMag > 0.0)
-                        {
-                            // Use the ship's actual thrust vector to pick the side:
-                            // side = sign(thBase ⋅ nHat)
-                            const double dotTN =
-                                thBase.x * nHat.x +
-                                thBase.y * nHat.y +
-                                thBase.z * nHat.z;
-
-                            if (std::fabs(dotTN) > 1e-12)
-                            {
-                                const double sgn = (dotTN >= 0.0) ? +1.0 : -1.0;
-                                const double mag = thMag * sgn;
-
-                                kv[0].x += nHat.x * mag;
-                                kv[0].y += nHat.y * mag;
-                                kv[0].z += nHat.z * mag;
-                                thrustAcceleration[0] = thMag;
-                            }
-                        }
-                        // else: degenerate normal => no lateral thrust this substep
-                    }
-
-                    // drag at stage 0
-                    {
-                        Vector3d d0 = ComputeDragAcceleration(vel, pos, msc, Auu, Cd);
-                        kv[0].x += d0.x;
-                        kv[0].y += d0.y;
-                        kv[0].z += d0.z;
-                    }
-
-                    // ---- Stages 1..6 ----
-                    for (int st = 1; st < 7; ++st)
+                    for (int st = 0; st < 7; ++st)
                     {
                         Vector3d pi = pos, vi = vel;
                         for (int j = 0; j < st; ++j)
@@ -460,7 +433,7 @@ extern "C"
 
                     // Integrate the magnitude of applied thrust with the state RK weights.
                     // Rejected lateral thrust, gravity, and drag contribute no delta-v.
-                    if (deltaVOut)
+                    if (deltaVOut && firing)
                     {
                         double increment = 0.0;
                         for (int st = 0; st < 7; ++st)
@@ -489,44 +462,41 @@ extern "C"
             if (finite)
                 fuelMasses[i] = fuel;
 
-            // if (latchedParityIO)
-            //     latchedParityIO[i] = latched;
-
             positions[i] = ToDouble3(pos);
             velocities[i] = ToDouble3(vel);
-        }
+        });
     }
     // Preserve the prediction ABI; telemetry is opt-in for live integration.
     EXPORT void BatchTwoBodyIntegrateMuEx(
         double3 *positions, double3 *velocities, const double *masses,
         const Vector3 *thrusts, const float *dragCoeffs, const float *areasUU,
-        const int8_t *normalSign, const uint8_t *isThrusting, int8_t *latchedParityIO,
+        const int8_t *normalSign, const uint8_t * /*isThrusting*/, int8_t * /*latchedParityIO*/,
         int count, double mu, float totalDt, int substeps)
     {
         IntegrateBatch(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
-                       normalSign, isThrusting, latchedParityIO, count, mu, totalDt, substeps, nullptr);
+                       normalSign, count, mu, totalDt, substeps, nullptr);
     }
 
     EXPORT void BatchTwoBodyIntegrateMuExWithDeltaV(
         double3 *positions, double3 *velocities, const double *masses,
         const Vector3 *thrusts, const float *dragCoeffs, const float *areasUU,
-        const int8_t *normalSign, const uint8_t *isThrusting, int8_t *latchedParityIO,
+        const int8_t *normalSign, const uint8_t * /*isThrusting*/, int8_t * /*latchedParityIO*/,
         int count, double mu, float totalDt, int substeps, double *deltaVOut)
     {
         IntegrateBatch(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
-                       normalSign, isThrusting, latchedParityIO, count, mu, totalDt, substeps, deltaVOut);
+                       normalSign, count, mu, totalDt, substeps, deltaVOut);
     }
 
     // Existing exports remain ABI-compatible for ballistic prediction and older callers.
     EXPORT void BatchTwoBodyIntegrateMuExWithFuel(
         double3 *positions, double3 *velocities, const double *masses,
         const Vector3 *thrusts, const float *dragCoeffs, const float *areasUU,
-        const int8_t *normalSign, const uint8_t *isThrusting, int8_t *latchedParityIO,
+        const int8_t *normalSign, const uint8_t * /*isThrusting*/, int8_t * /*latchedParityIO*/,
         int count, double mu, float totalDt, int substeps, double *deltaVOut,
         const double *dryMasses, double *fuelMasses, const double *ispSeconds, const uint8_t *finiteFuel)
     {
         IntegrateBatch(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
-                       normalSign, isThrusting, latchedParityIO, count, mu, totalDt, substeps, deltaVOut,
+                       normalSign, count, mu, totalDt, substeps, deltaVOut,
                        dryMasses, fuelMasses, ispSeconds, finiteFuel);
     }
 }

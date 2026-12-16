@@ -1,0 +1,153 @@
+using System;
+using System.Reflection;
+using NUnit.Framework;
+using Unity.Mathematics;
+using UnityEngine;
+
+public class PhysicsBatchTests
+{
+    [Test]
+    public void MixedBatchMatchesSingleBodyIntegrationExactly()
+    {
+        const int count = 137;
+        const double mu = 398.6004418;
+        var p = new double3[count];
+        var v = new double3[count];
+        var mass = new double[count];
+        var thrust = new Vector3[count];
+        var cd = new float[count];
+        var area = new float[count];
+        var sign = new sbyte[count];
+        var firing = new byte[count];
+        var parity = new sbyte[count];
+        var dv = new double[count];
+        var dry = new double[count];
+        var fuel = new double[count];
+        var isp = new double[count];
+        var finite = new byte[count];
+        for (int i = 0; i < count; i++)
+        {
+            p[i] = new double3(645 + i, 0, 0);
+            v[i] = new double3(0, 0, 0.75);
+            dry[i] = 100;
+            fuel[i] = 0.1;
+            mass[i] = dry[i] + fuel[i];
+            isp[i] = 200;
+            cd[i] = 2.2f;
+            area[i] = 2e-7f;
+            sign[i] = (sbyte)(i % 3 - 1);
+            finite[i] = (byte)(i % 2);
+            firing[i] = (byte)(i % 5 == 0 ? 0 : 1);
+            thrust[i] = Vector3.up * (0.05f * firing[i]);
+        }
+        var initial = (double3[])p.Clone();
+        NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(p, v, mass, thrust, cd, area, sign,
+            firing, parity, count, mu, 1f, 50, dv, dry, fuel, isp, finite);
+        for (int i = 0; i < count; i++)
+        {
+            var pos = new[] { initial[i] };
+            var vel = new[] { new double3(0, 0, 0.75) };
+            var tank = new[] { 0.1 };
+            var delta = new double[1];
+            var latch = new sbyte[1];
+            NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(pos, vel, new[] { mass[i] },
+                new[] { thrust[i] }, new[] { cd[i] }, new[] { area[i] }, new[] { sign[i] },
+                new[] { firing[i] }, latch, 1, mu, 1f, 50, delta,
+                new[] { dry[i] }, tank, new[] { isp[i] }, new[] { finite[i] });
+            Assert.AreEqual(pos[0], p[i]);
+            Assert.AreEqual(vel[0], v[i]);
+            Assert.AreEqual(tank[0], fuel[i]);
+            Assert.AreEqual(delta[0], dv[i]);
+            Assert.AreEqual(latch[0], parity[i]);
+        }
+    }
+
+    [TestCase(0.0, 1, false)]
+    [TestCase(0.005, 0, false)]
+    [TestCase(0.0, 1, true)]
+    public void FastCrossingResolvesFirstEntryAndRejectsNearMiss(double offset, int expected, bool accelerated)
+    {
+        using var rig = SimTestBootstrap.CreateBasic(2);
+        var runtime = rig.Root.AddComponent<BodyRuntimeCoordinator>();
+        rig.Ctx.BodyRuntimeCoordinator = runtime;
+        runtime.Initialize(rig.Ctx);
+        rig.Earth.trueMass = 5.972e24;
+        int events = 0;
+        double3 contact = default;
+        runtime.SatellitesCollided += (a, b, position) => { events++; contact = position; };
+        for (int i = 0; i < 2; i++)
+        {
+            var body = rig.Satellites[i];
+            body.radius = 0.002f;
+            body.dragCoefficient = 0;
+            body.state.position = new double3(800, i * offset, i == 0 ? -0.57 : 0.57);
+            body.state.velocity = new double3(0, 0, i == 0 ? 1 : -1);
+            if (accelerated)
+            {
+                // Both start stationary. Thrust must be included in the broad phase.
+                body.trueMass = 100;
+                body.state.velocity = double3.zero;
+                body.state.force = Vector3.forward * (i == 0 ? 100f : -100f);
+            }
+            body.state.mass = body.DryMassKilograms;
+        }
+        // Stop before end-of-frame destruction, which requires Play Mode.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var stepper = typeof(BodyService).GetField("physicsStepper", flags).GetValue(rig.BodyService);
+        void Call(string method, params object[] args) => stepper.GetType().GetMethod(method, flags).Invoke(stepper, args);
+        Call("UpdateGravitationalParameter");
+        Call("PrepareBodyBuffers", 2, null);
+        Call("IntegrateChunk", 2, 2f, null, -1, Vector3.zero);
+        Assert.AreEqual(expected, events);
+        if (expected > 0) Assert.AreEqual(0.002, Math.Abs(contact.z), 1e-7);
+    }
+
+    [Explicit("Measures wall time in the editor. Run separately on an idle machine.")]
+    [TestCase(250, 5f, false)]
+    [TestCase(500, 3f, false)]
+    [TestCase(750, 2f, false)]
+    [TestCase(1000, 1.5f, false)]
+    [TestCase(1000, 1.5f, true)]
+    [TestCase(1, 0.02f, false)]
+    [TestCase(100, 0.02f, false)]
+    [TestCase(500, 0.2f, false)]
+    [TestCase(1000, 2f, false)]
+    [TestCase(1000, 20f, false)]
+    [TestCase(500, 2f, true)]
+    [TestCase(100, 20f, true)]
+    public void MeasurePhysicsStep(int count, float seconds, bool dense)
+    {
+        using var rig = SimTestBootstrap.CreateBasic(count);
+        var runtime = rig.Root.AddComponent<BodyRuntimeCoordinator>();
+        rig.Ctx.BodyRuntimeCoordinator = runtime;
+        runtime.Initialize(rig.Ctx);
+        rig.Earth.trueMass = 5.972e24;
+        double speed = Math.Sqrt(PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms / 700);
+        var stepper = typeof(BodyService).GetField("physicsStepper",
+            BindingFlags.NonPublic | BindingFlags.Instance).GetValue(rig.BodyService);
+        var step = (Action<float>)Delegate.CreateDelegate(typeof(Action<float>), stepper, "Step");
+        for (int i = 0; i < count; i++)
+        {
+            var body = rig.Satellites[i];
+            body.trueMass = 100;
+            body.radius = 0.002f;
+            // A full ring or a convoy with 2.5 km between satellites.
+            double angle = i * (dense ? 0.25 / 700 : 2 * Math.PI / count);
+            var radial = new double3(Math.Cos(angle), 0, Math.Sin(angle));
+            body.state = new NBody.OrbitalState(radial * 700, new double3(-radial.z, 0, radial.x) * speed,
+                (float)rig.Earth.trueMass, 100, body.radius, 2.2f, Vector3.zero);
+        }
+        var samples = new double[9];
+        var timer = new System.Diagnostics.Stopwatch();
+        for (int i = -2; i < samples.Length; i++)
+        {
+            timer.Restart();
+            step(seconds);
+            timer.Stop();
+            if (i >= 0) samples[i] = timer.Elapsed.TotalMilliseconds;
+        }
+        Array.Sort(samples);
+        TestContext.WriteLine($"Median step {samples[4]:F4} ms");
+        Assert.AreEqual(count + 1, rig.BodyService.Bodies.Count);
+    }
+}

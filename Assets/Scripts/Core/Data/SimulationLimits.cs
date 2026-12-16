@@ -18,4 +18,7 @@ public static class SimulationLimits
     public const float MinSatelliteRadiusMeters = 2f;
     public const float MaxSatelliteRadiusMeters = 300f;
     public const int DefaultMaxConstellationSatellites = 50;
+    public const int MaxSatellites = 1000;
+    public static string SatelliteLimitMessage =>
+        $"Satellite limit reached ({MaxSatellites:N0}). Remove a satellite to add another.";
 }

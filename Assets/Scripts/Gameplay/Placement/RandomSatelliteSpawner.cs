@@ -133,13 +133,19 @@ public class RandomSatelliteSpawner : MonoBehaviour
     /// </summary>
     private void SpawnRandomSatellites(int count)
     {
+        int available = satelliteSpawner.RemainingSatelliteSlots;
+        if (available == 0)
+        {
+            placementManager.SetFeedback(SimulationLimits.SatelliteLimitMessage);
+            return;
+        }
         int placed = 0;
         NBody last = null;
 
         satelliteSpawner.BeginBulkSpawn();
         try
         {
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < Mathf.Min(count, available); i++)
             {
                 if (TryPlaceOneRandomSatellite(out var created))
                 {
@@ -158,6 +164,8 @@ public class RandomSatelliteSpawner : MonoBehaviour
             satelliteSpawner.TrackBody(last);
         }
 
+        if (placed == available)
+            placementManager.SetFeedback($"Spawned {placed} satellite(s). {SimulationLimits.SatelliteLimitMessage}");
         Debug.Log($"RandomSatelliteSpawner: Spawned {placed}/{count} random satellite(s).");
     }
 
@@ -217,7 +225,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
                     name = name.Substring(0, 15);
 
                 created = satelliteSpawner.SpawnSatellite(name, pos, mass, vel, trackAfterSpawn: false);
-                return true;
+                return created != null;
             }
             catch
             {

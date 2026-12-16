@@ -240,7 +240,7 @@ public class ObjectPlacementManager : MonoBehaviour
         }
 
         if (!_spawnBuilder.TryBuildConstellationSpawn(
-                _maxConstellationSatellites,
+                Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots),
                 out var constellation,
                 out string error))
         {
@@ -427,7 +427,7 @@ public class ObjectPlacementManager : MonoBehaviour
         _fields?.SetTrackCamButtonInteractable(state);
     }
 
-    private void SetFeedback(string msg)
+    internal void SetFeedback(string msg)
     {
         _fields?.SetFeedback(msg);
     }
@@ -460,6 +460,12 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     private bool CanStartPlacement(out string error)
     {
+        if (_ctx?.BodyService?.RemainingSatelliteSlots == 0)
+        {
+            error = SimulationLimits.SatelliteLimitMessage;
+            return false;
+        }
+
         if (PendingPlacement.HasSatellite)
         {
             error = $"Finish setting velocity for '{PendingPlacement.SatelliteName}' first.";

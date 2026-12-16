@@ -66,26 +66,17 @@ public class TimeController : MonoBehaviour
 
     public static float MaxTimeScaleForSatelliteCount(int satelliteCount)
     {
-        if (satelliteCount <= 10) return 250f;
-        if (satelliteCount <= 25) return 150f;
-        if (satelliteCount <= 50) return 100f;
-        if (satelliteCount < 300) return 75f;
-        return 50f;
+        // One 20 ms base step per warp unit. Keep coasting batches at or
+        // below 75,000 body-substeps to leave time for rendering and UI.
+        if (satelliteCount <= 250) return 250f;
+        if (satelliteCount <= 500) return 150f;
+        if (satelliteCount <= 750) return 100f;
+        return 75f;
     }
 
     private void OnBodyMembershipChanged()
     {
-        int satelliteCount = 0;
-        if (bodyService != null)
-        {
-            foreach (NBody body in bodyService.Bodies)
-            {
-                if (body != null && !body.isCentralBody)
-                    satelliteCount++;
-            }
-        }
-
-        satelliteMaxTimeScale = MaxTimeScaleForSatelliteCount(satelliteCount);
+        satelliteMaxTimeScale = MaxTimeScaleForSatelliteCount(bodyService?.SatelliteCount ?? 0);
         float allowedMax = EffectiveMaxTimeScale;
         if (previousTimeScale > allowedMax)
             SetTimeScale(allowedMax);
