@@ -239,12 +239,6 @@ public partial class ManeuverNodeManager
         RefreshSetupNodeButtonState();
     }
 
-    public void RemoveNode(ManeuverNode node)
-    {
-        if (node == draftNode) RemoveDraftNode();
-        else if (node == CurrentNode) ClearNode();
-    }
-
     public void DragNodeToFloatIndex(float floatIndex)
     {
         SetNodeAtFloatIndex(floatIndex);

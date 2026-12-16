@@ -2,15 +2,6 @@ using UnityEngine;
 
 public static class ManeuverBurnMath
 {
-    public static bool IsBurnActiveAtTime(ManeuverNode node, NBody targetBody, double simulationTime)
-    {
-        return node != null &&
-               node.isFinalized &&
-               node.targetBody == targetBody &&
-               simulationTime >= node.burnTime &&
-               simulationTime < GetBurnEndTime(node);
-    }
-
     public static bool DoesBurnOverlap(ManeuverNode node, NBody targetBody, double startTime, double endTime)
     {
         return node != null &&

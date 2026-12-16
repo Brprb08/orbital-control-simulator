@@ -47,11 +47,6 @@ public static class SatelliteSizing
         return Mathf.Lerp(MinVisualScale, MaxVisualScale, Mathf.Clamp01(t));
     }
 
-    public static Vector3 DefaultVisualScale()
-    {
-        return ResolveVisualScale(Vector3.one * DefaultPhysicalRadiusMeters);
-    }
-
     public static Vector3 ResolveVisualScaleFromSimRadius(float radiusSimUnits)
     {
         return ResolveVisualScale(Vector3.one * radiusSimUnits * SimMetersPerUnit);

@@ -78,6 +78,10 @@ public static class TrajectoryPredictionPlanner
     private const int FastMinSteps = 2000;
     private const int FastMaxSteps = 12000;
     private const int DefaultGpuMaxOutputPoints = 2500;
+
+    // The kernel emits step zero, then every stride-th step before Steps.
+    public static int GpuSampleStride(int steps) =>
+        steps <= 1 ? 1 : 1 + (steps - 1) / DefaultGpuMaxOutputPoints;
     private const int MatchedRealtimeMaxOutputPoints = 1200;
     private const int MatchedFinalMaxOutputPoints = 2200;
 

@@ -227,7 +227,6 @@ public class BodyDropdownManager : MonoBehaviour
 
     private void OnBodyAdded(NBody _) => QueueRebuildOptionsAndSelection();
     private void OnBodyRemoved(NBody _) => QueueRebuildOptionsAndSelection();
-    private void OnCentralBodyChanged(NBody _) => QueueRebuildOptionsAndSelection();
     private void OnConstellationRegistryChanged() => QueueRebuildOptionsAndSelection();
 
     private void HandleDropdownShown(RectTransform listRt) => _openListRt = listRt;

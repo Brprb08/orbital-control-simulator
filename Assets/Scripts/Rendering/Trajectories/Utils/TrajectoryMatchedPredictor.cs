@@ -494,8 +494,6 @@ public static class TrajectoryMatchedPredictor
     {
         public readonly double Seconds, DistanceMeters, RelativeSpeedMetersPerSecond;
         public readonly double3 ControlledPosition, TargetPosition;
-        public readonly string Error;
-        public bool IsValid => Error == null;
 
         public Encounter(double seconds, double3 a, double3 b, double3 va, double3 vb)
         {
@@ -504,13 +502,6 @@ public static class TrajectoryMatchedPredictor
             TargetPosition = b;
             DistanceMeters = math.distance(a, b) * SimulationUnits.MetersPerUnit;
             RelativeSpeedMetersPerSecond = math.distance(va, vb) * SimulationUnits.MetersPerUnit;
-            Error = null;
-        }
-
-        public Encounter(string error)
-        {
-            this = default;
-            Error = error;
         }
     }
 
@@ -519,13 +510,6 @@ public static class TrajectoryMatchedPredictor
     /// Scans a bounded window and refines approaching-to-separating transitions using the
     /// same native integrator. Endpoint minima are retained rather than inventing an encounter.
     /// </summary>
-    public static Encounter PredictClosestApproach(TrajectoryMatchedPredictionWorkItem a,
-        TrajectoryMatchedPredictionWorkItem b, double horizonSeconds, CancellationToken cancellation)
-    {
-        var timeline = PredictEncounterTimeline(a, b, horizonSeconds, cancellation);
-        return timeline.TryGetClosest(0, out var result) ? result : new Encounter(timeline.Error ?? "No prediction coverage.");
-    }
-
     public static EncounterTimeline PredictEncounterTimeline(TrajectoryMatchedPredictionWorkItem a,
         TrajectoryMatchedPredictionWorkItem b, double horizonSeconds, CancellationToken cancellation,
         EncounterBurn burn = default, bool extendForBurnOrbit = false, EncounterBurn[] sequence = null)
@@ -728,10 +712,10 @@ public static class TrajectoryMatchedPredictor
         if (workItem.Steps <= 0 || workItem.MaxOutputPoints <= 1)
             return new TrajectoryMatchedPredictionResult(Array.Empty<Vector3>(), 0f);
 
-        int lodFactor = Mathf.Max(1, workItem.Steps / workItem.MaxOutputPoints);
-        int outputCount = Mathf.CeilToInt((float)workItem.Steps / lodFactor);
-        if (outputCount <= 0)
-            return new TrajectoryMatchedPredictionResult(Array.Empty<Vector3>(), 0f);
+        // Equal intervals keep the last timestamp accurate for non-divisible horizons.
+        int outputCount = Mathf.Min(workItem.Steps, workItem.MaxOutputPoints);
+        float chunkDt = (float)((double)workItem.Steps * workItem.DeltaTime / outputCount);
+        int substeps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / MaxNativeStepDt));
 
         double3[] positions = { workItem.StartPosition };
         double3[] velocities = { workItem.StartVelocity };
@@ -744,14 +728,9 @@ public static class TrajectoryMatchedPredictor
         sbyte[] latchedParity = { 0 };
 
         Vector3[] result = new Vector3[outputCount];
-        int remainingSteps = workItem.Steps;
-
-        for (int i = 0; i < outputCount && remainingSteps > 0; i++)
+        for (int i = 0; i < outputCount; i++)
         {
             cancellation.ThrowIfCancellationRequested();
-            int stepChunk = Mathf.Min(lodFactor, remainingSteps);
-            float chunkDt = stepChunk * workItem.DeltaTime;
-            int substeps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / MaxNativeStepDt));
 
             NativePhysics.BatchTwoBodyIntegrateMuEx(
                 positions,
@@ -776,10 +755,9 @@ public static class TrajectoryMatchedPredictor
                 (float)positions[0].z
             );
 
-            remainingSteps -= stepChunk;
         }
 
-        return new TrajectoryMatchedPredictionResult(result, workItem.DeltaTime * lodFactor);
+        return new TrajectoryMatchedPredictionResult(result, chunkDt);
     }
 
 }

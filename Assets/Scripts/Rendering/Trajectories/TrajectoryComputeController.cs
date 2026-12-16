@@ -14,11 +14,8 @@ public class TrajectoryComputeController : MonoBehaviour
     [Header("Compute Shader")]
     public ComputeShader trajectoryComputeShader;
 
-    [Header("LOD")]
-    private int lodFactor = 1;
-    private int outputCount = 0;
+    private const int PointBytes = sizeof(float) * 3;
 
-    private SimContext ctx;
     private int rungeKuttaKernelIndex = -1;
 
     // The GPU driver will happily queue every drag/slider update. Keeping only the
@@ -30,45 +27,13 @@ public class TrajectoryComputeController : MonoBehaviour
     private bool shuttingDown;
 
     // Requests are serialized, so these buffers can be retained and grown instead
-    // of allocating/releasing six GPU resources for every preview refresh.
-    private ComputeBuffer initialPositionBuffer;
-    private ComputeBuffer initialVelocityBuffer;
-    private ComputeBuffer massBuffer;
+    // of allocating new GPU resources for every preview refresh.
     private ComputeBuffer bodyPositionsBuffer;
     private ComputeBuffer bodyMassesBuffer;
     private ComputeBuffer outputTrajectoryBuffer;
 
     private static readonly Vector3[] EmptyBodyPositionData = { Vector3.zero };
     private static readonly float[] EmptyBodyMassData = { 0f };
-
-    private sealed class TrajectoryRequestContext
-    {
-        public ComputeBuffer initialPositionBuffer;
-        public ComputeBuffer initialVelocityBuffer;
-        public ComputeBuffer massBuffer;
-        public ComputeBuffer bodyPositionsBuffer;
-        public ComputeBuffer bodyMassesBuffer;
-        public ComputeBuffer outputTrajectoryBuffer;
-        public Action<Vector3[]> onComplete;
-        public int outputCount;
-        private bool cleanedUp;
-
-        public void Cleanup()
-        {
-            if (cleanedUp)
-                return;
-
-            cleanedUp = true;
-
-            initialPositionBuffer = null;
-            initialVelocityBuffer = null;
-            massBuffer = null;
-            bodyPositionsBuffer = null;
-            bodyMassesBuffer = null;
-            outputTrajectoryBuffer = null;
-            onComplete = null;
-        }
-    }
 
     private sealed class QueuedTrajectoryRequest
     {
@@ -81,11 +46,6 @@ public class TrajectoryComputeController : MonoBehaviour
         public float DeltaTime;
         public int Steps;
         public Action<Vector3[]> OnComplete;
-    }
-
-    public void Initialize(SimContext ctx)
-    {
-        this.ctx = ctx;
     }
 
     /// <summary>
@@ -177,9 +137,6 @@ public class TrajectoryComputeController : MonoBehaviour
 
     private void ReleaseBuffers()
     {
-        ReleaseBuffer(ref initialPositionBuffer);
-        ReleaseBuffer(ref initialVelocityBuffer);
-        ReleaseBuffer(ref massBuffer);
         ReleaseBuffer(ref bodyPositionsBuffer);
         ReleaseBuffer(ref bodyMassesBuffer);
         ReleaseBuffer(ref outputTrajectoryBuffer);
@@ -221,41 +178,21 @@ public class TrajectoryComputeController : MonoBehaviour
         int steps = queuedRequest.Steps;
         Action<Vector3[]> onComplete = queuedRequest.OnComplete;
 
-        float bodyMassFloat = bodyMass;
-        const int maxPoints = 2500;
-        lodFactor = Mathf.Max(1, steps / maxPoints);
-        outputCount = (int)Mathf.Ceil((float)steps / lodFactor);
-
-        var requestContext = new TrajectoryRequestContext
-        {
-            initialPositionBuffer = AcquireBuffer(ref initialPositionBuffer, 1, sizeof(float) * 3),
-            initialVelocityBuffer = AcquireBuffer(ref initialVelocityBuffer, 1, sizeof(float) * 3),
-            massBuffer = AcquireBuffer(ref massBuffer, 1, sizeof(float)),
-            bodyPositionsBuffer = AcquireBuffer(ref bodyPositionsBuffer, Mathf.Max(1, otherBodyPositions.Length), sizeof(float) * 3),
-            bodyMassesBuffer = AcquireBuffer(ref bodyMassesBuffer, Mathf.Max(1, otherBodyMasses.Length), sizeof(float)),
-            outputTrajectoryBuffer = AcquireBuffer(ref outputTrajectoryBuffer, outputCount, sizeof(float) * 3),
-            onComplete = onComplete,
-            outputCount = outputCount
-        };
-
-        requestContext.initialPositionBuffer.SetData(new[] { startPos });
-        requestContext.initialVelocityBuffer.SetData(new[] { startVel });
-        requestContext.massBuffer.SetData(new[] { bodyMassFloat });
-
-        requestContext.bodyPositionsBuffer.SetData(
-            otherBodyPositions.Length > 0 ? otherBodyPositions : EmptyBodyPositionData
-        );
-        requestContext.bodyMassesBuffer.SetData(
-            otherBodyMasses.Length > 0 ? otherBodyMasses : EmptyBodyMassData
-        );
+        int lodFactor = TrajectoryPredictionPlanner.GpuSampleStride(steps);
+        int outputCount = 1 + (steps - 1) / lodFactor;
+        AcquireBuffer(ref bodyPositionsBuffer, Mathf.Max(1, otherBodyPositions.Length), PointBytes);
+        AcquireBuffer(ref bodyMassesBuffer, Mathf.Max(1, otherBodyMasses.Length), sizeof(float));
+        AcquireBuffer(ref outputTrajectoryBuffer, outputCount, PointBytes);
+        bodyPositionsBuffer.SetData(otherBodyPositions.Length > 0 ? otherBodyPositions : EmptyBodyPositionData);
+        bodyMassesBuffer.SetData(otherBodyMasses.Length > 0 ? otherBodyMasses : EmptyBodyMassData);
 
         int kernelIndex = GetRungeKuttaKernelIndex();
-        trajectoryComputeShader.SetBuffer(kernelIndex, "initialPosition", requestContext.initialPositionBuffer);
-        trajectoryComputeShader.SetBuffer(kernelIndex, "initialVelocity", requestContext.initialVelocityBuffer);
-        trajectoryComputeShader.SetBuffer(kernelIndex, "mass", requestContext.massBuffer);
-        trajectoryComputeShader.SetBuffer(kernelIndex, "bodyPositions", requestContext.bodyPositionsBuffer);
-        trajectoryComputeShader.SetBuffer(kernelIndex, "bodyMasses", requestContext.bodyMassesBuffer);
-        trajectoryComputeShader.SetBuffer(kernelIndex, "outTrajectory", requestContext.outputTrajectoryBuffer);
+        trajectoryComputeShader.SetVector("initialPosition", startPos);
+        trajectoryComputeShader.SetVector("initialVelocity", startVel);
+        trajectoryComputeShader.SetFloat("mass", bodyMass);
+        trajectoryComputeShader.SetBuffer(kernelIndex, "bodyPositions", bodyPositionsBuffer);
+        trajectoryComputeShader.SetBuffer(kernelIndex, "bodyMasses", bodyMassesBuffer);
+        trajectoryComputeShader.SetBuffer(kernelIndex, "outTrajectory", outputTrajectoryBuffer);
 
         // Pass constants
         trajectoryComputeShader.SetFloat("deltaTime", dt);
@@ -264,18 +201,12 @@ public class TrajectoryComputeController : MonoBehaviour
         trajectoryComputeShader.SetInt("numOtherBodies", otherBodyPositions.Length);
 
         trajectoryComputeShader.SetInt("lodFactor", lodFactor);
-        trajectoryComputeShader.SetInt("outputCount", outputCount);
 
         trajectoryComputeShader.Dispatch(kernelIndex, 1, 1, 1);
 
-        // Use AsyncGPUReadback to avoid blocking the CPU
-        AsyncGPUReadback.Request(
-            requestContext.outputTrajectoryBuffer,
-            (AsyncGPUReadbackRequest request) =>
-            {
-                OnAsyncReadbackComplete(request, requestContext);
-            }
-        );
+        // Retained buffers may be larger than this request. Transfer only live samples.
+        AsyncGPUReadback.Request(outputTrajectoryBuffer, outputCount * PointBytes, 0,
+            request => OnAsyncReadbackComplete(request, onComplete));
     }
 
     private int GetRungeKuttaKernelIndex()
@@ -289,7 +220,7 @@ public class TrajectoryComputeController : MonoBehaviour
     /// <summary>
     /// Handles the completion of an asynchronous GPU readback request.
     /// </summary>
-    private void OnAsyncReadbackComplete(AsyncGPUReadbackRequest request, TrajectoryRequestContext requestContext)
+    private void OnAsyncReadbackComplete(AsyncGPUReadbackRequest request, Action<Vector3[]> onComplete)
     {
         try
         {
@@ -299,19 +230,14 @@ public class TrajectoryComputeController : MonoBehaviour
             if (request.hasError)
             {
                 Debug.LogError("AsyncGPUReadbackRequest error when reading trajectory buffer!");
-                requestContext.onComplete?.Invoke(null);
+                onComplete?.Invoke(null);
                 return;
             }
 
-            var data = request.GetData<Vector3>();
-            Vector3[] result = new Vector3[requestContext.outputCount];
-            for (int i = 0; i < result.Length; i++)
-                result[i] = data[i];
-            requestContext.onComplete?.Invoke(result);
+            onComplete?.Invoke(request.GetData<Vector3>().ToArray());
         }
         finally
         {
-            requestContext?.Cleanup();
             FinishRequest();
         }
     }
@@ -342,15 +268,14 @@ public class TrajectoryComputeController : MonoBehaviour
         }
     }
 
-    private static ComputeBuffer AcquireBuffer(ref ComputeBuffer buffer, int count, int stride)
+    private static void AcquireBuffer(ref ComputeBuffer buffer, int count, int stride)
     {
         if (buffer == null || buffer.count < count || buffer.stride != stride)
         {
             ReleaseBuffer(ref buffer);
-            buffer = new ComputeBuffer(count, stride);
+            buffer = new ComputeBuffer(Mathf.NextPowerOfTwo(count), stride);
         }
 
-        return buffer;
     }
 
     private static void ReleaseBuffer(ref ComputeBuffer buffer)

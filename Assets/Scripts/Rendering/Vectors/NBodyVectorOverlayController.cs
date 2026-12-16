@@ -318,10 +318,6 @@ public class NBodyVectorOverlayController : MonoBehaviour
         }
     }
 
-    public void SetVelocityEnabled(bool enabled) => showVelocity = enabled;
-    public void SetRadialEnabled(bool enabled) => showRadial = enabled;
-    public void SetNormalEnabled(bool enabled) => showNormal = enabled;
-
     /// <summary>Toggles all vectors from a UI button.</summary>
     public void ToggleFromUI() => ToggleAllVectors();
 

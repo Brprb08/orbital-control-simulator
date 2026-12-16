@@ -9,7 +9,7 @@ using UnityEngine;
 /// </summary>
 public static class TrajectoryConicSampler
 {
-    private const double MinimumEccentricityDirection = 1e-5;
+    private const double MinimumEccentricityDirection = 1e-12;
 
     public static bool TrySampleBoundOrbit(
         Vector3 startPosition,
@@ -24,11 +24,12 @@ public static class TrajectoryConicSampler
     }
 
     public static bool TrySampleBoundOrbit(double3 startPosition, double3 startVelocity,
-        double3 centralPosition, double centralMass, int sampleCount, out Vector3[] points)
+        double3 centralPosition, double centralMass, int sampleCount, out Vector3[] points,
+        double minimumPeriapsis = 0)
     {
         points = Array.Empty<Vector3>();
 
-        double mu = PhysicsConstants.G * centralMass;
+        double mu = PhysicsConstants.GDouble * centralMass;
         if (!(mu > 0d))
             return false;
 
@@ -53,6 +54,9 @@ public static class TrajectoryConicSampler
         double3 eccentricityVector = math.cross(v, math.cross(r, v)) / mu - radialDirection;
         double eccentricity = math.length(eccentricityVector);
         if (!(eccentricity >= 0d) || eccentricity >= 1d - 1e-7d)
+            return false;
+        // h²/(mu*(1+e)) avoids subtracting nearly equal values for elongated orbits.
+        if (hMagnitude * hMagnitude / (mu * (1d + eccentricity)) <= minimumPeriapsis)
             return false;
 
         double3 periapsisDirection = eccentricity > MinimumEccentricityDirection
@@ -86,9 +90,21 @@ public static class TrajectoryConicSampler
         points = new Vector3[count + 1];
         double semiMinorAxis = semiMajorAxis * Math.Sqrt(Math.Max(0d, 1d - eccentricity * eccentricity));
 
-        for (int i = 0; i <= count; i++)
+        // Redistribute eccentric anomaly toward the tight periapsis bend. This is
+        // a geometric parameter, never an elapsed time or an integration step.
+        double bias = 1d - Math.Sqrt(1d - eccentricity);
+        double low = -Math.PI, high = Math.PI;
+        for (int i = 0; i < 48; i++)
         {
-            double anomaly = eccentricAnomaly + (2d * Math.PI * i / count);
+            double mid = (low + high) * 0.5;
+            if (mid - bias * Math.Sin(mid) < eccentricAnomaly) low = mid;
+            else high = mid;
+        }
+        double start = (low + high) * 0.5;
+        for (int i = 1; i < count; i++)
+        {
+            double u = start + 2d * Math.PI * i / count;
+            double anomaly = u - bias * Math.Sin(u);
             double3 offset =
                 periapsisDirection * (semiMajorAxis * (Math.Cos(anomaly) - eccentricity)) +
                 transverseDirection * (semiMinorAxis * Math.Sin(anomaly));

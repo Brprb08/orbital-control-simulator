@@ -15,8 +15,6 @@ public class ButtonSelectionGroup : MonoBehaviour
     private ColorBlock[] defaultColors;
     private int selectedIndex = -1;
 
-    public int SelectedIndex => selectedIndex;
-
     private void Awake()
     {
         CaptureDefaults();

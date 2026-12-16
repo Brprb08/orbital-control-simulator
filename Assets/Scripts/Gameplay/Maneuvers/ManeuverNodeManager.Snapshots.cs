@@ -98,33 +98,4 @@ public partial class ManeuverNodeManager
         dt = orbit.orbitalPeriod / steps;
     }
 
-    private void ApplySnapshotToNode(
-        ManeuverNode node,
-        List<Vector3> snapshot,
-        double startTime,
-        float sampleDt,
-        bool rebuildPreview)
-    {
-        if (node == null || snapshot == null || snapshot.Count < 2)
-            return;
-
-        node.trajectorySnapshot = new List<Vector3>(snapshot);
-        node.snapshotStartTime = startTime;
-        node.snapshotDeltaTime = Mathf.Max(1e-5f, sampleDt);
-        ResolveNodeBurnTimeIntoFuture(node);
-        node.burnTime = System.Math.Max(node.burnTime, node.snapshotStartTime);
-        if (node == draftNode)
-            node.burnTime = System.Math.Max(node.burnTime, GetLastManualBurnEnd() + 1f);
-
-        UpdateManeuverPrediction(node);
-
-        if (node.marker != null)
-            node.marker.transform.position = node.position;
-
-        uiController?.SetupNodeSlider(node);
-
-        if (rebuildPreview)
-            previewController?.RequestPreview(node, interactionActive: false);
-    }
-
 }

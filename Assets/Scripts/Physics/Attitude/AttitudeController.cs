@@ -277,17 +277,6 @@ public class AttitudeController : MonoBehaviour
         }
     }
 
-    public Vector3 GetBurnDirection(Vector3 center, out bool lateral)
-    {
-        lateral = (mode == PointingMode.Normal || mode == PointingMode.AntiNormal);
-
-        Vector3 fwd = transform.forward;
-        if (fwd.sqrMagnitude < EPS)
-            fwd = Vector3.forward;
-
-        return fwd.normalized;
-    }
-
     private static void BuildTangentFrame(Vector3 rHat, out Vector3 tHat, out Vector3 nFallback)
     {
         Vector3 refUp = (Mathf.Abs(Vector3.Dot(rHat, Vector3.up)) < 0.9f) ? Vector3.up : Vector3.forward;

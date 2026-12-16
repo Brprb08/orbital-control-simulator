@@ -30,9 +30,9 @@ float3 ComputeAcceleration(float3 position, float thisMass)
 
 #pragma kernel RungeKutta
 
-StructuredBuffer<float3> initialPosition;  
-StructuredBuffer<float3> initialVelocity;  
-StructuredBuffer<float>  mass;            
+float3 initialPosition;
+float3 initialVelocity;
+float mass;
 
 uint lodFactor;  
 
@@ -44,9 +44,9 @@ uint steps;
 [numthreads(1, 1, 1)]
 void RungeKutta(uint3 id : SV_DispatchThreadID)
 {
-    float3 pos = initialPosition[0];
-    float3 vel = initialVelocity[0];
-    float thisMass = mass[0];
+    float3 pos = initialPosition;
+    float3 vel = initialVelocity;
+    float thisMass = mass;
 
     uint outIndex = 0;
     for (uint i = 0; i < steps; i++)
@@ -55,25 +55,8 @@ void RungeKutta(uint3 id : SV_DispatchThreadID)
         {
             outTrajectory[outIndex] = pos;
             outIndex++;
+            if (steps - i <= lodFactor) break;
         }
-
-        // float3 k1_pos = vel;
-        // float3 k1_vel = ComputeAcceleration(pos, thisMass);
-
-        // float3 k2_pos = vel + (k1_vel * (deltaTime / 2.0));
-        // float3 k2_vel = ComputeAcceleration(pos + (k1_pos * (deltaTime / 2.0)), thisMass);
-
-        // float3 k3_pos = vel + (k2_vel * (deltaTime / 2.0));
-        // float3 k3_vel = ComputeAcceleration(pos + (k2_pos * (deltaTime / 2.0)), thisMass);
-
-        // float3 k4_pos = vel + (k3_vel * deltaTime);
-        // float3 k4_vel = ComputeAcceleration(pos + (k3_pos * deltaTime), thisMass);
-
-        // pos += (deltaTime / 6.0) * (k1_pos + 2.0 * k2_pos + 2.0 * k3_pos + k4_pos);
-        // vel += (deltaTime / 6.0) * (k1_vel + 2.0 * k2_vel + 2.0 * k3_vel + k4_vel);
-
-
-
 
         // RK2 (midpoint) for state y = [pos, vel]
         // k1 at current state

@@ -5,8 +5,6 @@ public class VectorOverlayUIController
 
     private bool vectorsVisible = true;
 
-    public bool VectorsVisible => vectorsVisible;
-
     public VectorOverlayUIController(UIReferences refs, NBodyVectorOverlayController vectorOverlayController)
     {
         this.refs = refs;

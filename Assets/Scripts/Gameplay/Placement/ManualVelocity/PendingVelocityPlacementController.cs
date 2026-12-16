@@ -260,22 +260,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RestageOrbitIntent("Orbit shaping cleared.");
     }
 
-    public void SetVelocitySpeedScale(float scale)
-    {
-        if (!HasPendingPlacement())
-            return;
-
-        if (!float.IsFinite(scale) || scale <= 0f)
-        {
-            SetVelocityFeedback("Velocity scale must be greater than zero.");
-            return;
-        }
-
-        _orbitIntent.SetVelocityScale(scale);
-        RefreshSpeedIntentButtonStates();
-        RestageOrbitIntent($"{scale:0.##}x circular-speed velocity staged.");
-    }
-
     private void SetIntentFeedback(string message)
     {
         string summary = GetOrbitIntentSummary();

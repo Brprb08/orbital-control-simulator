@@ -27,8 +27,6 @@ internal readonly struct CameraTarget
     public bool IsBody => Kind == TargetKind.Body && Body != null;
     public bool IsPlaceholder => Kind == TargetKind.Placeholder && Placeholder != null;
     public bool IsEarth => Kind == TargetKind.Earth && Body != null;
-    public bool IsNone => Kind == TargetKind.None;
-
     public CameraMode Mode => IsEarth ? CameraMode.Earth : CameraMode.Track;
 
     public static CameraTarget None() => new(TargetKind.None, null, null);

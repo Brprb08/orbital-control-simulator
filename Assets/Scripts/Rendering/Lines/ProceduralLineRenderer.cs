@@ -1,17 +1,20 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+using Unity.Profiling;
 using System;
 using System.Collections.Generic;
 
 /// <summary>
-/// Mesh-based polyline renderer that builds a static tube/ribbon or camera-facing quad strip.
-/// Points are passed in world space via UpdateLine, but the mesh is built
-/// in local space so this object can be parented/scaled normally.
+/// World-space polylines. Default billboards expand a centerline on the GPU.
+/// Other modes and custom materials use a local-space mesh.
 /// </summary>
 [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
 [DefaultExecutionOrder(200)]
 public class ProceduralLineRenderer : MonoBehaviour
 {
+    private static readonly ProfilerMarker UploadMarker = new ProfilerMarker("Trajectory.UploadCenterline");
+    private static readonly ProfilerMarker DrawMarker = new ProfilerMarker("Trajectory.DrawCenterline");
+    private static readonly ProfilerMarker MeshMarker = new ProfilerMarker("Trajectory.RebuildMesh");
     public enum LineFacingMode
     {
         GpuBillboard,
@@ -23,6 +26,7 @@ public class ProceduralLineRenderer : MonoBehaviour
     [Header("Line Settings")]
     [Tooltip("GpuBillboard keeps screen-space thickness in the shader without CPU rebuilds on camera movement.")]
     public LineFacingMode facingMode = LineFacingMode.GpuBillboard;
+    public bool useGpuBufferRendering = true;
 
     [Tooltip("Base width in world units near the camera.")]
     [Min(0.0001f)]
@@ -63,7 +67,7 @@ public class ProceduralLineRenderer : MonoBehaviour
     public float defaultAlpha = 0.78f;
 
     [Header("Smoothing")]
-    [Tooltip("If true, long segments are subdivided once in UpdateLine (not every frame).")]
+    [Tooltip("Subdivide long segments in the vertex shader or during fallback mesh preparation.")]
     public bool enableSmoothing = true;
 
     [Tooltip("If true, visual-only Catmull-Rom interpolation is used between sampled points. Original samples are preserved.")]
@@ -100,6 +104,26 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     // Original world-space centerline points from the sim
     private Vector3[] worldPoints;
+    private int pointCount;
+    private Material ownedMaterial;
+    private Material gpuMaterial;
+    private ComputeBuffer pointBuffer;
+    private Bounds gpuBounds;
+    // One immutable strip topology shared by all visible lines. Two vertices per
+    // sample instead of six independent vertex invocations per segment.
+    private static GraphicsBuffer stripIndices;
+    private static int stripUsers;
+    private int subdivisionLimit;
+    private int currentSubdivisions;
+    private float maxChordError;
+    private const int BlockSize = 16;
+    private Bounds[] blocks;
+    [Min(0.05f)] public float curveTolerancePixels = 0.22f;
+    [Tooltip("Camera used to estimate screen-space curvature. Defaults to the main camera.")]
+    public Camera detailCamera;
+    private bool gpuActive;
+    private bool uploadPending;
+    private bool shaderUnavailable;
 
     // Smoothed world-space points actually used to build the mesh
     private Vector3[] smoothedWorldPoints;
@@ -124,7 +148,7 @@ public class ProceduralLineRenderer : MonoBehaviour
     // Reusable list for smoothing to avoid per-UpdateLine allocs
     private readonly List<Vector3> smoothingBuffer = new List<Vector3>(1024);
 
-    public bool HasPoints => smoothedWorldPoints != null && smoothedWorldPoints.Length > 1;
+    public bool HasPoints => pointCount > 1;
 
     void Awake()
     {
@@ -157,7 +181,7 @@ public class ProceduralLineRenderer : MonoBehaviour
                     facingMode = LineFacingMode.StaticTube;
             }
 
-            var mat = new Material(shader);
+            var mat = ownedMaterial = new Material(shader);
             if (!mat.shader)
                 Debug.LogWarning("[ProceduralLineRenderer] No compatible line shader found.");
             meshRenderer.sharedMaterial = mat;
@@ -237,10 +261,11 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     public void Clear()
     {
+        ReleasePoints();
+        pointCount = 0;
         if (lineMesh != null)
             lineMesh.Clear();
 
-        worldPoints = null;
         smoothedWorldPoints = null;
         meshDirty = false;
         hasBuiltMesh = false;
@@ -248,17 +273,16 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     public Vector3[] GetWorldPointsCopy()
     {
-        if (worldPoints == null || worldPoints.Length < 2)
+        if (!HasPoints)
             return Array.Empty<Vector3>();
 
-        var copy = new Vector3[worldPoints.Length];
-        Array.Copy(worldPoints, copy, worldPoints.Length);
+        var copy = new Vector3[pointCount];
+        Array.Copy(worldPoints, copy, pointCount);
         return copy;
     }
 
     /// <summary>
-    /// Update the line points in world space. Smoothing (if enabled) happens here once,
-    /// not every frame.
+    /// Copy world-space samples. GPU uploads are deferred until the line is visible.
     /// </summary>
     public void UpdateLine(Vector3[] points)
     {
@@ -300,10 +324,27 @@ public class ProceduralLineRenderer : MonoBehaviour
 
         this.smoothClosedLoop = nextClosedLoop;
 
-        if (worldPoints == null || worldPoints.Length != baseCount)
-            worldPoints = new Vector3[baseCount];
+        if (worldPoints == null || worldPoints.Length < baseCount)
+            worldPoints = new Vector3[Mathf.NextPowerOfTwo(baseCount)];
 
         Array.Copy(points, worldPoints, baseCount);
+        this.pointCount = baseCount;
+        PrepareGeometry(CanDrawProcedurally());
+    }
+
+    private void PrepareGeometry(bool procedural)
+    {
+        if (procedural)
+        {
+            if (hasBuiltMesh) lineMesh.Clear();
+            hasBuiltMesh = false;
+            gpuActive = true;
+            uploadPending = true;
+            return;
+        }
+
+        ReleasePoints();
+        int baseCount = pointCount;
 
         bool doSmoothing = enableSmoothing && baseCount <= smoothingInputSoftLimit;
 
@@ -330,7 +371,7 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     private bool IsSameInputLine(Vector3[] points, int count, bool nextClosedLoop)
     {
-        if (worldPoints == null || worldPoints.Length != count || smoothClosedLoop != nextClosedLoop)
+        if (pointCount != count || smoothClosedLoop != nextClosedLoop)
             return false;
 
         float thresholdSq = noOpPointDistance * noOpPointDistance;
@@ -455,13 +496,174 @@ public class ProceduralLineRenderer : MonoBehaviour
             meshRenderer.enabled = isVisible;
     }
 
+    private bool CanDrawProcedurally()
+    {
+        if (!useGpuBufferRendering || facingMode != LineFacingMode.GpuBillboard ||
+            !ownedMaterial || meshRenderer.sharedMaterial != ownedMaterial || shaderUnavailable)
+            return false;
+        if (gpuMaterial) return true;
+        Shader shader = Resources.Load<Shader>("GpuTrajectoryLine");
+        if (!SystemInfo.supportsComputeShaders || !shader || !shader.isSupported)
+        {
+            shaderUnavailable = true;
+            return false;
+        }
+        gpuMaterial = new Material(shader);
+        return true;
+    }
+
+    private void UploadCenterline()
+    {
+        using var profile = UploadMarker.Auto();
+        if (pointBuffer == null || pointBuffer.count < pointCount)
+        {
+            if (pointBuffer == null) stripUsers++;
+            else pointBuffer.Release();
+            pointBuffer = new ComputeBuffer(worldPoints.Length, sizeof(float) * 3);
+            gpuMaterial.SetBuffer("_LinePoints", pointBuffer);
+        }
+        pointBuffer.SetData(worldPoints, 0, 0, pointCount);
+        int segments = pointCount - 1;
+        int budget = Mathf.Min(maxSmoothedPoints, targetRenderedPointBudget);
+        subdivisionLimit = enableSmoothing && enableCurveInterpolation && pointCount >= 4 &&
+            pointCount <= smoothingInputSoftLimit && targetSegmentLength > 0
+            ? Mathf.Clamp((budget - 1) / segments, 1, Mathf.Max(1, maxSubdivisionsPerSegment))
+            : 1;
+        EnsureStripIndices(segments * subdivisionLimit);
+        gpuMaterial.SetInt("_PointCount", pointCount);
+        gpuMaterial.SetInt("_ClosedLoop", smoothClosedLoop ? 1 : 0);
+        // Closed orbital curves scale with the orbit. A fixed world-space
+        // deviation guard flattens them at precisely the largest radii.
+        gpuMaterial.SetFloat("_MaxCurveDeviation", smoothClosedLoop ? 0 : maxCurveDeviation);
+
+        gpuBounds = new Bounds(worldPoints[0], Vector3.zero);
+        int blockCount = (segments + BlockSize - 1) / BlockSize;
+        if (blocks == null || blocks.Length < blockCount) blocks = new Bounds[Mathf.NextPowerOfTwo(blockCount)];
+        float maxSecondDifferenceSq = 0;
+        for (int i = 0; i < segments; i++)
+        {
+            int block = i / BlockSize;
+            if (i % BlockSize == 0) blocks[block] = new Bounds(worldPoints[i], Vector3.zero);
+            blocks[block].Encapsulate(worldPoints[i + 1]);
+            gpuBounds.Encapsulate(worldPoints[i + 1]);
+            if (i == 0 && !smoothClosedLoop) continue;
+            Vector3 previous = worldPoints[i == 0 ? segments - 1 : i - 1];
+            Vector3 difference = (worldPoints[i + 1] - worldPoints[i]) - (worldPoints[i] - previous);
+            maxSecondDifferenceSq = Mathf.Max(maxSecondDifferenceSq, difference.sqrMagnitude);
+        }
+        // For a circular arc, midpoint sagitta is approximately |second difference|/8.
+        maxChordError = Mathf.Sqrt(maxSecondDifferenceSq) * 0.125f;
+        float span = gpuBounds.size.magnitude;
+        float overshoot = subdivisionLimit > 1 ? span * 0.125f : 0f;
+        if (!smoothClosedLoop && maxCurveDeviation > 0) overshoot = Mathf.Min(overshoot, maxCurveDeviation);
+        gpuBounds.Expand(2f * (overshoot + Mathf.Max(1f, span * 0.02f)));
+        uploadPending = false;
+    }
+
+    private static void EnsureStripIndices(int segments)
+    {
+        if (stripIndices != null && stripIndices.count >= 6 * segments) return;
+        var data = new int[6 * Mathf.NextPowerOfTwo(Mathf.Max(4096, segments))];
+        for (int i = 0, v = 0; i < data.Length; i += 6, v += 2)
+        {
+            data[i] = v;
+            data[i + 1] = v + 1;
+            data[i + 2] = data[i + 3] = v + 2;
+            data[i + 4] = v + 3;
+            data[i + 5] = v + 1;
+        }
+        stripIndices?.Release();
+        stripIndices = new GraphicsBuffer(GraphicsBuffer.Target.Index, data.Length, sizeof(int));
+        stripIndices.SetData(data);
+    }
+
+    private int ResolveSubdivisions(Camera camera)
+    {
+        if (subdivisionLimit <= 1 || !camera || camera.pixelHeight <= 0) return subdivisionLimit;
+        float pixels = 0.5f * camera.pixelHeight * Mathf.Abs(camera.projectionMatrix.m11) * maxChordError;
+        if (!camera.orthographic)
+        {
+            // Small local bounds keep the empty interior of a ring from forcing
+            // maximum detail. Only the draw count changes when zooming.
+            Vector3 eye = camera.transform.position;
+            float distanceSq = float.PositiveInfinity;
+            for (int i = 0; i * BlockSize < pointCount - 1; i++)
+                distanceSq = Mathf.Min(distanceSq, blocks[i].SqrDistance(eye));
+            pixels /= Mathf.Max(camera.nearClipPlane, Mathf.Sqrt(distanceSq));
+        }
+        return Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(pixels / Mathf.Max(0.05f, curveTolerancePixels))),
+            1, subdivisionLimit);
+    }
+
+    private void DrawCenterline()
+    {
+        using var profile = DrawMarker.Auto();
+        if (uploadPending) UploadCenterline();
+        int subdivisions = subdivisionLimit > 1 ? ResolveSubdivisions(detailCamera ? detailCamera : Camera.main) : 1;
+        if (currentSubdivisions != subdivisions)
+        {
+            gpuMaterial.SetInt("_Subdivisions", subdivisions);
+            currentSubdivisions = subdivisions;
+        }
+        int queue = (int)RenderQueue.Transparent + Mathf.Clamp(meshRenderer.sortingOrder, -499, 1000);
+        if (gpuMaterial.renderQueue != queue) gpuMaterial.renderQueue = queue;
+        gpuMaterial.color = ownedMaterial.color;
+        gpuMaterial.SetFloat("_LinePixelWidth", Mathf.Max(0.1f, screenSpaceLineWidthPixels));
+        var parameters = new RenderParams(gpuMaterial)
+        {
+            worldBounds = gpuBounds,
+            layer = gameObject.layer,
+            shadowCastingMode = ShadowCastingMode.Off,
+            receiveShadows = false
+        };
+        Graphics.RenderPrimitivesIndexed(parameters, MeshTopology.Triangles, stripIndices,
+            6 * (pointCount - 1) * subdivisions);
+    }
+
+    private void ReleasePoints()
+    {
+        if (pointBuffer != null && --stripUsers == 0)
+        {
+            stripIndices?.Release();
+            stripIndices = null;
+        }
+        pointBuffer?.Release();
+        pointBuffer = null;
+        gpuActive = false;
+    }
+
+    private void OnDisable() => ReleasePoints();
+
+    private void OnDestroy()
+    {
+        ReleasePoints();
+        DestroyOwned(lineMesh);
+        DestroyOwned(ownedMaterial);
+        DestroyOwned(gpuMaterial);
+    }
+
+    private static void DestroyOwned(UnityEngine.Object resource)
+    {
+        if (!resource) return;
+        if (Application.isPlaying) Destroy(resource);
+        else DestroyImmediate(resource);
+    }
+
     void LateUpdate()
     {
         if (!HasPoints)
             return;
 
-        if (meshRenderer != null && !meshRenderer.enabled)
+        if (!meshRenderer || !meshRenderer.enabled || meshRenderer.forceRenderingOff)
             return;
+
+        bool procedural = CanDrawProcedurally();
+        if (procedural != gpuActive) PrepareGeometry(procedural);
+        if (gpuActive)
+        {
+            DrawCenterline();
+            return;
+        }
 
         Camera cam = null;
         if (facingMode == LineFacingMode.CameraBillboard)
@@ -482,6 +684,7 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     private void RebuildMesh(Camera cam)
     {
+        using var profile = MeshMarker.Auto();
         int count = smoothedWorldPoints.Length;
         if (count < 2)
         {

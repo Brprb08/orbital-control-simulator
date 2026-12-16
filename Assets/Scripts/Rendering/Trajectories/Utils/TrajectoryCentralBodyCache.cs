@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System;
 using UnityEngine;
 
 public sealed class TrajectoryCentralBodyCache
@@ -49,8 +49,6 @@ public sealed class TrajectoryCentralBodyCache
         float radius = centralBodyRadiusWorld;
         float radiusSquared = radius * radius;
 
-        List<Vector3> clipped = new List<Vector3>(points.Length) { points[0] };
-
         for (int i = 1; i < points.Length; i++)
         {
             Vector3 a = points[i - 1];
@@ -59,15 +57,13 @@ public sealed class TrajectoryCentralBodyCache
 
             Vector3 offset = a - center;
             float A = Vector3.Dot(delta, delta);
+            if (A == 0f) continue;
             float B = 2f * Vector3.Dot(offset, delta);
             float C = Vector3.Dot(offset, offset) - radiusSquared;
 
             float discriminant = B * B - 4f * A * C;
             if (discriminant < 0f)
-            {
-                clipped.Add(b);
                 continue;
-            }
 
             float sqrt = Mathf.Sqrt(discriminant);
             float inverse2A = 0.5f / A;
@@ -91,17 +87,15 @@ public sealed class TrajectoryCentralBodyCache
             }
 
             if (!hit)
-            {
-                clipped.Add(b);
                 continue;
-            }
 
-            Vector3 hitPoint = a + tHit * delta;
-            clipped.Add(hitPoint);
-            return clipped.ToArray();
+            var clipped = new Vector3[i + 1];
+            Array.Copy(points, clipped, i);
+            clipped[i] = a + tHit * delta;
+            return clipped;
         }
 
-        return clipped.ToArray();
+        return points;
     }
 
     public Vector3[] ClipToSingleOrbit(Vector3[] points, float fullTurnEpsilon)
@@ -121,7 +115,6 @@ public sealed class TrajectoryCentralBodyCache
         float threshold = Mathf.PI * 2f - fullTurnEpsilon;
         float accumulatedAngle = 0f;
 
-        List<Vector3> output = new List<Vector3>(points.Length) { points[0] };
         Vector3 previous = firstRadius;
 
         for (int i = 1; i < points.Length; i++)
@@ -148,18 +141,18 @@ public sealed class TrajectoryCentralBodyCache
                 float cutRadius = Mathf.Lerp(radiusA.magnitude, radiusB.magnitude, fraction);
 
                 Vector3 cutPosition = center + cutDirection * cutRadius;
-                output.Add(cutPosition);
-                output.Add(output[0]);
-
-                return output.ToArray();
+                var output = new Vector3[i + 2];
+                Array.Copy(points, output, i);
+                output[i] = cutPosition;
+                output[i + 1] = points[0];
+                return output;
             }
 
             accumulatedAngle = nextAccumulatedAngle;
-            output.Add(points[i]);
             previous = current;
         }
 
-        return output.ToArray();
+        return points;
     }
 
     private static bool TryComputeOrbitNormal(Vector3[] points, Vector3 center, out Vector3 normal)

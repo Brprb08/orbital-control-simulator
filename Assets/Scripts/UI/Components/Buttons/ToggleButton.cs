@@ -97,18 +97,4 @@ public class ToggleButton : MonoBehaviour
         colors.selectedColor = colors.normalColor;
         button.colors = colors;
     }
-
-    /// <summary>
-    /// Manually sets the button’s state and updates its appearance.
-    /// </summary>
-    public void SetState(bool state)
-    {
-        isOn = state;
-        UpdateButtonColor();
-    }
-
-    /// <summary>
-    /// Returns whether the toggle button is currently active.
-    /// </summary>
-    public bool GetState() => isOn;
 }

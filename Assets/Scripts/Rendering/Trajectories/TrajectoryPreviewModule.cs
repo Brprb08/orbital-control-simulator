@@ -142,7 +142,7 @@ public sealed class TrajectoryPreviewModule
                 previewRequestGeneration++;
             }
 
-            line.UpdateLine(analyticOrbit, smoothClosedLoop);
+            line.UpdateLine(analyticOrbit, smoothClosedLoop: true);
             previewDirty = false;
             return;
         }

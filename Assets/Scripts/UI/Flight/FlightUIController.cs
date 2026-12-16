@@ -18,9 +18,6 @@ public class FlightUIController
 
     private ThrustUiMode thrustUiMode = ThrustUiMode.FreeThrust;
 
-    public ThrustUiMode CurrentMode => thrustUiMode;
-    public bool IsFreeThrustMode => thrustUiMode == ThrustUiMode.FreeThrust;
-
     public FlightUIController(UIReferences refs, SimContext ctx, Action onRendezvousModeChanged)
     {
         this.refs = refs;

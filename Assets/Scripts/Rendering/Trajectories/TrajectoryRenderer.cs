@@ -18,6 +18,9 @@ public class TrajectoryRenderer : MonoBehaviour
     [Tooltip("Runtime diagnostic only. The prediction planner chooses the actual step count per request.")]
     [Min(1)] public int predictionSteps = 5000;
     [Min(0.0001f)] public float predictionDeltaTime = 7f;
+    [Tooltip("Draw bound two-body coasts as geometric ellipses. Does not affect live integration or maneuver timing.")]
+    public bool useKeplerDisplay = true;
+    public bool ShowingKeplerOrbit { get; private set; }
     public bool orbitIsDirty = true;
 
     [Header("Debounce")]
@@ -444,11 +447,12 @@ public class TrajectoryRenderer : MonoBehaviour
     }
 
     private float nextInterceptPathRefresh;
+    private readonly Vector3[] interceptPoints = new Vector3[513];
 
     public void ShowRendezvousPlan(TrajectoryMatchedPredictor.EncounterTimeline timeline, double start, double end)
     {
         if (timeline == null || end <= start) { ClearPlannedManeuver(); return; }
-        var points = new Vector3[513];
+        var points = interceptPoints;
         for (int i = 0; i < points.Length; i++)
         {
             if (!timeline.TrySample(start + (end - start) * i / (points.Length - 1), out var sample))
@@ -516,7 +520,6 @@ public class TrajectoryRenderer : MonoBehaviour
                     go.layer = gameObject.layer;
                     go.transform.SetParent(transform, false);
                     rendezvousOrbitLine = go.AddComponent<ProceduralLineRenderer>();
-                    rendezvousOrbitLine.enableCurveInterpolation = false;
                     rendezvousOrbitLine.SetLineColor("#" + ColorUtility.ToHtmlStringRGB(rendezvousOrbitColor));
                 }
                 var clipper = new TrajectoryCentralBodyCache(central);
@@ -565,6 +568,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void ClearLatestPrediction()
     {
+        ShowingKeplerOrbit = false;
         latestPrediction.Clear();
         latestPredictionBody = null;
         latestPredictionStartTime = 0f;
@@ -772,9 +776,9 @@ public class TrajectoryRenderer : MonoBehaviour
             return false;
 
         if (!TrajectoryConicSampler.TrySampleBoundOrbit(
-                trackedBody.state.position.ToVector3(),
-                trackedBody.state.velocity.ToVector3(),
-                bodyService.CentralBody.transform.position,
+                trackedBody.state.position,
+                trackedBody.state.velocity - bodyService.CentralBody.state.velocity,
+                bodyService.CentralBody.state.position,
                 bodyService.CentralBody.TotalMassKilograms,
                 1024,
                 out Vector3[] orbit))
@@ -782,7 +786,7 @@ public class TrajectoryRenderer : MonoBehaviour
             return false;
         }
 
-        predictionLine?.UpdateLine(orbit);
+        predictionLine?.UpdateLine(orbit, smoothClosedLoop: true);
         return true;
     }
 
@@ -990,13 +994,43 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void StartPrediction(NBody body, TrajectoryPredictionRequest request)
     {
+        if (TryDisplayKeplerOrbit(body, request)) return;
         predictionSteps = request.Steps;
-        BeginPrediction(body, request);
+        predictionRunner.Begin(body, bodyService, request, () => this && gameObject);
     }
 
-    private void BeginPrediction(NBody body, TrajectoryPredictionRequest request)
+    private bool TryDisplayKeplerOrbit(NBody body, TrajectoryPredictionRequest request)
     {
-        predictionRunner.Begin(body, bodyService, request, () => this && gameObject);
+        if (!useKeplerDisplay || !clipToSingleOrbit || isThrusting || body.isThrusting ||
+            body.state.force.sqrMagnitude > 0 || request.Backend != TrajectoryPredictionBackend.GpuGravity ||
+            request.RequiresContinuousRefresh || ctx?.ManeuverNodeManager?.HasRendezvousPlan == true ||
+            bodyService == null || bodyService.CentralBody == null || body != trackedBody)
+            return false;
+
+        var central = bodyService.CentralBody;
+        // Respect the same extra attractors as the numerical prediction.
+        foreach (var other in bodyService.Bodies)
+            if (other != null && other != body && other != central &&
+                (other.isCentralBody || other.name == "Moon")) return false;
+
+        double radius = Math.Max(central.radius, centralBodyCache?.RadiusWorld ?? 0f);
+        if (body.dragCoefficient > 0)
+            radius += PhysicsConstants.AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
+        if (!TrajectoryConicSampler.TrySampleBoundOrbit(body.state.position,
+            body.state.velocity - central.state.velocity, central.state.position,
+            central.TotalMassKilograms, 512, out var orbit, radius)) return false;
+
+        predictionSteps = 0;
+        ShowingKeplerOrbit = true;
+        ReplaceLatestPrediction(orbit);
+        latestPredictionBody = body;
+        latestPredictionStartTime = request.Epoch;
+        latestPredictionDeltaTime = 0f; // Nonuniform geometry, never a timed snapshot.
+        predictionLine?.UpdateLine(orbit, smoothClosedLoop: true);
+        CachePredictionSourceState(body, request);
+        manualBallisticOrbitDisplayPreferred = false;
+        orbitIsDirty = false;
+        return true;
     }
 
     private void InvalidatePredictionWork()
@@ -1014,10 +1048,13 @@ public class TrajectoryRenderer : MonoBehaviour
         if (trackedBody != body)
             return;
 
+        ShowingKeplerOrbit = false;
         ReplaceLatestPrediction(resultArray);
         latestPredictionBody = body;
 
-        latestPredictionStartTime = request.Epoch;
+        // Native samples are post-step. Preserve the original epoch for refresh decisions.
+        latestPredictionStartTime = request.Epoch +
+            (request.Backend == TrajectoryPredictionBackend.NativeMatched ? sampleDeltaTime : 0f);
         latestPredictionDeltaTime = sampleDeltaTime;
 
         Vector3[] rawPoints = resultArray ?? Array.Empty<Vector3>();
@@ -1031,7 +1068,7 @@ public class TrajectoryRenderer : MonoBehaviour
             RenderManualBallisticOrbit();
         else
         {
-            predictionLine?.UpdateLine(clippedPoints);
+            predictionLine?.UpdateLine(clippedPoints, smoothClosedLoop: true);
             if (numericalPathClosed)
                 manualBallisticOrbitDisplayPreferred = false;
         }
@@ -1069,7 +1106,8 @@ public class TrajectoryRenderer : MonoBehaviour
         {
             preManeuverSnapshot = new List<Vector3>(latestPrediction);
 
-            preManeuverLine?.UpdateLine(ClipTrackedPrediction(preManeuverSnapshot.ToArray()));
+            var snapshot = preManeuverSnapshot.ToArray();
+            preManeuverLine?.UpdateLine(ShowingKeplerOrbit ? snapshot : ClipTrackedPrediction(snapshot), true);
         }
         else
         {
@@ -1224,11 +1262,6 @@ public class TrajectoryRenderer : MonoBehaviour
     private void PumpPredictionResults()
     {
         predictionRunner.PumpCompletedWork();
-        ApplyCompletedPredictionResult();
-    }
-
-    private void ApplyCompletedPredictionResult()
-    {
         if (!predictionRunner.TryTakeCompletedResult(out TrajectoryPredictionResult result))
             return;
 
@@ -1242,11 +1275,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (resultArray == null || resultArray.Length == 0)
             return;
 
-        if (latestPrediction.Capacity < resultArray.Length)
-            latestPrediction.Capacity = resultArray.Length;
-
-        for (int i = 0; i < resultArray.Length; i++)
-            latestPrediction.Add(resultArray[i]);
+        latestPrediction.AddRange(resultArray);
     }
 
 }

@@ -113,7 +113,6 @@ public class NBody : MonoBehaviour
     // Rocket equation: exhaust velocity * log(total mass / dry mass).
     public double AvailableDeltaVMetersPerSecond => UnlimitedPropellant ? double.PositiveInfinity :
         specificImpulseSeconds * StandardGravityMetersPerSecondSquared * Math.Log(1.0 + fuelMassKg / massKilograms);
-    public double MassKilograms => massKilograms;
     public double DryMassKilograms => massKilograms;
     public double FuelMassKilograms => fuelMassKg;
     public double TotalMassKilograms => massKilograms + fuelMassKg;
@@ -418,7 +417,7 @@ public class NBody : MonoBehaviour
         for (int i = 0; i < relevantBodyCount; i++)
         {
             NBody relevantBody = _relevantBodies[i];
-            otherPositions[i] = relevantBody.transform.position;
+            otherPositions[i] = relevantBody.state.position.ToVector3();
             otherMasses[i] = (float)relevantBody.TotalMassKilograms;
         }
 
@@ -516,17 +515,13 @@ public class NBody : MonoBehaviour
             ? _bodyRuntimeCoordinator.SimulationTimeSeconds
             : 0f;
 
-        // This must mirror TrajectoryComputeController.CalculateTrajectoryGPU_Async.
-        const int maxPoints = 2500;
-        int lodFactor = Mathf.Max(1, steps / maxPoints);
-        float sampleDt = dt * lodFactor;
+        float sampleDt = dt * TrajectoryPredictionPlanner.GpuSampleStride(steps);
 
         CalculatePredictedTrajectoryGPU_Async(
             steps,
             dt,
             positionsArray =>
             {
-                // positions.Length == outputCount (≈ steps / lodFactor)
                 onComplete?.Invoke(
                     positionsArray != null ? new List<Vector3>(positionsArray) : new List<Vector3>(),
                     startTime,

@@ -16,7 +16,6 @@ public static class PhysicsConstants
 
     // Preserve the existing rounded trajectory fallback; actual bodies supply their own radius.
     public const float LegacyTrajectoryEarthRadiusUnits = 637.8f;
-    public const float AtmosphereReferenceTopAltitudeKm = 1000f;
     // Native model preserves reference values through 1000 km, fading its extension to zero at 1100 km.
     public const float AtmosphericDragCutoffAltitudeKm = 1100f;
 }

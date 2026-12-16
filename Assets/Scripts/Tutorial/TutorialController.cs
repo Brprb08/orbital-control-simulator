@@ -325,28 +325,6 @@ public class TutorialController : MonoBehaviour
         ReflowLayout();
     }
 
-    /// <summary>
-    /// Clears all progress and restarts the tutorial from the first step.
-    /// </summary>
-    public void ResetAllProgress()
-    {
-        EnsureSequenceInitialized();
-        inTutorialMode = true;
-        ResetExternalFlags();
-        progress.ResetAll();
-
-        if (interstitialShown != null)
-            System.Array.Clear(interstitialShown, 0, interstitialShown.Length);
-        if (preInterstitialConsumed != null)
-            System.Array.Clear(preInterstitialConsumed, 0, preInterstitialConsumed.Length);
-
-        ResetTransients();
-        stepIndex = 0;
-        phase = StepPhase.Main;
-        RebuildUIForStep();
-        UpdateButtons();
-    }
-
     public void OpenTutorial()
     {
         EnsureSequenceInitialized();

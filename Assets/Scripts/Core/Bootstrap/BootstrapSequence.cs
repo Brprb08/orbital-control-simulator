@@ -25,7 +25,6 @@ public static class BootstrapSequence
         references.maneuverNodeManager.Initialize(ctx);
         references.thrustController.Initialize(ctx);
         references.timeController.Initialize(ctx);
-        references.trajectoryComputeController.Initialize(ctx);
         references.constellationRegistry.Initialize(ctx);
         references.objectPlacementManager.Initialize(ctx);
         references.manualVelocityPlacementUIController?.Initialize(ctx);

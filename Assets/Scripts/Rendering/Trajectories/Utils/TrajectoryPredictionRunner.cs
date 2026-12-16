@@ -87,7 +87,7 @@ public sealed class TrajectoryPredictionRunner
                     body,
                     resultArray,
                     request,
-                    ResolveSampleDeltaTime(request, resultArray)
+                    request.DeltaTime * TrajectoryPredictionPlanner.GpuSampleStride(request.Steps)
                 );
             }
         );
@@ -203,13 +203,4 @@ public sealed class TrajectoryPredictionRunner
         matchedTaskGeneration = 0;
     }
 
-    private static float ResolveSampleDeltaTime(TrajectoryPredictionRequest request, Vector3[] resultArray)
-    {
-        int resultCount = resultArray != null ? resultArray.Length : 0;
-        if (resultCount <= 0)
-            return request.DeltaTime;
-
-        int lodFactor = Mathf.Max(1, Mathf.CeilToInt((float)request.Steps / resultCount));
-        return request.DeltaTime * lodFactor;
-    }
 }

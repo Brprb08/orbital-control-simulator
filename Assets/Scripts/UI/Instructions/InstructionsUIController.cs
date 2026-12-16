@@ -6,8 +6,6 @@ public class InstructionsUIController
 
     private bool showInstructionText;
 
-    public bool IsVisible => showInstructionText;
-
     public InstructionsUIController(UIReferences refs, bool initialVisible = false)
     {
         this.refs = refs;

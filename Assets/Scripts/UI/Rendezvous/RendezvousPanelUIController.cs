@@ -56,7 +56,6 @@ public sealed class RendezvousPanelUIController : IDisposable
     private bool optionsDirty = true;
     private float nextReadoutTime;
 
-    public NBody ControlledBody => controlled;
     public NBody TargetBody => target;
     public bool IsModeActive => open && gameplayVisible && controlled != null;
 

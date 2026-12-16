@@ -79,12 +79,6 @@ public sealed class ManualVelocityIntent
         SpeedSelection = selection;
     }
 
-    public void SetVelocityScale(float scale)
-    {
-        SetBaseSpeedScale(scale);
-        SpeedSelection = ManualOrbitSpeedIntentSelection.None;
-    }
-
     public void SetTrimScale(float trimScale)
     {
         SpeedTrimScale = Mathf.Max(0.01f, trimScale);

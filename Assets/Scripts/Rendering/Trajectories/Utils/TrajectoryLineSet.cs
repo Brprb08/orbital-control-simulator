@@ -5,9 +5,6 @@ public sealed class TrajectoryLineSet
     private readonly Vector3[] originLinePoints = new Vector3[2];
     private readonly Vector3[] apogeeLinePoints = new Vector3[2];
     private readonly Vector3[] perigeeLinePoints = new Vector3[2];
-    private readonly Vector3[] previewApogeeLinePoints = new Vector3[2];
-    private readonly Vector3[] previewPerigeeLinePoints = new Vector3[2];
-
     public Transform Root { get; private set; }
 
     public ProceduralLineRenderer Prediction { get; private set; }
@@ -106,12 +103,6 @@ public sealed class TrajectoryLineSet
         Perigee?.Clear();
     }
 
-    public void ClearPreviewApsides()
-    {
-        PreviewApogee?.Clear();
-        PreviewPerigee?.Clear();
-    }
-
     public void DrawOrigin(Vector3 from, Vector3 to)
     {
         if (Origin == null)
@@ -142,53 +133,6 @@ public sealed class TrajectoryLineSet
         Perigee.UpdateLine(perigeeLinePoints);
     }
 
-    public void DrawPreviewApsides(
-        Vector3 apogee,
-        bool showApogee,
-        Vector3 perigee,
-        bool showPerigee,
-        Vector3 center)
-    {
-        if (PreviewApogee == null || PreviewPerigee == null)
-            return;
-
-        if (showApogee)
-        {
-            previewApogeeLinePoints[0] = apogee;
-            previewApogeeLinePoints[1] = center;
-            PreviewApogee.UpdateLine(previewApogeeLinePoints);
-        }
-        else
-        {
-            PreviewApogee.Clear();
-        }
-
-        if (showPerigee)
-        {
-            previewPerigeeLinePoints[0] = perigee;
-            previewPerigeeLinePoints[1] = center;
-            PreviewPerigee.UpdateLine(previewPerigeeLinePoints);
-        }
-        else
-        {
-            PreviewPerigee.Clear();
-        }
-    }
-
-    public void SetAllVisible(bool visible)
-    {
-        Prediction?.SetVisibility(visible);
-        Origin?.SetVisibility(visible);
-        Apogee?.SetVisibility(visible);
-        Perigee?.SetVisibility(visible);
-        PreManeuver?.SetVisibility(visible);
-        Preview?.SetVisibility(visible);
-        PreviewApogee?.SetVisibility(visible);
-        PreviewPerigee?.SetVisibility(visible);
-        PlannedManeuver?.SetVisibility(visible);
-        Burn?.SetVisibility(visible);
-    }
-
     public void ApplyEffectiveVisibility(
         bool runtimeVisible,
         bool maneuverRuntimeVisible,
@@ -209,14 +153,6 @@ public sealed class TrajectoryLineSet
         Burn?.SetVisibility(runtimeVisible);
     }
 
-    public void SetLineVisibility(bool showPrediction, bool showOrigin, bool showApogeePerigee)
-    {
-        Prediction?.SetVisibility(showPrediction);
-        Origin?.SetVisibility(showOrigin);
-        Apogee?.SetVisibility(showApogeePerigee);
-        Perigee?.SetVisibility(showApogeePerigee);
-    }
-
     public bool CopyPreviewToPlannedManeuver()
     {
         if (Preview == null || PlannedManeuver == null)
@@ -226,7 +162,7 @@ public sealed class TrajectoryLineSet
         if (points.Length < 2)
             return false;
 
-        PlannedManeuver.UpdateLine(points);
+        PlannedManeuver.UpdateLine(points, smoothClosedLoop: true);
         return true;
     }
 
