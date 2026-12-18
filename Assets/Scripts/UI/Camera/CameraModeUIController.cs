@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.UI;
+using static UIHelpers;
 
 public class CameraModeUIController
 {
@@ -8,121 +9,44 @@ public class CameraModeUIController
     public CameraModeUIController(UIReferences refs)
     {
         this.refs = refs;
+        SetButtonColor(refs.freeCamButton);
+        SetButtonColor(refs.trackCamButton);
     }
 
-    public void Apply(ICameraTracker cameraTracker, bool showManualVelocityUi,
-        ConstellationRegistry constellationRegistry = null)
+    public void Apply(ICameraTracker tracker, UIRoot.Visibility view, ConstellationRegistry registry)
     {
-        CameraMode mode = cameraTracker != null ? cameraTracker.Mode : CameraMode.Free;
-        bool isFreeCam = mode == CameraMode.Free;
-        bool isEarthView = cameraTracker != null && cameraTracker.IsEarthView;
-        bool isPendingManualVelocity = isFreeCam && showManualVelocityUi;
-        bool showEarthButton = !isFreeCam || isPendingManualVelocity;
+        bool earthButton = view.Gameplay && (!view.Free || view.Manual);
+        SetActive(refs.constellationNavigationPanel, view.Flight &&
+            CameraVisibilityPolicy.TryGetSelectedConstellation(tracker, registry, out _, out _));
+        SetText(refs.earthCamButtonText, tracker.IsEarthView ? "Satellite Cam" : "Earth Cam");
+        SetText(refs.instructionText, view.Free ? BuildFreeCamInstructions() : BuildTrackCamInstructions());
 
-        // Use the same selected constellation as plane navigation, including Earth view.
-        SetActive(refs.constellationNavigationPanel,
-            CameraVisibilityPolicy.TryGetSelectedConstellation(cameraTracker, constellationRegistry, out _, out _));
+        SetActive(refs.objectInfoPanel, !view.Free);
+        SetActive(refs.apogeePerigeePanel, !view.Free);
+        SetActive(refs.timeControlsPanel, true);
+        SetActive(refs.toggleOptionsPanel, view.Gameplay && !view.Free);
+        SetActive(refs.feedbackText?.gameObject, view.Free);
+        if (view.Free && !view.Manual)
+            SetActive(refs.removePreManeuverLineButton?.gameObject, false);
 
-        if (refs.earthCamButtonText != null)
-            refs.earthCamButtonText.text = isEarthView ? "Satellite Cam" : "Earth Cam";
+        // Earth Cam shares a parent with the satellite picker but remains usable in rendezvous.
+        SetActive(refs.dropdown, earthButton);
+        SetContainerChromeVisible(refs.dropdown, !view.Manual);
+        SetActive(refs.earthView?.gameObject, earthButton);
+        SetActive(refs.trackedSatellites?.gameObject, view.Flight);
+        SetActive(refs.removeSatellite?.gameObject, view.Flight);
+        if (!view.Flight) SetActive(refs.confirmRemoveSatPanel, false);
 
-        SetButtonState(refs.freeCamButton, isFreeCam);
-        SetButtonState(refs.trackCamButton, !isFreeCam);
+        SetActive(refs.cameraControls, view.Navigation);
+        SetActive(refs.freeCamButton?.gameObject, view.Navigation);
+        SetActive(refs.trackCamButton?.gameObject, view.Navigation);
+    }
 
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.interactable = !isFreeCam && !isPendingManualVelocity;
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.interactable = isFreeCam && !isPendingManualVelocity;
-
-        if (refs.instructionText != null)
-            refs.instructionText.text = isFreeCam
-                ? BuildFreeCamInstructions()
-                : BuildTrackCamInstructions();
-
-        if (isFreeCam && !showManualVelocityUi)
-        {
-            SetActive(refs.objectInfoPanel, false);
-            SetActive(refs.apogeePerigeePanel, false);
-            SetActive(refs.timeControlsPanel, true);
-            SetActive(refs.toggleOptionsPanel, false);
-            SetActive(refs.dropdown, false);
-
-            if (refs.removePreManeuverLineButton != null)
-                refs.removePreManeuverLineButton.gameObject.SetActive(false);
-
-            if (refs.feedbackText != null)
-            {
-                refs.feedbackText.gameObject.SetActive(true);
-            }
-            if (refs.trackedSatellites != null)
-                refs.trackedSatellites.gameObject.SetActive(false);
-        }
-        else
-        {
-            SetActive(refs.objectInfoPanel, !isFreeCam);
-            SetActive(refs.apogeePerigeePanel, !isFreeCam);
-            SetActive(refs.timeControlsPanel, true);
-            SetActive(refs.toggleOptionsPanel, !isFreeCam);
-            SetActive(refs.dropdown, showEarthButton);
-
-            if (refs.feedbackText != null)
-                refs.feedbackText.gameObject.SetActive(isFreeCam);
-            if (refs.trackedSatellites != null)
-                refs.trackedSatellites.gameObject.SetActive(!isFreeCam);
-        }
-
-        if (refs.earthView != null)
-            refs.earthView.gameObject.SetActive(showEarthButton);
-
-        if (refs.removeSatellite != null)
-            refs.removeSatellite.gameObject.SetActive(!isFreeCam && !isPendingManualVelocity);
-
+    public void HandleTrackedBodyChanged(ICameraTracker tracker)
+    {
         SetActive(refs.confirmRemoveSatPanel, false);
-
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.gameObject.SetActive(true);
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.gameObject.SetActive(true);
-
-        if (isPendingManualVelocity)
-        {
-            if (refs.freeCamButton != null)
-                refs.freeCamButton.interactable = false;
-
-            if (refs.trackCamButton != null)
-                refs.trackCamButton.interactable = false;
-        }
-
-        SetContainerChromeVisible(refs.dropdown, !isPendingManualVelocity);
-
-        SetActive(refs.cameraControls, true);
-    }
-
-    public void HandleTrackedBodyChanged(ICameraTracker cameraTracker)
-    {
-        if (cameraTracker != null && cameraTracker.switchedToPrevTrackedSat)
-            return;
-
-        if (refs.removePreManeuverLineButton != null)
-            refs.removePreManeuverLineButton.gameObject.SetActive(false);
-
-        EnsureTrackUiConsistency(cameraTracker);
-    }
-
-    private void EnsureTrackUiConsistency(ICameraTracker cameraTracker)
-    {
-        if (cameraTracker == null || cameraTracker.Mode == CameraMode.Free)
-            return;
-
-        SetButtonState(refs.trackCamButton, true);
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.interactable = false;
-
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.interactable = true;
+        if (!tracker.switchedToPrevTrackedSat)
+            SetActive(refs.removePreManeuverLineButton?.gameObject, false);
     }
 
     private string BuildFreeCamInstructions() =>
@@ -162,7 +86,7 @@ public class CameraModeUIController
         "- Click 'Place' to finalize the maneuver.\n\n" +
         "Switch to Free Cam to explore or place satellites.";
 
-    private void SetButtonState(Button button, bool isPressed)
+    private static void SetButtonColor(Button button)
     {
         if (button == null) return;
 
@@ -170,15 +94,6 @@ public class CameraModeUIController
         ColorUtility.TryParseHtmlString("#008CDB", out var newColor);
         colors.normalColor = newColor;
         button.colors = colors;
-
-        button.Select();
-        button.OnDeselect(null);
-    }
-
-    private void SetActive(GameObject go, bool show)
-    {
-        if (go != null)
-            go.SetActive(show);
     }
 
     private void SetContainerChromeVisible(GameObject go, bool visible)

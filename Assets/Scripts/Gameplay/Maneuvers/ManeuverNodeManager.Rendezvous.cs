@@ -189,7 +189,7 @@ public partial class ManeuverNodeManager
         // Rendezvous owns the queued burns and reports their state in its plan readout.
         // The ordinary single-node instruction is misleading for this sequence.
         uiController?.ClearManeuverFeedback();
-        uiRoot?.RefreshAllUi();
+        uiRoot?.RefreshFlightUi();
     }
 
     private void OnRendezvousConfigurationChanged(NBody body) =>

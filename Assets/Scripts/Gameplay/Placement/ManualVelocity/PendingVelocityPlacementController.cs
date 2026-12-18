@@ -112,7 +112,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _orbitIntent.Reset(defaultIntentSpeedScale);
 
         _manualVelocityUi?.ClearManualOrbitReadout();
-        UpdateManualPlacementUi();
     }
 
     private void OnDestroy()
@@ -137,7 +136,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
         _manualVelocityUi?.SetPendingInteractable(pendingPlanet != null);
 
-        UpdateManualPlacementUi();
         _suppressTutorialVelocityCredit = true;
         try
         {
@@ -152,7 +150,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
                 ? "Circular orbit staged. Adjust it or click Set Velocity."
                 : string.Empty
         );
-        _ctx?.UIRoot?.RefreshAllUi();
+        RefreshPlacementUi();
     }
 
     public void StageCircularOrbitVelocity()
@@ -495,14 +493,13 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
         _directionArrow.Hide();
         _manualVelocityUi?.ClearManualOrbitReadout();
-        UpdateManualPlacementUi();
         _objectPlacementManager?.ClearPendingPlacement();
         SetVelocityFeedback("Satellite launched and tracked. Open maneuver controls to plan a burn.");
         EventSystem.current?.SetSelectedGameObject(null);
 
         _manualVelocityUi?.ResetVelocityControls();
 
-        _ctx?.UIRoot?.RefreshAllUi();
+        RefreshPlacementUi();
     }
 
     /// <summary>
@@ -605,7 +602,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RefreshOrbitIntentButtonStates();
         _directionArrow.Hide();
         _manualVelocityUi?.ClearManualOrbitReadout();
-        UpdateManualPlacementUi();
         SetVelocityFeedback(string.Empty);
 
         ResetVelocityControls();
@@ -614,7 +610,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
         trajectoryRenderer?.ClearPreview();
         trajectoryRenderer?.ClearPreManeuverOrbit();
-        _ctx?.UIRoot?.RefreshAllUi();
+        RefreshPlacementUi();
     }
 
     /// <summary>
@@ -639,15 +635,16 @@ public class PendingVelocityPlacementController : MonoBehaviour
             _directionArrow.Hide();
 
         _manualVelocityUi?.ClearManualOrbitReadout();
-        UpdateManualPlacementUi();
+        _manualVelocityUi?.SetVelocityControlsVisible(false);
         SetVelocityFeedback(string.Empty);
         trajectoryRenderer?.ClearPreview();
         trajectoryRenderer?.ClearPreManeuverOrbit();
     }
 
-    private void UpdateManualPlacementUi()
+    private void RefreshPlacementUi()
     {
-        _manualVelocityUi?.SetVelocityControlsVisible(IsManualVelocityPlacementActive);
+        if (_ctx?.UIRoot != null) _ctx.UIRoot.RefreshAllUi();
+        else _manualVelocityUi?.SetVelocityControlsVisible(IsManualVelocityPlacementActive);
     }
 
     private float GetKilometersPerUnit()

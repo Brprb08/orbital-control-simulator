@@ -46,11 +46,6 @@ public class FlightUIController
         enginePanel.Tick();
         rendezvousPanel.Tick();
     }
-    public void SetGameplayVisible(bool visible)
-    {
-        enginePanel.SetGameplayVisible(visible);
-        rendezvousPanel.SetGameplayVisible(visible);
-    }
 
     public void ToggleBurnMode()
     {
@@ -68,58 +63,27 @@ public class FlightUIController
         // Use the manager's lifecycle so pending preview callbacks are invalidated too.
         if (thrustUiMode == ThrustUiMode.FreeThrust)
             maneuverNodeManager?.ClearNode();
-
-        RefreshButtonLabel();
     }
 
-    public void Apply(CameraMode cameraMode)
+    public void Apply(UIRoot.Visibility view)
     {
-        enginePanel.RefreshSelection();
-        rendezvousPanel.RefreshSelection();
-        bool isFreeCam = cameraMode == CameraMode.Free;
-        ShowThrustPanels(!isFreeCam);
-    }
-
-    public void ShowThrustPanels(bool show)
-    {
-        bool forceManeuverMode = ShouldForceManeuverMode();
-        if (forceManeuverMode)
+        enginePanel.Apply(view);
+        if (ShouldForceManeuverMode())
             thrustUiMode = ThrustUiMode.ManeuverNodes;
 
-        if (refs.burnControlButton != null)
-            refs.burnControlButton.interactable = !ShouldLockBurnMode();
-
+        bool freeThrust = thrustUiMode == ThrustUiMode.FreeThrust;
+        UIHelpers.SetInteractable(refs.burnControlButton, !ShouldLockBurnMode());
+        UIHelpers.SetActive(refs.burnControlsPanel, view.Flight);
+        UIHelpers.SetActive(refs.thrustButtons, view.Flight && freeThrust);
+        UIHelpers.SetActive(refs.attitudeControlPanel, view.Flight && freeThrust);
+        UIHelpers.SetActive(refs.maneuverNodePanel, view.Flight && !freeThrust);
         RefreshButtonLabel();
-
-        if (refs.burnControlsPanel != null)
-            refs.burnControlsPanel.SetActive(show);
-
-        if (!show)
-        {
-            if (refs.thrustButtons != null) refs.thrustButtons.SetActive(false);
-            if (refs.maneuverNodePanel != null) refs.maneuverNodePanel.SetActive(false);
-            if (refs.attitudeControlPanel != null) refs.attitudeControlPanel.SetActive(false);
-            return;
-        }
-
-        if (thrustUiMode == ThrustUiMode.FreeThrust)
-        {
-            if (refs.thrustButtons != null) refs.thrustButtons.SetActive(true);
-            if (refs.attitudeControlPanel != null) refs.attitudeControlPanel.SetActive(true);
-            if (refs.maneuverNodePanel != null) refs.maneuverNodePanel.SetActive(false);
-        }
-        else
-        {
-            if (refs.thrustButtons != null) refs.thrustButtons.SetActive(false);
-            if (refs.attitudeControlPanel != null) refs.attitudeControlPanel.SetActive(false);
-            if (refs.maneuverNodePanel != null) refs.maneuverNodePanel.SetActive(true);
-        }
     }
 
     public void RefreshButtonLabel()
     {
         TMP_Text txt = refs.burnControlButton != null
-            ? refs.burnControlButton.GetComponentInChildren<TMP_Text>()
+            ? refs.burnControlButton.GetComponentInChildren<TMP_Text>(true)
             : null;
 
         if (txt == null) return;

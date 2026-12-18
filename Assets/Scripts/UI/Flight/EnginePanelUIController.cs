@@ -27,7 +27,7 @@ public sealed class EnginePanelUIController : IDisposable
     private readonly List<Action> unbind = new();
     private NBody body;
     private bool open;
-    private bool gameplayVisible = true;
+    private bool gameplayVisible;
     private bool refreshing;
     private float nextReadoutTime;
     private string validationMessage = "";
@@ -101,11 +101,12 @@ public sealed class EnginePanelUIController : IDisposable
         RefreshReadouts();
     }
 
-    public void SetGameplayVisible(bool visible)
+    public void Apply(UIRoot.Visibility view)
     {
-        gameplayVisible = visible;
-        if (!visible) open = false;
-        ApplyVisibility();
+        if (!view.Gameplay) open = false;
+        if (gameplayVisible == view.Flight && SelectedSatellite() == body) return;
+        gameplayVisible = view.Flight;
+        RefreshSelection();
     }
 
     public void Tick()

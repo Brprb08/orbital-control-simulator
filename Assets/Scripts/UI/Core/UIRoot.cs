@@ -31,6 +31,24 @@ public class UIRoot : MonoBehaviour
     public UIReferences References => refs;
 
     private bool initialized;
+    private bool gameplayVisible = true;
+
+    // Earth view during manual placement still belongs to the Free Cam workflow.
+    public readonly struct Visibility
+    {
+        public readonly bool Free, Manual, Gameplay, Navigation, Flight, Placement, BurnActive;
+
+        public Visibility(CameraMode mode, bool manual, bool gameplay, bool rendezvous, bool burnActive)
+        {
+            Free = mode == CameraMode.Free;
+            Manual = Free && manual;
+            Gameplay = gameplay;
+            Navigation = gameplay && !rendezvous;
+            Flight = Navigation && !Free;
+            Placement = Navigation && Free;
+            BurnActive = burnActive;
+        }
+    }
 
     public void Initialize(SimContext ctx)
     {
@@ -77,7 +95,6 @@ public class UIRoot : MonoBehaviour
     private void LateUpdate()
     {
         flightUI?.Tick();
-        ApplyRendezvousModeVisibility();
     }
 
     private void OnDestroy()
@@ -185,54 +202,38 @@ public class UIRoot : MonoBehaviour
         RefreshAll();
     }
 
+    private Visibility CurrentView() => new Visibility(cameraTracker.Mode,
+        ctx.PendingVelocityPlacementController != null && ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive,
+        gameplayVisible, flightUI.Rendezvous.IsModeActive,
+        ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive);
+
     private void RefreshAll()
     {
-        if (cameraTracker == null) return;
+        if (cameraTracker == null || cameraModeUI == null) return;
 
-        CameraMode mode = cameraTracker.Mode;
-        bool showManualVelocityUi = ctx != null &&
-                                    ctx.PendingVelocityPlacementController != null &&
-                                    ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive;
-        bool nodeBurnActive = ctx != null &&
-                              ctx.ThrustController != null &&
-                              ctx.ThrustController.IsNodeBurnActive;
-
-        cameraModeUI?.Apply(cameraTracker, showManualVelocityUi, ctx?.ConstellationRegistry);
-        placementUI?.Apply(mode, showManualVelocityUi);
-        flightUI?.Apply(mode);
-        tutorialUI?.Apply();
-        vectorUI?.Apply(mode);
-
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.interactable = refs.freeCamButton.interactable && !nodeBurnActive;
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.interactable = refs.trackCamButton.interactable && !nodeBurnActive;
-
-        timeUI?.SetPauseButtonInteractable(!nodeBurnActive && ctx?.TimeController?.IsPlanningHeld != true);
-        ctx?.BodyDropdownManager?.SetInteractable(!nodeBurnActive);
-        ctx?.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!nodeBurnActive);
-        ApplyRendezvousModeVisibility();
+        var view = CurrentView();
+        cameraModeUI.Apply(cameraTracker, view, ctx.ConstellationRegistry);
+        placementUI.Apply(view);
+        ctx.ManualVelocityPlacementUIController?.SetVelocityControlsVisible(view.Placement && view.Manual);
+        tutorialUI.Apply();
+        vectorUI.Apply(cameraTracker.Mode);
+        ApplyFlightControls(view);
     }
 
-    private void ApplyRendezvousModeVisibility()
+    public void RefreshFlightUi()
     {
-        if (flightUI?.Rendezvous?.IsModeActive != true) return;
+        if (cameraTracker != null && cameraModeUI != null)
+            ApplyFlightControls(CurrentView());
+    }
 
-        // Apply the view after camera, flight, and engine controllers set their
-        // ordinary visibility. Earth Cam shares the dropdown parent with the
-        // satellite selector, so hide only the selector itself.
-        SetActive(refs.cameraControls, false);
-        SetActive(refs.trackedSatellites != null ? refs.trackedSatellites.gameObject : null, false);
-        SetActive(refs.removeSatellite != null ? refs.removeSatellite.gameObject : null, false);
-        SetActive(refs.confirmRemoveSatPanel, false);
-        SetActive(refs.constellationNavigationPanel, false);
-        SetActive(refs.burnControlsPanel, false);
-        SetActive(refs.thrustButtons, false);
-        SetActive(refs.attitudeControlPanel, false);
-        SetActive(refs.maneuverNodePanel, false);
-        SetActive(refs.enginePanelButton != null ? refs.enginePanelButton.gameObject : null, false);
-        SetActive(refs.enginePanel, false);
+    private void ApplyFlightControls(Visibility view)
+    {
+        flightUI.Apply(view);
+        UIHelpers.SetInteractable(refs.freeCamButton, view.Flight && !view.BurnActive);
+        UIHelpers.SetInteractable(refs.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
+        timeUI.SetPauseButtonInteractable(!view.BurnActive && ctx.TimeController?.IsPlanningHeld != true);
+        ctx.BodyDropdownManager?.SetInteractable(!view.BurnActive);
+        ctx.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!view.BurnActive);
     }
 
     private void OnFreeCamPressed()
@@ -284,7 +285,7 @@ public class UIRoot : MonoBehaviour
     private void OnBurnModePressed()
     {
         flightUI?.ToggleBurnMode();
-        RefreshAll();
+        RefreshFlightUi();
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
@@ -325,36 +326,9 @@ public class UIRoot : MonoBehaviour
     // TIME CONTROLS
     public void SetGameplayUiVisibleForPause(bool show)
     {
-        flightUI?.SetGameplayVisible(show);
-        if (!show)
-        {
-            SetActive(refs.thrustButtons, false);
-            SetActive(refs.maneuverNodePanel, false);
-            SetActive(refs.burnControlsPanel, false);
-            SetActive(refs.attitudeControlPanel, false);
-            SetActive(refs.toggleOptionsPanel, false);
-            SetActive(refs.dropdown, false);
-
-            SetActive(refs.objectPlacementPanel, false);
-            SetActive(refs.placeTLEPanel, false);
-            SetActive(refs.placeKeplerPanel, false);
-            SetActive(refs.placeConstellationPanel, false);
-            SetActive(refs.placementSelectPanel, false);
-            SetActive(refs.randomPlacementPanel, false);
-
-            SetActive(refs.cameraControls, false);
-            SetActive(refs.constellationNavigationPanel, false);
-            SetActive(refs.confirmRemoveSatPanel, false);
-
-            return;
-        }
-
+        if (gameplayVisible == show) return;
+        gameplayVisible = show;
+        flightUI?.Rendezvous.SetGameplayVisible(show);
         RefreshAll();
-    }
-
-    private void SetActive(GameObject go, bool show)
-    {
-        if (go != null && go.activeSelf != show)
-            go.SetActive(show);
     }
 }

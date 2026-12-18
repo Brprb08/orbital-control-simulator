@@ -166,6 +166,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     public void RefreshSelection()
     {
+        bool wasActive = IsModeActive;
         NBody selected = CameraVisibilityPolicy.SelectedBody(tracker);
         if (!IsEligible(selected)) selected = null;
         if (!ReferenceEquals(selected, controlled))
@@ -179,6 +180,7 @@ public sealed class RendezvousPanelUIController : IDisposable
             ClearTarget("Target is no longer available. Select another satellite.");
         if (controlled == null) open = false;
         ApplyVisibility();
+        if (wasActive != IsModeActive) modeChanged?.Invoke();
         if (open && gameplayVisible)
         {
             if (optionsDirty) RebuildOptions();

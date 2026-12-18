@@ -159,7 +159,7 @@ public partial class ManeuverNodeManager
 
         RefreshSetupNodeButtonState();
         uiController?.ShowFinalizedManeuverFeedback(ManualNodeCount);
-        uiRoot?.RefreshAllUi();
+        uiRoot?.RefreshFlightUi();
     }
 
     private void BuildNodeFixedStepSchedule(ManeuverNode node)

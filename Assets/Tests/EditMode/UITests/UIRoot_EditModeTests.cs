@@ -240,6 +240,74 @@ public class UIRoot_EditModeTests
         AssertPanelInactive("confirmRemoveSatPanel");
     }
 
+    [Test]
+    public void Rendezvous_keeps_Earth_view_and_restores_flight_after_pause_and_close()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        var ui = rig.UIRefs;
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        ui.enginePanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.enginePanel.activeSelf);
+        ui.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.rendezvousPanel.activeSelf);
+        Assert.IsTrue(ui.dropdown.activeSelf && ui.earthView.gameObject.activeSelf);
+        Assert.IsFalse(ui.trackedSatellites.gameObject.activeSelf);
+        AssertPanelInactive("cameraControls");
+        AssertPanelInactive("enginePanel");
+        AssertPanelInactive("burnControlsPanel");
+
+        rig.UI.SetGameplayUiVisibleForPause(false);
+        rig.UI.RefreshAllUi();
+        AssertPanelInactive("rendezvousPanel");
+        AssertPanelInactive("dropdown");
+        AssertPanelInactive("cameraControls");
+        rig.UI.SetGameplayUiVisibleForPause(true);
+        Assert.IsTrue(ui.rendezvousPanel.activeSelf);
+        AssertPanelInactive("burnControlsPanel");
+        ui.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.cameraControls.activeSelf && ui.burnControlsPanel.activeSelf);
+        Assert.IsTrue(ui.trackedSatellites.gameObject.activeSelf);
+        Assert.IsTrue(ui.enginePanelButton.gameObject.activeSelf);
+    }
+
+    [Test]
+    public void Paused_refresh_preserves_unfinished_placement()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        rig.Controller.BreakToFreeCam();
+        var ui = rig.UIRefs;
+        ui.nameInputField.SetTextWithoutNotify("Test satellite");
+        rig.UI.SetGameplayUiVisibleForPause(false);
+        rig.UI.RefreshAllUi();
+        AssertPanelInactive("objectPlacementPanel");
+        AssertPanelInactive("placementSelectPanel");
+        rig.UI.SetGameplayUiVisibleForPause(true);
+        Assert.IsTrue(ui.objectPlacementPanel.activeSelf);
+        Assert.AreEqual("Test satellite", ui.nameInputField.text);
+    }
+
+    [Test]
+    public void Burn_mode_stays_selected_through_rendezvous_and_camera_switches()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        var ui = rig.UIRefs;
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        ui.burnControlButton.onClick.Invoke();
+        Assert.IsTrue(ui.maneuverNodePanel.activeSelf);
+        ui.rendezvousPanelButton.onClick.Invoke();
+        rig.Controller.SwitchToEarthCam();
+        rig.UI.RefreshAllUi();
+        AssertPanelInactive("maneuverNodePanel");
+        AssertPanelInactive("thrustButtons");
+        Assert.IsTrue(ui.earthView.gameObject.activeSelf);
+        ui.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.maneuverNodePanel.activeSelf);
+        AssertPanelInactive("thrustButtons");
+        rig.Controller.BreakToFreeCam();
+        AssertPanelInactive("maneuverNodePanel");
+        Assert.IsTrue(ui.placementSelectPanel.activeSelf);
+    }
+
     private void AssertPanelInactive(string memberName)
     {
         var panel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, memberName);

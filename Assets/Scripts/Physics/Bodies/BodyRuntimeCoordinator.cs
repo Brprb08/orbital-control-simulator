@@ -335,6 +335,5 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             return;
 
         nodeManager.ClearNode();
-        ctx.UIRoot?.RefreshAllUi();
     }
 }

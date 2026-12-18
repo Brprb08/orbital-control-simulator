@@ -24,27 +24,22 @@ public class CameraButtonProxy : MonoBehaviour
     /// <summary>
     /// Switches the camera to Earth-centered mode.
     /// </summary>
-    public void EarthCam()
-    {
-        if (ctx?.CameraController != null)
-            ctx.CameraController.SwitchToEarthCam();
-        else
-            cameraTracker?.SwitchToEarthCam();
-
-        ctx?.UIRoot?.RefreshAllUi();
-    }
+    public void EarthCam() => SwitchEarthView(null);
 
     /// <summary>
     /// Switches to Earth-centered mode with a custom starting distance.
     /// </summary>
-    public void EarthCam(float defaultDistanceOverride)
+    public void EarthCam(float defaultDistanceOverride) => SwitchEarthView(defaultDistanceOverride);
+
+    private void SwitchEarthView(float? defaultDistanceOverride)
     {
         if (ctx?.CameraController != null)
             ctx.CameraController.SwitchToEarthCam(defaultDistanceOverride);
         else
             cameraTracker?.SwitchToEarthCam();
 
-        ctx?.UIRoot?.RefreshAllUi();
+        // Placeholder Earth view keeps CameraMode.Free and emits no mode change.
+        if (cameraTracker?.Mode == CameraMode.Free) ctx?.UIRoot?.RefreshAllUi();
     }
 
     /// <summary>

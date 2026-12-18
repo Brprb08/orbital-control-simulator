@@ -20,6 +20,7 @@ public class PlacementUIController
     }
 
     private PlacementMode placementMode = PlacementMode.Manual;
+    private bool wasFree;
 
     public PlacementUIController(UIReferences refs, ObjectPlacementManager objectPlacementManager)
     {
@@ -38,24 +39,27 @@ public class PlacementUIController
         RefreshButtonLabel();
     }
 
-    public void Apply(CameraMode cameraMode, bool showManualVelocityUi)
+    public void Apply(UIRoot.Visibility view)
     {
-        bool isFreeCam = cameraMode == CameraMode.Free;
-        bool showPlacementUi = isFreeCam;
-        bool showPlacementControls = showPlacementUi && !showManualVelocityUi;
+        ShowPlacePanels(view.Placement, view.Manual);
+        UIHelpers.SetActive(refs.placementSelectPanel, view.Placement && !view.Manual);
+        UIHelpers.SetActive(refs.randomPlacementPanel, view.Placement && !view.Manual);
+        // A pause only hides panels. Keep unfinished input intact for resume.
+        if (!view.Gameplay) return;
 
+        bool showPlacementControls = view.Placement && !view.Manual;
         if (refs.placementModeButton != null)
             refs.placementModeButton.interactable = showPlacementControls;
 
         if (refs.randomSatelliteButton != null)
             refs.randomSatelliteButton.interactable = showPlacementControls;
 
-        ShowPlacementSelect(showPlacementControls);
-        ShowPlacePanels(showPlacementUi, showManualVelocityUi);
+        if (!view.Free && !wasFree) return;
+        SetManualInputState(showPlacementControls);
         SetManualObjectControlsVisible(showPlacementControls && placementMode == PlacementMode.Manual);
 
-        if (!showPlacementUi)
-            objectPlacementManager?.ClearAllFields();
+        if (wasFree && !view.Free) objectPlacementManager?.ClearAllFields();
+        wasFree = view.Free;
     }
 
     private void RefreshButtonLabel()
@@ -76,11 +80,8 @@ public class PlacementUIController
         };
     }
 
-    private void ShowPlacementSelect(bool show)
+    private void SetManualInputState(bool show)
     {
-        UIHelpers.SetActive(refs.placementSelectPanel, show);
-        UIHelpers.SetActive(refs.randomPlacementPanel, show);
-
         bool manual = placementMode == PlacementMode.Manual;
 
         if (show)
@@ -99,22 +100,10 @@ public class PlacementUIController
 
     private void ShowPlacePanels(bool show, bool showManualVelocityUi)
     {
-        if (refs.placeTLEPanel == null || refs.objectPlacementPanel == null || refs.placeKeplerPanel == null)
-            return;
-
-        if (!show)
-        {
-            refs.placeTLEPanel.SetActive(false);
-            refs.objectPlacementPanel.SetActive(false);
-            refs.placeKeplerPanel.SetActive(false);
-            UIHelpers.SetActive(refs.placeConstellationPanel, false);
-            return;
-        }
-
-        refs.placeTLEPanel.SetActive(placementMode == PlacementMode.TLE);
-        refs.objectPlacementPanel.SetActive(showManualVelocityUi || placementMode == PlacementMode.Manual);
-        refs.placeKeplerPanel.SetActive(placementMode == PlacementMode.Kepler);
-        UIHelpers.SetActive(refs.placeConstellationPanel, placementMode == PlacementMode.Constellation);
+        UIHelpers.SetActive(refs.placeTLEPanel, show && placementMode == PlacementMode.TLE);
+        UIHelpers.SetActive(refs.objectPlacementPanel, show && (showManualVelocityUi || placementMode == PlacementMode.Manual));
+        UIHelpers.SetActive(refs.placeKeplerPanel, show && placementMode == PlacementMode.Kepler);
+        UIHelpers.SetActive(refs.placeConstellationPanel, show && placementMode == PlacementMode.Constellation);
     }
 
     private void SetManualObjectControlsVisible(bool visible)

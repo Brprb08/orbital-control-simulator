@@ -61,7 +61,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         else
         {
             RefreshSetupNodeButtonState();
-            uiRoot?.RefreshAllUi();
+            uiRoot?.RefreshFlightUi();
         }
     }
 
@@ -202,7 +202,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         uiController?.SetInsufficientFuelWarning(false);
         uiController?.ClearManeuverFeedback();
         RefreshSetupNodeButtonState();
-        uiRoot?.RefreshAllUi();
+        uiRoot?.RefreshFlightUi();
         if (canceledRendezvous) RendezvousEnded?.Invoke(RendezvousOutcome.Canceled, "Rendezvous canceled.");
     }
 
@@ -246,7 +246,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         CurrentNode.hasPredictionSeed = false;
         previewController?.RequestReadoutRefresh(CurrentNode);
         RefreshSetupNodeButtonState();
-        uiRoot?.RefreshAllUi();
+        uiRoot?.RefreshFlightUi();
     }
 
     public void SetSetupNodeButtonInteractable(bool interactable)

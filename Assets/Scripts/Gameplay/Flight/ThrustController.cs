@@ -279,7 +279,7 @@ public class ThrustController : MonoBehaviour
         isForwardThrustActive = true;
         ctx?.RocketThrustAudio?.SetThrustActive(true);
         if (changed)
-            ctx?.UIRoot?.RefreshAllUi();
+            ctx?.UIRoot?.RefreshFlightUi();
     }
 
     public void StopNodeBurn() => StopAllThrust();
@@ -297,7 +297,7 @@ public class ThrustController : MonoBehaviour
         StopThrustVisuals();
         ctx?.RocketThrustAudio?.SetThrustActive(false);
         if (changed)
-            ctx?.UIRoot?.RefreshAllUi();
+            ctx?.UIRoot?.RefreshFlightUi();
     }
 
     private void SetActiveBurnBody(NBody body)
