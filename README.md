@@ -25,7 +25,7 @@ The basic intended flow is roughly:
 4. Set velocity and start tracking it
 5. Change the orbit with thrust or a maneuver node
 
-There is also an in-game tutorial for this flow, because otherwise I have heard is pretty easy to forget which panel is supposed to do what.
+There is also an in-game tutorial for this flow, because I have heard it is pretty easy to forget which panel is supposed to do what.
 
 ### Real-Time Orbital Control & Planning
 - **Interactive, real-time orbital simulation**
@@ -44,13 +44,13 @@ There is also an in-game tutorial for this flow, because otherwise I have heard 
 
 - **Interactive maneuver node planning**
   - Optional planning built on top of free thrust
-  - A node can be placed along the current predicted orbit
-  - Burn timing can be adjusted via drag, slider, exact numeric input, or step buttons
+  - You can queue up to 4 burns. Each new node gets a full trip around the orbit you should end up in after the previous burn, assuming you still have an orbit.
+  - Adjust the timing by dragging the node, using the slider or step buttons, or typing in the time
+  - Hold Shift or Ctrl while dragging for finer adjustments. You can also scroll over the node to move it a second at a time, which is pretty handy when one pixel on the slider is several minutes.
   - Burn duration and thrust scale can be tuned with synced sliders and direct-entry fields
   - Burns support prograde, retrograde, radial in/out, and normal/anti-normal directions
   - Burns are simulated as **finite-duration thrust under gravity** (not impulsive delta-v)
-  - Post-burn trajectories and orbit readouts are previewed in real time, including T+ timing and predicted orbital parameters
-  - Multiple nodes can be planned in sequence, with later previews starting from the previous burn's predicted end state
+  - Preview the new orbit, how much it changes and how long you have until the burn
   - Finalized nodes are pinned and locked to prevent accidental edits
   - Node burns execute automatically when simulation time reaches the planned burn window
 
@@ -58,7 +58,7 @@ There is also an in-game tutorial for this flow, because otherwise I have heard 
   - Select a target satellite and monitor separation, closing speed, and predicted closest approach
   - Frame both satellites in one camera view and show the target orbit and encounter markers
   - Preview and schedule multi-burn approaches with finite-duration thrust, including waypoint and intercept options
-  - This is still being worked on, especially the planning and approach behavior
+  - You can pick Save fuel, Balanced, or Start sooner. Sometimes you get the same plan either way because leaving a little earlier would cost a ridiculous amount of fuel.
 
 ### Physics & Numerical Architecture
 - **Native C++ orbital integration using a batched Dormand-Prince 5th-order (DoPri5) solver**
@@ -68,8 +68,9 @@ There is also an in-game tutorial for this flow, because otherwise I have heard 
   - Checks for contact along the simulated flight path, including between step endpoints
   - Both satellites are removed after an impact
 
-- **Asynchronous trajectory prediction**
-  - GPU-based RK4 integration for baseline orbit previews
+- **Trajectory prediction**
+  - Simple two-body orbits can be drawn directly from the orbital math, which helps a lot with really large orbits. The actual satellite still gets simulated in C++.
+  - GPU-based RK4 integration for numerical orbit previews
   - Extra prediction handling for maneuver previews and cases where drag changes the orbit more noticeably
   - Trajectory prediction runs separately from the main simulation to keep the previews responsive
 
@@ -148,9 +149,9 @@ The two layers communicate through a minimal interop boundary using `DllImport`.
 
 ## Performance Characteristics
 
-On typical desktop hardware, the simulator can handle approximately 200 satellites in real time comfortably. It can support closer to 300 active bodies, though frame time begins to degrade at that point due to increased integration and rendering load.
+I capped it at 1,000 satellites for now. I tried spawning that many and it was actually pretty smooth at 50x on my machine, which I was not expecting at all. Your mileage may vary.
 
-Performance scales primarily with satellite count and simulation speed, as all bodies are integrated continuously even when not under thrust.
+The more satellites you add, the lower the max time scale gets. At 1,000 satellites it caps out at 75x. Even if you are just watching one satellite coast around Earth, the other 999 are still being simulated.
 
 ## Design Constraints and Tradeoffs
 
@@ -239,18 +240,23 @@ OrbitalControlSimulator/
 |   |   |   `-- Time/                      // Simulation time scaling and control
 |   |   |
 |   |   |-- Gameplay/                      // Player-facing simulation features
+|   |   |   |-- Constellations/
 |   |   |   |-- Flight/                    // Flight control and thrust interaction
 |   |   |   |-- Maneuvers/                 // Maneuver nodes, burn math, previews, gizmos, drag handles
 |   |   |   |-- Placement/                 // Satellite spawning and initial-condition tools
+|   |   |   |-- Rendezvous/
 |   |   |   `-- System/                    // Small gameplay/system helpers
 |   |   |
 |   |   |-- Physics/                       // Simulation bodies, orbital mechanics, frames, and attitude math
 |   |   |   |-- Attitude/                  // Orientation, burn-frame, and attitude helpers
 |   |   |   |-- Bodies/                    // Runtime body state and body simulation coordination
+|   |   |   |-- Integration/
 |   |   |   `-- Orbit/                     // Kepler/orbital calculations, constants, native interop
 |   |   |
 |   |   |-- Rendering/                     // Trajectory, vector, line, and orbit visualization
 |   |   |   |-- Lines/
+|   |   |   |-- Maneuvers/
+|   |   |   |-- Placement/
 |   |   |   |-- Trajectories/
 |   |   |   |   |-- Helpers/
 |   |   |   |   `-- Utils/
@@ -273,6 +279,7 @@ OrbitalControlSimulator/
 |   |       |-- Instructions/
 |   |       |-- Maneuvers/                 // Maneuver-node UI controls
 |   |       |-- Placement/                 // Satellite placement UI
+|   |       |-- Rendezvous/
 |   |       |-- Time/
 |   |       |-- Trajectory/                // Trajectory and vector overlay UI
 |   |       `-- Tutorial/
@@ -284,6 +291,7 @@ OrbitalControlSimulator/
 |   `-- Tests/
 |       `-- EditMode/
 |           |-- CameraTests/
+|           |-- GameplayTests/
 |           |-- PhysicsTests/
 |           |-- PlacementTests/
 |           |-- RenderingTests/
