@@ -8,15 +8,26 @@ public partial class ManeuverNodeManager
         NBody body,
         System.Action<List<Vector3>, double, float> onComplete)
     {
-        if (body == null)
+        var central = bodyService?.CentralBody;
+        var orbit = central == null ? default : OrbitalCalculations.CalculateOrbitalParameters(
+            central.TotalMassKilograms, central.state.position, body.state.position, body.state.velocity);
+        ResolveOrbitSamples(orbit, 0f, out int steps, out float dt);
+        if (central != null && trajectoryRenderer.ShowingKeplerOrbit)
         {
-            onComplete?.Invoke(new List<Vector3>(), 0f, 1f);
-            return;
+            var points = SampleKeplerOrbit(body.state.position, body.state.velocity,
+                PhysicsConstants.GDouble * central.TotalMassKilograms, steps, dt);
+            if (points != null)
+            {
+                onComplete(points, bodyRuntimeCoordinator?.SimulationTimeSeconds ?? 0, dt);
+                return;
+            }
         }
 
-        ResolveSingleOrbitNodePredictionSettings(body, out int steps, out float dt);
         body.ComputePredictionForNodes(steps, dt, onComplete);
     }
+
+    private static bool RequiresDragCoast(NBody body) =>
+        body != null && body.dragCoefficient > 0f && body.DragAreaSquareUnits > 0;
 
     private void RequestPostBurnNodeSnapshot(
         ManeuverNode precedingNode,
@@ -35,15 +46,9 @@ public partial class ManeuverNodeManager
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
         OrbitalParameters orbit = OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, startPos, startVel);
-        float baseDt = trajectoryRenderer != null && trajectoryRenderer.predictionDeltaTime > 0f
-            ? trajectoryRenderer.predictionDeltaTime : 2f;
-        float horizon = orbit.isValid && orbit.eccentricity < 1f && orbit.orbitalPeriod > 0f
-            ? Mathf.Min(orbit.orbitalPeriod, 12000f) : 12000f;
-        int steps = Mathf.Clamp(Mathf.CeilToInt(horizon / baseDt),
-            minNodeOrbitSamples, maxNodeOrbitSamples);
-        float dt = horizon / steps;
-        if (precedingNode.targetBody != null && precedingNode.targetBody.dragCoefficient > 0f &&
-            precedingNode.targetBody.DragAreaSquareUnits > 0)
+        // Only open or invalid trajectories need a fixed prediction window.
+        ResolveOrbitSamples(orbit, 12000f, out int steps, out float dt);
+        if (RequiresDragCoast(precedingNode.targetBody))
         {
             var body = precedingNode.targetBody;
             var work = new TrajectoryMatchedPredictionWorkItem(startPos, startVel,
@@ -56,46 +61,37 @@ public partial class ManeuverNodeManager
             return;
         }
 
+        onComplete?.Invoke(SampleKeplerOrbit(startPos, startVel, mu, steps, dt),
+            precedingNode.predictedBurnEndTime, dt);
+    }
+
+    private static List<Vector3> SampleKeplerOrbit(double3 startPos, double3 startVel, double mu,
+        int steps, float dt)
+    {
         var points = new List<Vector3>(steps + 1);
         for (int i = 0; i <= steps; i++)
         {
             if (!KeplerPropagator.TryPropagateUniversal(startPos, startVel, mu,
                 i * (double)dt, out double3 position, out _))
-            {
-                onComplete?.Invoke(new List<Vector3>(), 0f, 1f);
-                return;
-            }
+                return null;
             points.Add(position.ToVector3());
         }
-        onComplete?.Invoke(points, precedingNode.predictedBurnEndTime, dt);
+        return points;
     }
 
-    private void ResolveSingleOrbitNodePredictionSettings(NBody body, out int steps, out float dt)
+    private void ResolveOrbitSamples(OrbitalParameters orbit, float fallbackSeconds, out int steps, out float dt)
     {
-        dt = trajectoryRenderer != null && trajectoryRenderer.predictionDeltaTime > 0f
-            ? trajectoryRenderer.predictionDeltaTime
-            : 2f;
-        steps = Mathf.Max(maxNodeOrbitSamples, minNodeOrbitSamples);
+        float baseDt = trajectoryRenderer != null && trajectoryRenderer.predictionDeltaTime > 0f
+            ? trajectoryRenderer.predictionDeltaTime : 2f;
+        int limit = Mathf.Max(maxNodeOrbitSamples, minNodeOrbitSamples);
+        float horizon = orbit.isValid && orbit.eccentricity < 1f &&
+            float.IsFinite(orbit.orbitalPeriod) && orbit.orbitalPeriod > 0f
+            ? orbit.orbitalPeriod : fallbackSeconds;
 
-        if (body == null || bodyService == null || bodyService.CentralBody == null)
-            return;
-
-        NBody central = bodyService.CentralBody;
-        OrbitalParameters orbit = OrbitalCalculations.CalculateOrbitalParameters(
-            central.TotalMassKilograms,
-            central.state.position,
-            body.state.position,
-            body.state.velocity
-        );
-
-        if (!orbit.isValid || orbit.eccentricity >= 1f || orbit.orbitalPeriod <= 0f)
-            return;
-
-        int targetSamples = Mathf.CeilToInt(orbit.orbitalPeriod / Mathf.Max(1e-5f, dt));
-        targetSamples = Mathf.Clamp(targetSamples, minNodeOrbitSamples, maxNodeOrbitSamples);
-
-        steps = Mathf.Max(2, targetSamples);
-        dt = orbit.orbitalPeriod / steps;
+        // Cap the sample count, never the fraction of a bound orbit available to the slider.
+        steps = horizon > 0f
+            ? Mathf.Clamp(Mathf.CeilToInt(Mathf.Min(limit, horizon / baseDt)), minNodeOrbitSamples, limit)
+            : limit;
+        dt = horizon > 0f ? horizon / steps : baseDt;
     }
-
 }

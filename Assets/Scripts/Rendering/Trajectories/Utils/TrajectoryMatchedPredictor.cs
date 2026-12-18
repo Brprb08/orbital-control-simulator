@@ -143,79 +143,23 @@ public static class TrajectoryMatchedPredictor
         {
             burn = sequence[0];
 
-            for (int i = 0; i < sequence.Length; i++)
-            {
-                if (!sequence[i].Enabled ||
-                    !double.IsFinite(sequence[i].Start) ||
-                    !double.IsFinite(sequence[i].Duration) ||
-                    sequence[i].Duration <= 0 ||
-                    sequence[i].Thrust != burn.Thrust ||
-                    sequence[i].Isp != burn.Isp ||
-                    sequence[i].DryMass != burn.DryMass ||
-                    sequence[i].FiniteFuel != burn.FiniteFuel ||
-                    (i > 0 && sequence[i].Start < sequence[i - 1].End))
-                    return false;
-            }
+            if (!ValidSequence(sequence)) return false;
         }
 
-        double3[] p =
-        {
-        a.StartPosition,
-        b.StartPosition
-    };
-
-        double3[] v =
-        {
-        a.StartVelocity,
-        b.StartVelocity
-    };
-
-        double[] masses =
-        {
-        a.Mass,
-        b.Mass
-    };
-
-        float[] cd =
-        {
-        a.DragCoefficient,
-        b.DragCoefficient
-    };
-
-        float[] areas =
-        {
-        a.CrossSectionArea,
-        b.CrossSectionArea
-    };
-
+        double3[] p = { a.StartPosition, b.StartPosition };
+        double3[] v = { a.StartVelocity, b.StartVelocity };
+        double[] masses = { a.Mass, b.Mass };
+        float[] cd = { a.DragCoefficient, b.DragCoefficient };
+        float[] areas = { a.CrossSectionArea, b.CrossSectionArea };
         var thrust = new Vector3[2];
         var signs = new sbyte[2];
         var burning = new byte[2];
         var parity = new sbyte[2];
 
-        double[] dry =
-        {
-        burn.Enabled ? burn.DryMass : a.Mass,
-        b.Mass
-    };
-
-        double[] fuel =
-        {
-        burn.Enabled ? burn.FuelMass : 0,
-        0
-    };
-
-        double[] isp =
-        {
-        burn.Enabled ? burn.Isp : 1,
-        1
-    };
-
-        byte[] finite =
-        {
-        (byte)(burn.Enabled && burn.FiniteFuel ? 1 : 0),
-        0
-    };
+        double[] dry = { burn.Enabled ? burn.DryMass : a.Mass, b.Mass };
+        double[] fuel = { burn.Enabled ? burn.FuelMass : 0, 0 };
+        double[] isp = { burn.Enabled ? burn.Isp : 1, 1 };
+        byte[] finite = { (byte)(burn.Enabled && burn.FiniteFuel ? 1 : 0), 0 };
 
         var deltaV = new double[2];
 
@@ -513,6 +457,19 @@ public static class TrajectoryMatchedPredictor
     public static EncounterTimeline PredictEncounterTimeline(TrajectoryMatchedPredictionWorkItem a,
         TrajectoryMatchedPredictionWorkItem b, double horizonSeconds, CancellationToken cancellation,
         EncounterBurn burn = default, bool extendForBurnOrbit = false, EncounterBurn[] sequence = null)
+        => BuildTimeline(a, b, horizonSeconds, cancellation, burn, extendForBurnOrbit, sequence, MaxNativeStepDt);
+
+    // Search-only rejection pass. Never return a coarse trajectory to the UI or flight controller.
+    internal static bool CrossesClearance(TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
+        double horizon, CancellationToken cancel, EncounterBurn[] burns, double clearance)
+    {
+        var path = BuildTimeline(a, b, horizon, cancel, default, false, burns, .5f);
+        return path.TryGetClosest(0, out var closest, 0) && closest.DistanceMeters + .5 < clearance;
+    }
+
+    private static EncounterTimeline BuildTimeline(TrajectoryMatchedPredictionWorkItem a,
+        TrajectoryMatchedPredictionWorkItem b, double horizonSeconds, CancellationToken cancellation,
+        EncounterBurn burn, bool extendForBurnOrbit, EncounterBurn[] sequence, float coastStep)
     {
         int burnIndex = 0;
         if (sequence != null && sequence.Length > 0)
@@ -520,13 +477,8 @@ public static class TrajectoryMatchedPredictor
             // Snapshot the schedule; all burns share the same engine and fuel reservoir.
             sequence = (EncounterBurn[])sequence.Clone();
             burn = sequence[0];
-            for (int i = 0; i < sequence.Length; i++)
-                if (!sequence[i].Enabled || !double.IsFinite(sequence[i].Start) ||
-                    !double.IsFinite(sequence[i].Duration) || sequence[i].Duration <= 0 ||
-                    sequence[i].Thrust != burn.Thrust || sequence[i].Isp != burn.Isp ||
-                    sequence[i].DryMass != burn.DryMass || sequence[i].FiniteFuel != burn.FiniteFuel ||
-                    (i > 0 && sequence[i].Start < sequence[i - 1].End))
-                    return new EncounterTimeline("Invalid or overlapping maneuver sequence.");
+            if (!ValidSequence(sequence))
+                return new EncounterTimeline("Invalid or overlapping maneuver sequence.");
         }
         if (!double.IsFinite(horizonSeconds) || horizonSeconds < 60 || horizonSeconds > MaxEncounterHorizonSeconds ||
             !ValidEncounterBody(a) || !ValidEncounterBody(b) || a.Mu != b.Mu)
@@ -587,7 +539,7 @@ public static class TrajectoryMatchedPredictor
             thrust[0] = Vector3.zero; signs[0] = 0; burning[0] = 0;
             NativePhysics.BatchTwoBodyIntegrateMuEx(positions, velocities, masses, thrust, cd, areas,
                 signs, burning, parity, 2, a.Mu, (float)seconds,
-                Math.Max(1, (int)Math.Ceiling(seconds / MaxNativeStepDt)));
+                Math.Max(1, (int)Math.Ceiling(seconds / coastStep)));
         }
 
         bool AboveSurface(double3[] positions, double3[] velocities)
@@ -668,6 +620,21 @@ public static class TrajectoryMatchedPredictor
                 burn = sequence[++burnIndex];
         }
         return new EncounterTimeline(samples, minima, null);
+    }
+
+    private static bool ValidSequence(EncounterBurn[] sequence)
+    {
+        var engine = sequence[0];
+        for (int i = 0; i < sequence.Length; i++)
+        {
+            var burn = sequence[i];
+            if (!burn.Enabled || !double.IsFinite(burn.Start) || !double.IsFinite(burn.Duration) ||
+                burn.Duration <= 0 || burn.Thrust != engine.Thrust || burn.Isp != engine.Isp ||
+                burn.DryMass != engine.DryMass || burn.FiniteFuel != engine.FiniteFuel ||
+                (i > 0 && burn.Start < sequence[i - 1].End))
+                return false;
+        }
+        return true;
     }
 
     private static bool ValidEncounterBody(TrajectoryMatchedPredictionWorkItem body)

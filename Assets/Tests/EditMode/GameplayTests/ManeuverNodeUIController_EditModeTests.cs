@@ -93,13 +93,82 @@ public class ManeuverNodeUIController_EditModeTests
         });
 
         observedIndex = -1f;
-        SetPrivateField(controller, "nextNodeSliderAllowed", -1f);
 
         TMP_InputField input = GetPrivateField<TMP_InputField>(controller, "nodeTimeInputField");
         input.onValueChanged.Invoke("8.0");
+        input.onValueChanged.Invoke("8.25");
 
-        Assert.AreEqual(4f, controller.nodeTimeSlider.value, 0.001f);
-        Assert.AreEqual(4f, observedIndex, 0.001f);
+        Assert.AreEqual(4.125f, controller.nodeTimeSlider.value, 0.001f);
+        Assert.AreEqual(4.125f, observedIndex, 0.001f);
+    }
+
+    [Test]
+    public void NodePlacement_UsesKeplerBetweenSamplesAndCanNudgeByOneSecond()
+    {
+        var root = new GameObject("Node placement");
+        try
+        {
+            var manager = root.AddComponent<ManeuverNodeManager>();
+            var node = new ManeuverNode
+            {
+                snapshotMu = 1,
+                snapshotPosition = new Unity.Mathematics.double3(1, 0, 0),
+                snapshotVelocity = new Unity.Mathematics.double3(0, 1, 0),
+                snapshotStartTime = 100,
+                snapshotDeltaTime = 4,
+                trajectorySnapshot = new System.Collections.Generic.List<Vector3> { Vector3.right, Vector3.down }
+            };
+            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
+            manager.SetNodeAtFloatIndex(0.125f);
+            manager.NudgeNodeTime(1);
+            Assert.AreEqual(101.5, node.burnTime);
+            Assert.AreEqual(Mathf.Cos(1.5f), node.position.x, 1e-5f);
+            Assert.AreEqual(Mathf.Sin(1.5f), node.position.y, 1e-5f);
+
+            node.snapshotMu = 0;
+            manager.NudgeNodeTime(10);
+            Assert.AreEqual(104, node.burnTime);
+            Assert.AreEqual(Vector3.down, node.position);
+            manager.NudgeNodeTime(-1);
+            Assert.AreEqual(Vector3.Lerp(Vector3.right, Vector3.down, 0.75f), node.position);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+
+    [TestCase(30)]
+    [TestCase(60)]
+    [TestCase(144)]
+    public void NodeDrag_CoversSameDistancePerSecondAndStopsBetweenSamples(int fps)
+    {
+        var root = new GameObject("Drag camera");
+        try
+        {
+            var camera = root.AddComponent<Camera>();
+            camera.orthographic = true;
+            camera.orthographicSize = 10;
+            camera.pixelRect = new Rect(0, 0, 1000, 1000);
+            var path = new System.Collections.Generic.List<Vector3>();
+            for (int i = 0; i <= 2000; i++)
+                path.Add(new Vector3(i * 0.01f - 10, 0, 10));
+            Vector2 pointer = camera.WorldToScreenPoint(new Vector3(5.005f, 0, 10));
+            var drag = typeof(NodeDragHandle).GetMethod("DragIndex",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            float index = 0;
+            for (int frame = 0; frame < fps; frame++)
+            {
+                index = (float)drag.Invoke(null, new object[] { camera, path, pointer, index, 1f / fps, false });
+                if (frame + 1 == fps / 2)
+                    Assert.AreEqual(960, index, 0.01);
+            }
+            Assert.AreEqual(1500.5, index, 0.01);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
     }
 
     private void BuildController()

@@ -1,3 +1,4 @@
+using Unity.Mathematics;
 using NUnit.Framework;
 
 public class ManeuverNodeTiming_EditModeTests
@@ -83,4 +84,54 @@ public class ManeuverNodeTiming_EditModeTests
 
         Assert.AreEqual(15f, timeToNode, 0.001f);
     }
+
+    [Test]
+    public void QueuedNodes_CoverOneRevolutionAfterEachProgradeBurn()
+    {
+        var rig = SimTestBootstrap.CreateBasic(1);
+        try
+        {
+            const double mu = 398.6004418;
+            const double radius = 1000;
+            rig.Earth.trueMass = mu / PhysicsConstants.GDouble;
+            rig.Earth.state.position = double3.zero;
+            var manager = rig.Root.AddComponent<ManeuverNodeManager>();
+            manager.Initialize(rig.Ctx);
+            var snapshot = typeof(ManeuverNodeManager).GetMethod("RequestPostBurnNodeSnapshot",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var previous = new ManeuverNode
+            {
+                targetBody = rig.Satellites[0],
+                hasPredictedPostBurnState = true,
+                predictedPostBurnPosition = new double3(radius, 0, 0),
+                predictedBurnEndTime = 100
+            };
+            previous.targetBody.dragCoefficient = 0;
+            foreach (double axis in new[] { 1300d, 2400d, 4200d })
+            {
+                double speed = System.Math.Sqrt(mu * (2 / radius - 1 / axis));
+                previous.predictedPostBurnVelocity = new double3(0, speed, 0);
+                double period = 2 * System.Math.PI * System.Math.Sqrt(axis * axis * axis / mu);
+                bool received = false;
+                System.Action<System.Collections.Generic.List<UnityEngine.Vector3>, double, float> check =
+                    (points, start, dt) =>
+                    {
+                        received = true;
+                        Assert.AreEqual(previous.predictedBurnEndTime, start);
+                        Assert.AreEqual(period, (points.Count - 1) * dt, period * 1e-5);
+                        Assert.LessOrEqual(points.Count, 6001);
+                        Assert.AreEqual(radius - 2 * axis, points[points.Count / 2].x, 0.1);
+                        Assert.Less(UnityEngine.Vector3.Distance(points[0], points[points.Count - 1]), 0.2f);
+                    };
+                snapshot.Invoke(manager, new object[] { previous, check });
+                Assert.IsTrue(received);
+                previous.predictedBurnEndTime += period;
+            }
+        }
+        finally
+        {
+            rig.Dispose();
+        }
+    }
+
 }

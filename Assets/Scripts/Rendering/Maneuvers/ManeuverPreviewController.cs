@@ -1,5 +1,4 @@
 using UnityEngine;
-using Unity.Mathematics;
 
 public class ManeuverPreviewController : MonoBehaviour
 {
@@ -47,7 +46,7 @@ public class ManeuverPreviewController : MonoBehaviour
     private void LateUpdate()
     {
         if (pendingPreviewNode != null && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
-            orbitPreviewUI.UpdateTPlus((float)GetTimeToNode(pendingPreviewNode));
+            orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(pendingPreviewNode));
 
         if (previewDirty && Time.unscaledTime >= previewDirtyUntil)
         {
@@ -115,7 +114,7 @@ public class ManeuverPreviewController : MonoBehaviour
         burnPredictor.ResetDirectionCaches();
         previewOrbitParams = new OrbitalParameters(false);
         SetAccuratePreviewLimitExceeded(false);
-        orbitPreviewUI?.ShowInvalid();
+        orbitPreviewUI?.Clear();
     }
 
     private void RebuildPreviewNow(ManeuverNode node, bool interactionActive, bool renderLine)
@@ -174,23 +173,16 @@ public class ManeuverPreviewController : MonoBehaviour
             body.FuelFlowKilogramsPerSecond * burnDuration >
             (node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms) + 1e-9;
 
-        double3 posD = new double3(posAfterBurn.x, posAfterBurn.y, posAfterBurn.z);
-        double3 velD = new double3(velAfterBurn.x, velAfterBurn.y, velAfterBurn.z);
-
         previewOrbitParams = OrbitalCalculations.CalculateOrbitalParameters(
-            central.TotalMassKilograms,
-            central.state.position,
-            posD,
-            velD
-        );
+            central.TotalMassKilograms, central.state.position, prediction.Position, prediction.Velocity);
 
         if (orbitPreviewUI != null)
         {
-            float timeToNode = (float)GetTimeToNode(node);
-            if (previewOrbitParams.isValid)
-                orbitPreviewUI.Show(previewOrbitParams, central, timeToNode);
-            else
-                orbitPreviewUI.ShowInvalid();
+            // Compare at ignition so coasting and earlier queued burns aren't attributed to this node.
+            var before = OrbitalCalculations.CalculateOrbitalParameters(
+                central.TotalMassKilograms, central.state.position, prediction.StartPosition, prediction.StartVelocity);
+            orbitPreviewUI.Show(before, previewOrbitParams, central.radius);
+            orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(node));
         }
 
         int previewSteps;

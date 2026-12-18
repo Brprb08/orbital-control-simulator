@@ -139,32 +139,11 @@ public static partial class RendezvousPlanner
             }
 
             double end = burns[burns.Length - 1].End;
-            if (end < 60)
-            {
+            if (end < 60 || end > planningHorizon ||
+                !TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b, end, cancel, out var state, burns, coastStep))
                 return null;
-            }
 
-            if (end > planningHorizon)
-            {
-                return null;
-            }
-
-            if (!TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b, end, cancel, out var state, burns, coastStep))
-            {
-                return null;
-            }
-
-            double3 dr = (state.A - state.B - settings.Goal.Offset(state.B, state.VB)) * 10000;
-            double3 velocity = settings.Goal.Mode == ArrivalMode.Intercept ? double3.zero : (state.VA - state.VB - settings.Goal.OffsetVelocity(state.B, state.VB, b.Mu)) * 10000;
-            double[] residual =
-            {
-                dr.x,
-                dr.y,
-                dr.z,
-                velocity.x * VelocityResidualScaleSeconds,
-                velocity.y * VelocityResidualScaleSeconds,
-                velocity.z * VelocityResidualScaleSeconds
-            };
+            double[] residual = ArrivalResidual(state, settings.Goal, b.Mu);
             double cost = 0;
             foreach (double value in residual)
                 cost += value * value;
@@ -181,7 +160,7 @@ public static partial class RendezvousPlanner
             };
         }
 
-        Trial Correct(double[] initialX, float coastStep, int maxIterations, bool robustJacobian = false, double[] residualBias = null)
+        Trial Correct(double[] initialX, float coastStep, int maxIterations, double[] residualBias = null)
         {
             Trial Sample(double[] parameters) => ApplyResidualBias(Evaluate(parameters, coastStep), residualBias);
             double[] x = (double[])initialX.Clone();
@@ -200,17 +179,16 @@ public static partial class RendezvousPlanner
                     double[] shifted = (double[])x.Clone();
                     shifted[j] += h;
                     Trial perturbed = Sample(shifted);
-                    Trial opposite = null;
-                    if (robustJacobian || perturbed == null)
+                    if (perturbed == null)
                     {
-                        shifted[j] = x[j] - h;
-                        opposite = Sample(shifted);
+                        h = -h;
+                        shifted[j] = x[j] + h;
+                        perturbed = Sample(shifted);
+                        if (perturbed == null) return false;
                     }
 
-                    if (perturbed == null && opposite == null)
-                        return false;
                     for (int i = 0; i < 6; i++)
-                        jacobian[i, j] = perturbed != null && opposite != null ? (perturbed.Residual[i] - opposite.Residual[i]) / (2 * h) : perturbed != null ? (perturbed.Residual[i] - current.Residual[i]) / h : (current.Residual[i] - opposite.Residual[i]) / h;
+                        jacobian[i, j] = (perturbed.Residual[i] - current.Residual[i]) / h;
                 }
 
                 return true;
@@ -318,8 +296,6 @@ public static partial class RendezvousPlanner
                 // Long transfers are much more nonlinear in burn timing. A
                 // fresh central-difference Jacobian prevents the inexpensive
                 // Broyden update from stalling a few hundred metres out.
-                if (robustJacobian && !BuildJacobian())
-                    break;
                 damping = Math.Max(1e-7, damping * 0.3);
             }
 
@@ -328,8 +304,7 @@ public static partial class RendezvousPlanner
 
         // Search the same seed windows and burn families for every preference.
         // The preference only ranks plans after the candidate search.
-        double radiusRatio = Math.Max(ra, rb) / Math.Min(ra, rb);
-        float correctionStep = radiusRatio > 2 ? 2f : .5f;
+        const float correctionStep = 2f;
         int candidatesPerFamily = settings.ScalarCandidates;
         int correctionIterations = settings.ScalarIterations;
         var acceptedTrials = new List<Trial>();
@@ -364,9 +339,24 @@ public static partial class RendezvousPlanner
         }
 
         var result = FinishSearch(a, b, cancel, acceptedTrials, timingPreference, settings, x => Evaluate(x, correctionStep), (x, bias) => Correct(x, correctionStep, correctionIterations, residualBias: bias), false, progress, out _);
-        if (result != null)
+        if (result == null)
+            return SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress, burnCount, timingPreference, settings, acceptedTrials);
+
+        // A cheap tangential transfer can converge at arrival but cross the
+        // clearance zone first. Compare other approach angles before taking a detour.
+        double cheapestValidated = double.PositiveInfinity;
+        foreach (var plan in result.Candidates)
+            cheapestValidated = Math.Min(cheapestValidated, plan.DeltaV);
+        if (settings.Goal.ClearanceMeters <= 0 || !acceptedTrials.Exists(t =>
+                WithinValidationTolerance(t, settings) && t.Dv + Math.Max(5, t.Dv * .1) < cheapestValidated))
             return result;
-        return SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress, burnCount, timingPreference, settings, acceptedTrials);
+
+        var alternative = SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress,
+            burnCount, timingPreference, settings);
+        if (!alternative.Success) return result;
+        var pool = new List<Result>(result.Candidates);
+        pool.AddRange(alternative.Candidates);
+        return RankPlans(pool.ToArray(), timingPreference, settings);
     }
 
     private static double Budget(double[] x)

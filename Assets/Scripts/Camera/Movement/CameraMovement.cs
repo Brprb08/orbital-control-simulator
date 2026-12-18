@@ -283,7 +283,7 @@ public class CameraMovement : MonoBehaviour
     /// </summary>
     void HandleZoom()
     {
-        if (UIHelpers.IsPointerOverTMPDropdown())
+        if (NodeDragHandle.ConsumedWheel || UIHelpers.IsPointerOverTMPDropdown())
             return;
 
         float scroll = Input.GetAxis("Mouse ScrollWheel");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 
 /// <summary>
@@ -109,18 +110,11 @@ public sealed class PlacementSpawnBuilder
     public bool TryBuildManualPlaceholder(out ManualPlaceholderData data, out string error)
     {
         data = default;
-        error = null;
 
-        if (!PlacementValidators.TryGetName(
-                fields.ObjectNameInputField,
-                "Satellite",
-                satelliteSpawner.SatelliteCount,
-                MaxSatelliteNameLength,
-                out string name,
-                out error))
-        {
+        // Manual names historically start at zero.
+        if (!PlacementValidators.TryGetName(fields.ObjectNameInputField, "Satellite",
+                satelliteSpawner.SatelliteCount, MaxSatelliteNameLength, out string name, out error))
             return false;
-        }
 
         if (!PlacementValidators.TryGetPositionOrDefault(
                 fields.PositionInput,
@@ -136,9 +130,8 @@ public sealed class PlacementSpawnBuilder
         if (!PlacementValidators.TryGetRadius(fields.RadiusInput, RadiusClamp, out Vector3 radius, out error))
             return false;
 
-        if (!PlacementValidators.TryGetMass(fields.MassInput, MassRange, out float mass, out error))
-            return false;
-        if (!PlacementValidators.TryGetFuelMass(fields.FuelMassInput, mass, out double fuelKg, out error))
+        if (!TryGetMasses(fields.MassInput, fields.FuelMassInput,
+                out float mass, out double fuelKg, out error))
             return false;
 
         data = new ManualPlaceholderData(name, position, radius, mass, fuelKg);
@@ -148,22 +141,13 @@ public sealed class PlacementSpawnBuilder
     public bool TryBuildKeplerSpawn(out SpawnData data, out string error)
     {
         data = default;
-        error = null;
 
-        if (!PlacementValidators.TryGetName(
-                fields.KepNameInputField,
-                "Kepler Sat",
-                satelliteSpawner.SatelliteCount + 1,
-                MaxSatelliteNameLength,
-                out string name,
-                out error))
-        {
+        if (!PlacementValidators.TryGetName(fields.KepNameInputField, "Kepler Sat",
+                satelliteSpawner.NextSatelliteIndex, MaxSatelliteNameLength, out string name, out error))
             return false;
-        }
 
-        if (!PlacementValidators.TryGetMass(fields.KepMassInputField, MassRange, out float mass, out error))
-            return false;
-        if (!PlacementValidators.TryGetFuelMass(fields.KepFuelMassInputField, mass, out double fuelKg, out error))
+        if (!TryGetMasses(fields.KepMassInputField, fields.KepFuelMassInputField,
+                out float mass, out double fuelKg, out error))
             return false;
 
         if (!PlacementValidators.TryGetDouble(fields.KepADegOrMetersInputField, out double aMeters))
@@ -221,12 +205,10 @@ public sealed class PlacementSpawnBuilder
     public bool TryBuildTleSpawn(out TleSpawnData data, out string error)
     {
         data = default;
-        error = null;
         DateTime whenUtc = DateTime.UtcNow;
 
-        if (!PlacementValidators.TryGetMass(fields.TleMassInputField, MassRange, out float mass, out error))
-            return false;
-        if (!PlacementValidators.TryGetFuelMass(fields.TleFuelMassInputField, mass, out double fuelKg, out error))
+        if (!TryGetMasses(fields.TleMassInputField, fields.TleFuelMassInputField,
+                out float mass, out double fuelKg, out error))
             return false;
 
         if (!PlacementValidators.TryGetName(fields.TleNameInputField, "TLE Sat",
@@ -266,22 +248,13 @@ public sealed class PlacementSpawnBuilder
         out string error)
     {
         data = default;
-        error = null;
 
-        if (!PlacementValidators.TryGetName(
-                fields.ConstellationNamePrefixInputField,
-                "Const",
-                satelliteSpawner.NextSatelliteIndex,
-                MaxConstellationPrefixLength,
-                out string prefix,
-                out error))
-        {
+        if (!PlacementValidators.TryGetName(fields.ConstellationNamePrefixInputField, "Const",
+                satelliteSpawner.NextSatelliteIndex, MaxConstellationPrefixLength, out string prefix, out error))
             return false;
-        }
 
-        if (!PlacementValidators.TryGetMass(fields.ConstellationMassInputField, MassRange, out float mass, out error))
-            return false;
-        if (!PlacementValidators.TryGetFuelMass(fields.ConstellationFuelMassInputField, mass, out double fuelKg, out error))
+        if (!TryGetMasses(fields.ConstellationMassInputField, fields.ConstellationFuelMassInputField,
+                out float mass, out double fuelKg, out error))
             return false;
 
         if (!PlacementValidators.TryGetDouble(fields.ConstellationSemiMajorAxisInputField, out double aMeters))
@@ -305,13 +278,13 @@ public sealed class PlacementSpawnBuilder
             return false;
         }
 
-        if (!TryGetRequiredInt(fields.ConstellationPlanesInputField, "planes", out int planes, out error) ||
-            !TryGetRequiredInt(fields.ConstellationSatellitesPerPlaneInputField, "satellites per plane", out int satsPerPlane, out error))
+        if (!TryGetInt(fields.ConstellationPlanesInputField, "planes", out int planes, out error) ||
+            !TryGetInt(fields.ConstellationSatellitesPerPlaneInputField, "satellites per plane", out int satsPerPlane, out error))
         {
             return false;
         }
 
-        if (!TryGetOptionalInt(fields.ConstellationWalkerPhaseInputField, 1, "Walker phase", out int walkerPhase, out error) ||
+        if (!TryGetInt(fields.ConstellationWalkerPhaseInputField, "Walker phase", out int walkerPhase, out error, fallback: 1) ||
             !TryGetOptionalDouble(
                 fields.ConstellationTrueAnomalyOffsetDegInputField,
                 0.0,
@@ -376,50 +349,33 @@ public sealed class PlacementSpawnBuilder
                PlacementSafety.TryValidateVelocity(spawn.Velocity, out error);
     }
 
-    private static bool TryGetRequiredInt(TMPro.TMP_InputField field, string label, out int value, out string error)
+    private static bool TryGetMasses(TMP_InputField dryField, TMP_InputField fuelField,
+        out float mass, out double fuelKg, out string error)
     {
-        return TryGetRequiredInt(PlacementValidators.GetText(field), label, out value, out error);
+        fuelKg = default;
+        return PlacementValidators.TryGetMass(dryField, MassRange, out mass, out error) &&
+               PlacementValidators.TryGetFuelMass(fuelField, mass, out fuelKg, out error);
     }
 
-    private static bool TryGetRequiredInt(string text, string label, out int value, out string error)
-    {
-        if (!int.TryParse(text, out value))
-        {
-            error = $"Invalid constellation {label}. Enter a whole number.";
-            return false;
-        }
-
-        error = null;
-        return true;
-    }
-
-    private static bool TryGetOptionalInt(
-        TMPro.TMP_InputField field,
-        int fallback,
-        string label,
-        out int value,
-        out string error)
+    private static bool TryGetInt(TMP_InputField field, string label, out int value,
+        out string error, int? fallback = null)
     {
         string text = PlacementValidators.GetText(field);
-        if (string.IsNullOrWhiteSpace(text))
+        error = null;
+        if (fallback.HasValue && string.IsNullOrWhiteSpace(text))
         {
-            value = fallback;
-            error = null;
+            value = fallback.Value;
             return true;
         }
 
-        if (!int.TryParse(text, out value))
-        {
-            error = $"Invalid constellation {label}. Enter a whole number.";
-            return false;
-        }
+        if (int.TryParse(text, out value)) return true;
 
-        error = null;
-        return true;
+        error = $"Invalid constellation {label}. Enter a whole number.";
+        return false;
     }
 
     private static bool TryGetOptionalDouble(
-        TMPro.TMP_InputField field,
+        TMP_InputField field,
         double fallback,
         string label,
         out double value,

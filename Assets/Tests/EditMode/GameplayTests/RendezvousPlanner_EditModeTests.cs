@@ -107,6 +107,41 @@ public class RendezvousPlanner_EditModeTests
         Assert.AreEqual(2, soonChoice.Candidates.Length);
     }
 
+    [TestCase(100, 126, 72000)] // Long waits cannot override the percentage cap.
+    [TestCase(1500, 1601, 72000)] // Absolute cap on expensive transfers.
+    [TestCase(100, 101, 160)] // Spending 1% for a minute is poor value.
+    [TestCase(3, 4, 72000)] // Cheap phasing transfers stay cheap.
+    public void Start_sooner_rejects_overpriced_departures(double cost, double earlyCost, double start)
+    {
+        var efficient = Plan(cost, start);
+        var winner = RendezvousPlanner.RankPlans(new[] { Plan(earlyCost, 100), efficient },
+            RendezvousPlanner.TimingPreference.StartSooner, null);
+        CollectionAssert.AreEqual(new[] { efficient }, winner.Choices);
+        Assert.AreEqual(2, winner.Candidates.Length);
+    }
+
+    [Test]
+    public void Timing_priorities_keep_the_same_pool_and_exclude_late_arrivals()
+    {
+        var efficient = Plan(100, 10800);
+        var balanced = Plan(105, 5400);
+        var sooner = Plan(120, 120);
+        var detour = Plan(101, 60);
+        detour.ArrivalSeconds = efficient.ArrivalSeconds + 3600;
+        var pool = new[] { detour, sooner, efficient, balanced };
+        var expected = new[] { efficient, balanced, sooner };
+        foreach (RendezvousPlanner.TimingPreference mode in Enum.GetValues(typeof(RendezvousPlanner.TimingPreference)))
+        {
+            var winner = RendezvousPlanner.RankPlans(pool, mode, null);
+            Assert.AreSame(expected[(int)mode], winner);
+            CollectionAssert.Contains(winner.Choices, efficient);
+            CollectionAssert.DoesNotContain(winner.Choices, detour);
+            CollectionAssert.AreEquivalent(pool, winner.Candidates);
+            pool = (RendezvousPlanner.Result[])winner.Candidates.Clone();
+            Array.Reverse(pool);
+        }
+    }
+
     [Test]
     public void Settings_enforce_valid_search_and_validation_ranges()
     {
@@ -121,6 +156,42 @@ public class RendezvousPlanner_EditModeTests
         Assert.GreaterOrEqual(settings.ValidationDistance, settings.OptimizerDistance);
         Assert.GreaterOrEqual(settings.ValidationSpeed, settings.OptimizerSpeed);
         Assert.AreEqual(defaults.Goal.Mode, settings.Goal.Mode);
+    }
+
+    [TestCase(700, .05, 0, 60)]
+    [TestCase(720, .2, 0, 180)]
+    [TestCase(710, .1, .025, 220)]
+    public void Safe_transfer_replays_with_clearance_and_within_delta_v_budget(
+        double radius, double phase, double tilt, double budget)
+    {
+        // Circular orbits, no drag, 10 km per simulation unit. The first two
+        // cases used to select clear but expensive detours above 500 m/s.
+        const double mu = PhysicsConstants.EarthMuMeters / 1e12;
+        var controlled = CircularOrbit(700, 0, 0);
+        var target = CircularOrbit(radius, phase, tilt);
+        var engine = new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
+        var settings = RendezvousPlanner.Settings.Default.WithGoal(goal);
+        var plan = RendezvousPlanner.Solve(controlled, target, engine, default, settings: settings);
+
+        Assert.IsTrue(plan.Success, plan.Message);
+        Assert.Less(plan.DeltaV, budget);
+        Assert.IsTrue(plan.Prediction.MaintainsClearance(goal.ClearanceMeters));
+        // Replay from the original states, independently of timeline interpolation.
+        Assert.IsTrue(TrajectoryMatchedPredictor.TryPropagatePairToTime(controlled, target,
+            plan.ArrivalSeconds, default, out var end, plan.Burns));
+        Assert.IsTrue(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, mu,
+            settings.ValidationDistance, settings.ValidationSpeed));
+
+        static TrajectoryMatchedPredictionWorkItem CircularOrbit(double r, double angle, double inclination)
+        {
+            double3 tangent = new double3(0, Math.Cos(inclination), Math.Sin(inclination));
+            double3 radial = new double3(1, 0, 0);
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            return new TrajectoryMatchedPredictionWorkItem((radial * c + tangent * s) * r,
+                (tangent * c - radial * s) * Math.Sqrt(mu / r), 1000, 0, 0, mu, 1, .02f, 2);
+        }
     }
 
     private static RendezvousPlanner.Result Plan(double deltaV, double start) =>

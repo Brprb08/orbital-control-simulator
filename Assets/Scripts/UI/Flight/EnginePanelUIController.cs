@@ -51,10 +51,10 @@ public sealed class EnginePanelUIController : IDisposable
             refs.enginePresetDropdown.AddOptions(options);
             refs.enginePresetDropdown.onValueChanged.AddListener(SelectPreset);
         }
-        BindInput(refs.engineThrustInputField, ApplyThrust);
-        BindInput(refs.engineIspInputField, ApplyIsp);
-        BindInput(refs.engineMassInputField, ApplyMass);
-        BindInput(refs.engineFuelMassInputField, ApplyFuel);
+        BindInput(refs.engineThrustInputField, ApplyThrust, "Enter a nonnegative thrust.");
+        BindInput(refs.engineIspInputField, ApplyIsp, "Enter a positive specific impulse.");
+        BindInput(refs.engineMassInputField, ApplyMass, "Enter a valid, positive dry mass.");
+        BindInput(refs.engineFuelMassInputField, ApplyFuel, "Enter a valid, nonnegative fuel mass.");
         if (refs.engineUnlimitedFuelToggle != null)
             refs.engineUnlimitedFuelToggle.onValueChanged.AddListener(SetUnlimitedFuel);
         RefreshSelection();
@@ -147,7 +147,7 @@ public sealed class EnginePanelUIController : IDisposable
     private bool CanEdit() => !refreshing && open && gameplayVisible && body != null &&
         body == SelectedSatellite() && body.CanEditFlightConfiguration;
 
-    private void BindInput(TMP_InputField field, Func<double, bool> apply)
+    private void BindInput(TMP_InputField field, Func<double, bool> apply, string error)
     {
         if (field == null) return;
         NBody editingBody = null;
@@ -162,7 +162,7 @@ public sealed class EnginePanelUIController : IDisposable
             }
             bool valid = double.TryParse(text, NumberStyles.Float, Numbers, out double value) &&
                 double.IsFinite(value) && apply(value);
-            validationMessage = valid ? "" : "Invalid value. Thrust and fuel must be nonnegative; Isp and dry mass must be positive. All values and total mass must fit the supported numeric range.";
+            validationMessage = valid ? "" : error;
             RefreshFields(force: true);
             RefreshReadouts();
         };
@@ -246,36 +246,43 @@ public sealed class EnginePanelUIController : IDisposable
         UIHelpers.SetInteractable(refs.engineUnlimitedFuelToggle, editable);
         // Physics consumption intentionally emits no configuration-edit event.
         SetInput(refs.engineFuelMassInputField, body.FuelMassKilograms.ToString("G9", Numbers), force: false);
-        if (refs.engineTargetText != null) refs.engineTargetText.text = body.name;
-        string available = body.UnlimitedPropellant ? "Unlimited" :
-            body.AvailableDeltaVMetersPerSecond.ToString("F3", Numbers) + " m/s (ideal)";
+        if (refs.engineTargetText != null)
+            refs.engineTargetText.text = $"<b><color=#74DFFF>ENGINE</color></b><pos=122><noparse>{body.name}</noparse>";
+
+        var node = maneuvers != null ? maneuvers.EditingNode : null;
+        if (node?.targetBody != body) node = null;
         if (refs.engineReadoutText != null)
         {
-            refs.engineReadoutText.text = string.Format(Numbers,
-                "Dry mass: {0:G7} kg\nFuel remaining: {1:G7} kg\nTotal mass: {2:G7} kg\nEffective thrust: {3:G7} N ({4:G4}x)\nAcceleration at this mass: {5:G6} m/s\u00b2\nDelivered \u0394v: {6:F3} m/s\nFuel mode: {7}\nAvailable \u0394v: {8}",
-                body.DryMassKilograms, body.FuelMassKilograms, body.TotalMassKilograms,
-                body.EffectiveThrustNewtons, body.ThrustScale,
-                body.FullThrustAccelerationMetersPerSecondSquared, body.DeliveredDeltaVMetersPerSecond,
-                body.UnlimitedPropellant ? "Unlimited" : "Finite", available);
-            ManeuverNode preview = maneuvers != null ? maneuvers.CurrentNode : null;
-            if (preview != null && preview.targetBody == body)
-                refs.engineReadoutText.text += string.Format(Numbers,
-                    "\nPreview \u0394v: {0:F3} m/s\nPreview fuel use: {1:G7} kg",
-                    preview.predictedPropulsiveDeltaVMetersPerSecond, preview.predictedFuelUsedKg);
+            string available = body.UnlimitedPropellant ? "Unlimited" : Speed(body.AvailableDeltaVMetersPerSecond);
+            string spacing = node == null ? "30" : "22";
+            string readout = $"<line-height={spacing}><color=#74DFFF><b>PERFORMANCE</b></color>\n" +
+                Row("Total mass", $"{body.TotalMassKilograms:G7} kg", $"Thrust ({body.ThrustScale:0.##}x)", $"{body.EffectiveThrustNewtons:G6} N") +
+                Row("Acceleration", $"{body.FullThrustAccelerationMetersPerSecondSquared:G5} m/s\u00b2", "Delivered \u0394v", Speed(body.DeliveredDeltaVMetersPerSecond)) +
+                $"<color=#C2D6E3>Available \u0394v</color><pos=228>{available}";
+            if (node != null)
+                readout += "<line-height=29>\n<line-height=24><color=#FFD166><b>PLANNED BURN</b></color>\n" +
+                    Row("Burn \u0394v", Speed(node.predictedPropulsiveDeltaVMetersPerSecond),
+                        "Fuel use", $"{node.predictedFuelUsedKg:G5} kg");
+            refs.engineReadoutText.text = readout.TrimEnd();
         }
         if (refs.engineStatusText != null)
         {
-            ManeuverNode node = maneuvers != null ? maneuvers.CurrentNode : null;
-            string fuelWarning = !body.UnlimitedPropellant && body.FuelMassKilograms <= 0.0
-                ? "Fuel empty: thrust unavailable. "
-                : node != null && node.targetBody == body && node.insufficientPropellant
-                    ? "Insufficient fuel for the full maneuver; preview includes early cutoff. " : "";
-            refs.engineStatusText.text = fuelWarning + (!editable
-                ? "Stop thrust and clear any finalized maneuver node to edit."
+            string warning = !body.UnlimitedPropellant && body.FuelMassKilograms <= 0
+                ? "Fuel empty. Thrust unavailable."
+                : node != null && node.insufficientPropellant ? "Low fuel. Burn will cut off early." : "";
+            string message = !editable ? "Stop thrust and clear queued burns to edit."
                 : validationMessage.Length > 0 ? validationMessage
-                : body.UnlimitedPropellant
-                    ? "Unlimited: fuel contributes mass but is not consumed."
-                    : "Finite: burns consume fuel and reduce total mass. Available \u0394v is an ideal propulsion budget.");
+                : warning.Length > 0 ? ""
+                : body.UnlimitedPropellant ? "Fuel adds mass but is never consumed."
+                : "Burns reduce fuel and mass. Available \u0394v is ideal.";
+            refs.engineStatusText.text = warning.Length > 0
+                ? $"<color=#FFD166>{warning}</color>\n{message}"
+                : validationMessage.Length > 0 ? $"<color=#FFD166>{message}</color>" : $"<color=#C2D6E3>{message}</color>";
         }
     }
+
+    private static string Speed(double value) => value.ToString("0.###", Numbers) + " m/s";
+
+    private static string Row(string left, string value, string right, string other) =>
+        $"<color=#C2D6E3>{left}<pos=228>{right}</color>\n{value}<pos=228>{other}\n";
 }

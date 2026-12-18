@@ -361,17 +361,7 @@ public static partial class RendezvousPlanner
                 return null;
             if (end > horizon || !TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b, end, cancel, out var state, burns, coastStep))
                 return null;
-            double3 dr = (state.A - state.B - settings.Goal.Offset(state.B, state.VB)) * 10000;
-            double3 velocity = settings.Goal.Mode == ArrivalMode.Intercept ? double3.zero : (state.VA - state.VB - settings.Goal.OffsetVelocity(state.B, state.VB, b.Mu)) * 10000;
-            double[] residual =
-            {
-                dr.x,
-                dr.y,
-                dr.z,
-                velocity.x * VelocityResidualScaleSeconds,
-                velocity.y * VelocityResidualScaleSeconds,
-                velocity.z * VelocityResidualScaleSeconds
-            };
+            double[] residual = ArrivalResidual(state, settings.Goal, b.Mu);
             // Negative seed metadata identifies a staged approach. Keep the
             // intermediate positions constrained while correcting finite burns.
             int route = x[x.Length - 1] < 0 ? (int)-x[x.Length - 1] : 0;

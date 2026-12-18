@@ -57,6 +57,10 @@ public class ManeuverNode
     public List<Vector3> trajectorySnapshot;
     public double snapshotStartTime;
     public float snapshotDeltaTime;
+    // Fixed at snapshot request time, before any asynchronous result arrives.
+    public double snapshotMu;
+    public double3 snapshotPosition;
+    public double3 snapshotVelocity;
 
     public bool isPinned;
     public Vector3 pinnedWorldPosition;

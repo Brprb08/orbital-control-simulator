@@ -48,6 +48,11 @@ public partial class ManeuverNodeManager
             }
         }
 
+        var central = bodyService?.CentralBody;
+        var startPosition = precedingNode?.predictedPostBurnPosition ?? body.state.position;
+        var startVelocity = precedingNode?.predictedPostBurnVelocity ?? body.state.velocity;
+        bool analytic = precedingNode == null ? trajectoryRenderer.ShowingKeplerOrbit
+            : !RequiresDragCoast(body);
         int requestGeneration = ++nodeSnapshotGeneration;
         System.Action<List<Vector3>, double, float> onSnapshot = (traj, startTime, usedDt) =>
         {
@@ -72,28 +77,19 @@ public partial class ManeuverNodeManager
                 return;
             }
 
-            double timeFromPredictionStart = desiredBurnTime - startTime;
-            if (timeFromPredictionStart < 0f)
-                timeFromPredictionStart = 0f;
-
-            float floatIndex = (float)(timeFromPredictionStart / usedDt);
-            int index = Mathf.Clamp(Mathf.FloorToInt(floatIndex), 0, traj.Count - 2);
-            float t = floatIndex - index;
-
-            Vector3 a = traj[index];
-            Vector3 b = traj[index + 1];
-            Vector3 burnPos = Vector3.Lerp(a, b, t);
-
+            desiredBurnTime = System.Math.Max(startTime, desiredBurnTime);
             var node = new ManeuverNode
             {
-                position = burnPos,
+                snapshotPosition = startPosition,
+                snapshotVelocity = startVelocity,
+                snapshotMu = analytic && central != null ? PhysicsConstants.GDouble * central.TotalMassKilograms : 0,
                 burnTime = desiredBurnTime,
                 deltaV = Vector3.zero,
                 targetBody = body,
                 duration = burnDuration,
                 isFinalized = false,
                 burnType = GetBurnChoice(),
-                trajectorySnapshot = new List<Vector3>(traj),
+                trajectorySnapshot = traj,
                 snapshotStartTime = startTime,
                 snapshotDeltaTime = usedDt
             };
@@ -108,6 +104,7 @@ public partial class ManeuverNodeManager
                 node.predictionSeedFuelKg = precedingNode.predictedPostBurnFuelKg;
             }
 
+            node.position = TrajectorySampler.PositionAt(node, desiredBurnTime - startTime);
             ActivatePreviewNode(node);
 
             if (tutorialController != null && tutorialController.inTutorialMode)
@@ -208,8 +205,6 @@ public partial class ManeuverNodeManager
 
         visualController?.SetupNodeVisuals(node, isPreview: true, manager: this);
 
-        UpdateManeuverPrediction(node);
-
         previewController?.RequestPreview(node, interactionActive: false);
 
         uiController?.SetEditingEnabled(true);
@@ -239,17 +234,9 @@ public partial class ManeuverNodeManager
         RefreshSetupNodeButtonState();
     }
 
-    public void DragNodeToFloatIndex(float floatIndex)
-    {
-        SetNodeAtFloatIndex(floatIndex);
-    }
-
     public bool TryGetCurrentNodeIndex(out float currentFloatIndex)
     {
         currentFloatIndex = 0f;
-
-        if (EditingNode == null)
-            return false;
 
         var node = EditingNode;
         if (node == null || node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2)
@@ -257,69 +244,46 @@ public partial class ManeuverNodeManager
 
         float dt = Mathf.Max(1e-5f, node.snapshotDeltaTime);
         currentFloatIndex = (float)((node.burnTime - node.snapshotStartTime) / dt);
-        currentFloatIndex = Mathf.Clamp(currentFloatIndex, 0f, node.trajectorySnapshot.Count - 1.0001f);
+        currentFloatIndex = Mathf.Clamp(currentFloatIndex, 0f, node.trajectorySnapshot.Count - 1f);
         return true;
-    }
-
-    public void UpdateManeuverPrediction(ManeuverNode node = null)
-    {
-        if (trajectoryRenderer == null)
-            return;
-
-        node ??= EditingNode;
-        if (node == null || node.isFinalized)
-            return;
-
-        if (!TrajectorySampler.TrySampleAtBurnTime(node, out var pos, out _, out _))
-            return;
-
-        node.position = pos;
     }
 
     public void SetNodeAtFloatIndex(float floatIndex)
     {
-        if (EditingNode == null)
-            return;
-
         var node = EditingNode;
-        if (node.isFinalized)
-            return;
+        if (node != null)
+            SetNodeOffset(node, (double)floatIndex * node.snapshotDeltaTime);
+    }
 
+    public void NudgeNodeTime(double seconds)
+    {
+        var node = EditingNode;
+        if (node != null)
+            SetNodeOffset(node, node.burnTime - node.snapshotStartTime + seconds);
+    }
+
+    private void SetNodeOffset(ManeuverNode node, double seconds)
+    {
         var traj = node.trajectorySnapshot;
-        if (traj == null || traj.Count < 2)
+        double dt = node.snapshotDeltaTime;
+        if (node.isFinalized || traj == null || traj.Count < 2 || dt <= 0 || !double.IsFinite(seconds))
             return;
 
-        int count = traj.Count;
-        if (node == draftNode)
-        {
-            float earliest = (float)((GetLastManualBurnEnd() + 1f - node.snapshotStartTime) /
-                Mathf.Max(1e-5f, node.snapshotDeltaTime));
-            floatIndex = Mathf.Max(floatIndex, earliest);
-        }
-        floatIndex = Mathf.Clamp(floatIndex, 0f, count - 1.0001f);
-
-        float sampleDt = Mathf.Max(1e-5f, node.snapshotDeltaTime);
-        double newBurnTime = node.snapshotStartTime + floatIndex * sampleDt;
-
-        Vector3 p = TrajectorySampler.SampleAtIndex(traj, floatIndex);
-
-        if (System.Math.Abs(newBurnTime - node.burnTime) <= 1e-4f &&
-            (p - node.position).sqrMagnitude <= 1e-6f)
-        {
-            return;
-        }
-
-        node.burnTime = newBurnTime;
-        node.position = p;
-
-        if (node.marker != null)
-            node.marker.transform.position = p;
-
-        UpdateManeuverPrediction(node);
-        previewController?.RequestPreview(node, interactionActive: true);
-
+        double earliest = node == draftNode ? GetLastManualBurnEnd() + 1 - node.snapshotStartTime : 0;
+        seconds = System.Math.Min((traj.Count - 1) * dt, System.Math.Max(earliest, seconds));
         if (allowNodeSlider)
-            uiController?.SetNodeSliderValueWithoutNotify(floatIndex);
+            uiController?.SetNodeSliderValueWithoutNotify((float)(seconds / dt));
+
+        double burnTime = node.snapshotStartTime + seconds;
+        if (burnTime == node.burnTime)
+            return;
+
+        node.burnTime = burnTime;
+        node.position = TrajectorySampler.PositionAt(node, seconds);
+        if (node.marker != null)
+            node.marker.transform.position = node.position;
+
+        previewController?.RequestPreview(node, interactionActive: true);
 
         MarkAdjusted();
     }

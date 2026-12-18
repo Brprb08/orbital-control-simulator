@@ -4,93 +4,94 @@ using TMPro;
 public class OrbitPreviewUI : MonoBehaviour
 {
     [Header("Preview Orbit Readout (Optional)")]
+    public TMP_Text previewHeading;
     public TMP_Text previewPeriapsisLabel;
     public TMP_Text previewApoapsisLabel;
     public TMP_Text previewPeriodLabel;
     public TMP_Text previewInclinationLabel;
-    public TMP_Text previewEccentricityLabel;
-    public TMP_Text previewTPlusLabel;
+    public TMP_Text previewCountdown;
 
-    public void Show(OrbitalParameters p, NBody central)
-    {
-        Show(p, central, float.NaN);
-    }
+    private int lastSecond = -1;
 
-    public void Show(OrbitalParameters p, NBody central, float timeToNodeSeconds)
+    private void Awake() => Clear();
+
+    public void Show(OrbitalParameters before, OrbitalParameters after, float radius)
     {
-        if (!p.isValid || central == null)
+        if (!after.isValid)
         {
-            ShowInvalid();
+            Clear();
             return;
         }
 
-        Vector3 center = central.transform.position;
+        bool bound = after.orbitalPeriod > 0;
+        bool wasBound = before.isValid && before.orbitalPeriod > 0;
+        if (previewHeading != null)
+            previewHeading.text = "<b><color=#FFD166>AFTER BURN</color><pos=272>CHANGE</b>";
 
-        float rp = (p.perigeePosition - center).magnitude;
-        float ra = (p.apogeePosition - center).magnitude;
-
-        float periAlt = (rp - central.radius) * SimulationUnits.KilometersPerUnit;
-        float apoAlt = (ra - central.radius) * SimulationUnits.KilometersPerUnit;
-
-        if (!float.IsFinite(periAlt)) periAlt = 0f;
-        if (!float.IsFinite(apoAlt)) apoAlt = 0f;
-
-        if (previewPeriapsisLabel != null)
-            previewPeriapsisLabel.text = $"Periapsis: {periAlt:0} km";
-
-        if (previewApoapsisLabel != null)
-        {
-            previewApoapsisLabel.text = p.orbitalPeriod > 0f
-                ? $"Apoapsis: {apoAlt:0} km"
-                : "Apoapsis: --";
-        }
-
-        if (previewPeriodLabel != null)
-        {
-            previewPeriodLabel.text = p.orbitalPeriod > 0f
-                ? $"Period: {p.orbitalPeriod:0}s"
-                : "Period: escape";
-        }
+        Altitude(previewPeriapsisLabel, "Perigee", after.perigeeRadius, before.perigeeRadius, before.isValid);
+        if (bound)
+            Altitude(previewApoapsisLabel, "Apogee", after.apogeeRadius, before.apogeeRadius, wasBound);
+        else if (previewApoapsisLabel != null)
+            previewApoapsisLabel.text = "Escape trajectory";
 
         if (previewInclinationLabel != null)
-            previewInclinationLabel.text = $"Incl: {p.inclination:0.0} deg";
-
-        if (previewEccentricityLabel != null)
-            previewEccentricityLabel.text = $"e: {p.eccentricity:0.000}";
-
-        UpdateTPlus(timeToNodeSeconds);
-    }
-
-    public void UpdateTPlus(float timeToNodeSeconds)
-    {
-        if (previewTPlusLabel != null)
-            previewTPlusLabel.text = FormatTPlus(timeToNodeSeconds);
-    }
-
-    public void ShowInvalid()
-    {
-        if (previewPeriapsisLabel != null)
-            previewPeriapsisLabel.text = "Periapsis: --";
-        if (previewApoapsisLabel != null)
-            previewApoapsisLabel.text = "Apoapsis: --";
+            previewInclinationLabel.text = Row("Inclination", $"{after.inclination:0.0}\u00b0",
+                before.isValid ? Change(after.inclination - before.inclination, "\u00b0") : "");
         if (previewPeriodLabel != null)
-            previewPeriodLabel.text = "Period: --";
-        if (previewInclinationLabel != null)
-            previewInclinationLabel.text = "Incl: --";
-        if (previewEccentricityLabel != null)
-            previewEccentricityLabel.text = "e: --";
-        if (previewTPlusLabel != null)
-            previewTPlusLabel.text = "T+: --";
+            previewPeriodLabel.text = bound ? Row("Period", Duration(after.orbitalPeriod),
+                wasBound ? Change(after.orbitalPeriod - before.orbitalPeriod, " s") : "") : "";
+
+        void Altitude(TMP_Text label, string name, float next, float previous, bool compare)
+        {
+            if (label == null) return;
+            float km = (next - radius) * SimulationUnits.KilometersPerUnit;
+            float delta = (next - previous) * SimulationUnits.KilometersPerUnit;
+            label.text = Row(name, Distance(km), compare ? Change(delta, " km") : "");
+        }
     }
 
-    private static string FormatTPlus(float timeToNodeSeconds)
-    {
-        if (!float.IsFinite(timeToNodeSeconds))
-            return "T+: --";
+    private static string Row(string name, string value, string change) =>
+        $"{name}<pos=124>{value}<pos=272><color=#C2D6E3>{change}</color>";
 
-        string prefix = timeToNodeSeconds >= 0f ? "T+" : "T-";
-        var (value, unit) = TimeFormatUtils.GetBestTimeUnit(Mathf.Abs(timeToNodeSeconds));
-        string format = unit == "sec" ? "0.0" : "0.00";
-        return $"{prefix}: {value.ToString(format)} {unit}";
+    private static string Distance(float km) => km >= 1000000
+        ? $"{km / 1000000:0.###}M km" : $"{km:N0} km";
+
+    private static string Duration(float seconds)
+    {
+        if (seconds >= 86400 * 10) return $"{seconds / 86400:0.##} d";
+        if (seconds >= 3600) return $"{(int)(seconds / 3600)}h {(int)(seconds / 60) % 60:00}m";
+        return $"{(int)(seconds / 60)}m {(int)seconds % 60:00}s";
+    }
+
+    private static string Change(float value, string unit)
+    {
+        float amount = Mathf.Abs(value);
+        if (amount < .05f) return "\u2014";
+        string sign = value > 0 ? "+" : "-";
+        if (unit == " s" && amount >= 60) return sign + Duration(amount);
+        if (unit == " km" && amount >= 100) return sign + Distance(amount);
+        return sign + amount.ToString("0.#") + unit;
+    }
+
+    public void UpdateCountdown(float seconds)
+    {
+        if (previewCountdown == null || !float.IsFinite(seconds)) return;
+        int remaining = Mathf.Max(0, Mathf.CeilToInt(seconds));
+        if (remaining == lastSecond) return;
+        lastSecond = remaining;
+        previewCountdown.text = remaining > 0
+            ? $"<color=#74DFFF>Burn in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}"
+            : "<color=#74DFFF>Burn started</color>";
+    }
+
+    public void Clear()
+    {
+        lastSecond = -1;
+        if (previewHeading != null) previewHeading.text = "";
+        if (previewPeriapsisLabel != null) previewPeriapsisLabel.text = "";
+        if (previewApoapsisLabel != null) previewApoapsisLabel.text = "";
+        if (previewPeriodLabel != null) previewPeriodLabel.text = "";
+        if (previewInclinationLabel != null) previewInclinationLabel.text = "";
+        if (previewCountdown != null) previewCountdown.text = "";
     }
 }

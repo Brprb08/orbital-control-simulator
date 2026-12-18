@@ -358,7 +358,6 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearPlannedManeuver()
     {
-        nextInterceptPathRefresh = 0f;
         plannedManeuverLine?.Clear();
     }
 
@@ -435,18 +434,12 @@ public class TrajectoryRenderer : MonoBehaviour
         if (trackedBody == null)
             return;
 
-        if (Time.unscaledTime >= nextInterceptPathRefresh && ctx?.ManeuverNodeManager != null && ctx.ManeuverNodeManager.TryGetActiveInterceptPath(
-            trackedBody, out var interceptTimeline, out double interceptStart, out double interceptEnd))
-        {
-            ShowRendezvousPlan(interceptTimeline, interceptStart, interceptEnd);
-            nextInterceptPathRefresh = Time.unscaledTime + 0.1f;
-        }
-
+        // The queue draws each remaining transfer from its next burn. Redrawing
+        // from "now" would duplicate the live orbit before and after thrust.
         ApplyEffectiveLineVisibility();
         DrawOriginLine();
     }
 
-    private float nextInterceptPathRefresh;
     private readonly Vector3[] interceptPoints = new Vector3[513];
 
     public void ShowRendezvousPlan(TrajectoryMatchedPredictor.EncounterTimeline timeline, double start, double end)
@@ -620,9 +613,9 @@ public class TrajectoryRenderer : MonoBehaviour
 
         bool dirtyReady = IsDirtyPredictionReady();
         if (cameraOnTrackedBody && (isThrusting || dirtyReady) && !predictionRunner.IsComputing)
-            TryStartRealtimePrediction(trackedBody);
+            TryStartRealtimePrediction(trackedBody, continuous: false);
         else if (cameraOnTrackedBody && ShouldContinuouslyRefreshPrediction(trackedBody))
-            TryStartContinuousPrediction(trackedBody);
+            TryStartRealtimePrediction(trackedBody, continuous: true);
     }
 
     private void ApplyEffectiveLineVisibility()
@@ -870,7 +863,7 @@ public class TrajectoryRenderer : MonoBehaviour
         MarkOrbitDirty();
     }
 
-    private void TryStartRealtimePrediction(NBody body)
+    private void TryStartRealtimePrediction(NBody body, bool continuous)
     {
         if (predictionRunner.IsComputing || body == null)
             return;
@@ -887,7 +880,8 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
-        StartPrediction(body, PrepareRealtimeRequest(body, request));
+        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
+        StartPrediction(body, continuous ? PrepareContinuousRequest(request) : PrepareRealtimeRequest(request));
     }
 
     private void TryStartFinalLongPass(NBody body)
@@ -905,34 +899,19 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
-        StartPrediction(body, PrepareHighQualityRequest(body, request));
+        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
+        if (request.Backend == TrajectoryPredictionBackend.NativeMatched)
+        {
+            predictionState.ScheduleNextHighQualityPass(Time.unscaledTime, continuousHighQualityInterval);
+            request = request.WithMaxOutputPoints(Mathf.Max(request.MaxOutputPoints, continuousHighQualityMaxOutputPoints));
+        }
+
+        StartPrediction(body, request);
         fullPassRequested = false;
     }
 
-    private void TryStartContinuousPrediction(NBody body)
+    private TrajectoryPredictionRequest PrepareRealtimeRequest(TrajectoryPredictionRequest request)
     {
-        if (predictionRunner.IsComputing || body == null)
-            return;
-
-        if (!TrajectoryPredictionPlanner.TryBuildRealtimeRequest(
-                body,
-                bodyService,
-                bodyRuntimeCoordinator,
-                predictionDeltaTime,
-                isThrusting,
-                ctx?.TimeController != null ? ctx.TimeController.ActiveTimeScale : Time.timeScale,
-                out TrajectoryPredictionRequest request))
-        {
-            return;
-        }
-
-        StartPrediction(body, PrepareContinuousRequest(body, request));
-    }
-
-    private TrajectoryPredictionRequest PrepareRealtimeRequest(NBody body, TrajectoryPredictionRequest request)
-    {
-        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
-
         if (forceFastSwitchPreview && !dragRefreshPolicy.LongDragPassageRefreshActive)
         {
             forceFastSwitchPreview = false;
@@ -941,27 +920,6 @@ public class TrajectoryRenderer : MonoBehaviour
                 request = request.WithBackend(TrajectoryPredictionBackend.GpuGravity);
         }
 
-        return ApplyRealtimeQualitySettings(request);
-    }
-
-    private TrajectoryPredictionRequest PrepareHighQualityRequest(NBody body, TrajectoryPredictionRequest request)
-    {
-        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
-        return ApplyHighQualitySettings(request);
-    }
-
-    private TrajectoryPredictionRequest ApplyHighQualitySettings(TrajectoryPredictionRequest request)
-    {
-        if (request.Backend != TrajectoryPredictionBackend.NativeMatched)
-            return request;
-
-        int maxPoints = Mathf.Max(request.MaxOutputPoints, continuousHighQualityMaxOutputPoints);
-        predictionState.ScheduleNextHighQualityPass(Time.unscaledTime, continuousHighQualityInterval);
-        return request.WithMaxOutputPoints(maxPoints);
-    }
-
-    private TrajectoryPredictionRequest ApplyRealtimeQualitySettings(TrajectoryPredictionRequest request)
-    {
         if (request.Backend != TrajectoryPredictionBackend.NativeMatched)
             return request;
 
@@ -974,10 +932,8 @@ public class TrajectoryRenderer : MonoBehaviour
         return request.WithMaxOutputPoints(maxPoints);
     }
 
-    private TrajectoryPredictionRequest PrepareContinuousRequest(NBody body, TrajectoryPredictionRequest request)
+    private TrajectoryPredictionRequest PrepareContinuousRequest(TrajectoryPredictionRequest request)
     {
-        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
-
         if (request.Backend != TrajectoryPredictionBackend.NativeMatched)
             return request;
 

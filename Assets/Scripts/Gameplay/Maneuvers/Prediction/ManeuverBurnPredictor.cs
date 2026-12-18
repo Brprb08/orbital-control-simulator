@@ -137,7 +137,7 @@ internal sealed class ManeuverBurnPredictor
             }
         }
 
-        Vector3 velocityBeforeBurn = new Vector3((float)velocity.x, (float)velocity.y, (float)velocity.z);
+        double3 startPosition = position, startVelocity = velocity;
         Vector3 center = new Vector3(
             (float)central.state.position.x,
             (float)central.state.position.y,
@@ -177,9 +177,7 @@ internal sealed class ManeuverBurnPredictor
             remainingBurn -= burnChunkDt;
         }
 
-        Vector3 velocityAfterBurn = new Vector3((float)velocity.x, (float)velocity.y, (float)velocity.z);
-
-        return new Prediction(position, velocity, velocityAfterBurn - velocityBeforeBurn,
+        return new Prediction(position, velocity, startPosition, startVelocity,
             massBuffer[0], fuelMassBuffer[0], propulsiveDeltaVWorld);
     }
 
@@ -188,17 +186,19 @@ internal sealed class ManeuverBurnPredictor
         internal readonly double3 Position;
         internal readonly double3 Velocity;
         // Includes gravity; propulsive delta-v is tracked separately by the native integrator.
-        internal readonly Vector3 NetVelocityChange;
+        internal Vector3 NetVelocityChange => Velocity.ToVector3() - StartVelocity.ToVector3();
+        internal readonly double3 StartPosition, StartVelocity;
         internal readonly double MassKg;
         internal readonly double FuelKg;
         internal readonly double PropulsiveDeltaVWorld;
 
-        internal Prediction(double3 position, double3 velocity, Vector3 netVelocityChange,
+        internal Prediction(double3 position, double3 velocity, double3 startPosition, double3 startVelocity,
             double massKg, double fuelKg, double propulsiveDeltaVWorld)
         {
             Position = position;
             Velocity = velocity;
-            NetVelocityChange = netVelocityChange;
+            StartPosition = startPosition;
+            StartVelocity = startVelocity;
             MassKg = massKg;
             FuelKg = fuelKg;
             PropulsiveDeltaVWorld = propulsiveDeltaVWorld;

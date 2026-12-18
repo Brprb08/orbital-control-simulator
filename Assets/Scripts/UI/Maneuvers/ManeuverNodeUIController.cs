@@ -54,20 +54,18 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     [SerializeField] private float thrustScaleStep = 0.01f;
 
     [Header("UX Settings")]
-    [SerializeField] private float sliderUpdateMinInterval = 0.02f;
     [SerializeField] private float stepButtonInitialDelay = 0.3f;
     [SerializeField] private float stepButtonRepeatInterval = 0.1f;
     [SerializeField] private float stepButtonFastRepeatInterval = 0.04f;
     [SerializeField] private float stepButtonAccelerationDelay = 0.8f;
-    [SerializeField] private string setupNodePreviewMessage = "Set maneuver timing and thrust, then place node.";
-    [SerializeField] private string setupNodeFinalizedMessage = "Node queued. Use Add Next Node to plan another burn, or Remove Node to clear it.";
+    [SerializeField] private string setupNodePreviewMessage = "Adjust the burn, then select Place Node.";
+    [SerializeField] private string setupNodeFinalizedMessage = "Node queued. Add another burn or remove this node.";
     [SerializeField] private string previewHorizonLimitMessage = "Preview is approximate beyond 48 hours.";
     [SerializeField] private string noTrackedBodyMessage = "Track a satellite before setting up a maneuver.";
     [SerializeField] private string burnInProgressMessage = "Burn in progress. Maneuver controls are locked.";
     [SerializeField] private string nodeSnapshotUnavailableMessage = "Orbit preview is still loading. Try setup again in a moment.";
 
     private bool allowNodeSlider = true;
-    private float nextNodeSliderAllowed;
     private bool setupButtonResolved;
     private float nodeTimeSampleDelta;
     private string originalSetupLabel;
@@ -125,6 +123,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         var burnOptions = Enum.GetValues(typeof(BurnType));
         foreach (BurnType t in burnOptions)
             burnDropdown.options.Add(new TMP_Dropdown.OptionData(t.ToDisplayName()));
+        burnDropdown.RefreshShownValue();
     }
 
     public BurnType GetBurnChoice()
@@ -145,10 +144,10 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             label: null,
             decimals: TimeDecimalPlaces,
             suffix: string.Empty,
-            stepProvider: () => 1f,
+            stepProvider: () => SecondsToNodeIndex(1f),
             inputToSlider: SecondsToNodeIndex,
             sliderToInput: NodeIndexToSeconds,
-            quantize: seconds => QuantizeTimeSeconds(seconds, GetNodeTimeSampleDelta()),
+            quantize: null,
             canEdit: () => allowNodeSlider,
             configureStepButton: ConfigureStepButton,
             onValueChanged: HandleNodeTimeControlChanged);
@@ -310,10 +309,6 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     private void HandleNodeTimeControlChanged(float sliderValue)
     {
-        if (Time.unscaledTime < nextNodeSliderAllowed)
-            return;
-
-        nextNodeSliderAllowed = Time.unscaledTime + sliderUpdateMinInterval;
         NodeTimeSliderChanged?.Invoke(sliderValue);
     }
 
@@ -390,15 +385,6 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
         return float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ||
                float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out parsed);
-    }
-
-    private static float QuantizeTimeSeconds(float seconds, float step)
-    {
-        if (step <= 0f)
-            return seconds;
-
-        // Match the upward rounding used when the manager finalizes a burn schedule.
-        return Mathf.Ceil(seconds / step) * step;
     }
 
     private static float QuantizeBurnDuration(float seconds)
@@ -497,16 +483,16 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public void ShowPreviewManeuverFeedback(bool laterNode = false)
     {
         SetManeuverFeedback(laterNode
-            ? "Set the next burn on the projected path after queued burns. The path may change during flight."
+            ? "Previewing the next burn after the queued nodes."
             : setupNodePreviewMessage);
     }
 
     public void ShowFinalizedManeuverFeedback(int count = 1)
     {
         SetManeuverFeedback(count >= ManeuverNodeManager.MaxManualNodes
-            ? "Four nodes queued. The plan is full; Clear Plan removes the sequence."
+            ? "All four nodes queued. Clear Plan removes them all."
             : count > 1
-            ? $"{count} nodes queued. Use Add Next Node for another burn, or Clear Plan to remove the sequence."
+            ? $"{count} nodes queued. Clear Plan removes them all."
             : setupNodeFinalizedMessage);
     }
 

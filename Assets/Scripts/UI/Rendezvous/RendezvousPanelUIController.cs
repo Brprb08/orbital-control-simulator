@@ -42,6 +42,8 @@ public sealed class RendezvousPanelUIController : IDisposable
     private bool hasEncounter;
     private TrajectoryMatchedPredictor.Encounter encounter;
     private string encounterMessage = "Select a target to predict closest approach.";
+    private TMP_Text controlledPassLabel, targetPassLabel;
+    private bool mergedPass;
     private Graphic markerGraphic;
     private Canvas markerCanvas;
     private float nextMarkerTextTime;
@@ -79,12 +81,13 @@ public sealed class RendezvousPanelUIController : IDisposable
     public void Initialize()
     {
         planPanel.Initialize();
-        InitializeEncounterMarker(refs.rendezvousControlledEncounterMarker);
-        InitializeEncounterMarker(refs.rendezvousTargetEncounterMarker);
+        controlledPassLabel = InitializeEncounterMarker(refs.rendezvousControlledEncounterMarker);
+        targetPassLabel = InitializeEncounterMarker(refs.rendezvousTargetEncounterMarker);
         if (refs.rendezvousViewTargetButton != null) refs.rendezvousViewTargetButton.onClick.AddListener(ViewTarget);
+        var anchor = refs.rendezvousTargetMarker ?? refs.rendezvousControlledEncounterMarker ?? refs.rendezvousTargetEncounterMarker;
+        if (anchor != null) markerCanvas = anchor.GetComponentInParent<Canvas>();
         if (refs.rendezvousTargetMarker != null)
         {
-            markerCanvas = refs.rendezvousTargetMarker.GetComponentInParent<Canvas>();
             markerGraphic = refs.rendezvousTargetMarker.GetComponent<Graphic>();
             foreach (Graphic graphic in refs.rendezvousTargetMarker.GetComponentsInChildren<Graphic>(true))
                 graphic.raycastTarget = false;
@@ -352,33 +355,19 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (refs.rendezvousSelectionText != null)
             refs.rendezvousSelectionText.text = $"Controlled: {(controlled != null ? controlled.name : "None")}\nTarget: {(target != null ? target.name : "None")}";
         if (refs.rendezvousCancelTargetButton != null) refs.rendezvousCancelTargetButton.interactable = target != null;
-        string readout = "Current separation: --\nDistance change: --";
-        if (controlled != null && target != null)
-        {
-            if (TryMeasure(controlled.state.position, controlled.state.velocity, target.state.position,
-                target.state.velocity, out double distanceMeters, out double rangeRate))
-            {
-                string change = distanceMeters < 1e-6 ? "undefined at contact"
-                    : Math.Abs(rangeRate) < 0.0005 ? "steady"
-                    : Math.Abs(rangeRate).ToString("F3", Numbers) +
-                      (rangeRate < 0 ? " m/s closer" : " m/s farther");
-                readout = "Right now\nSeparation: " + FormatDistance(distanceMeters) +
-                    "\nDistance change: " + change;
-                NBody central = bodies != null ? bodies.CentralBody : null;
-                if (central != null && TryRelativeOffsets(controlled.state.position, target.state.position,
-                    target.state.velocity, central.state.position, central.state.velocity, out double3 offsets))
-                {
-                    readout += "\n\nYour position in target's orbit" +
-                        "\nAlong orbit: " + FormatOffset(offsets.y, "ahead", "behind") +
-                        "\nRadial: " + FormatOffset(offsets.x, "outward", "inward") +
-                        "\nCross-track: " + FormatOffset(offsets.z, "normal side", "anti-normal side");
-                }
-                else readout += "\nTarget's orbital directions unavailable.";
-            }
-            else readout = "Relative measurements unavailable: invalid physics state.";
-        }
-        if (refs.rendezvousReadoutText != null) refs.rendezvousReadoutText.text = readout;
+        if (refs.rendezvousReadoutText != null) refs.rendezvousReadoutText.text = CurrentReadout();
+    }
 
+    private string CurrentReadout()
+    {
+        if (controlled == null || target == null) return "";
+        if (!TryMeasure(controlled.state.position, controlled.state.velocity, target.state.position,
+                target.state.velocity, out double distance, out double rate))
+            return "Distance unavailable";
+
+        string motion = distance < 1e-6 ? "At contact" : Math.Abs(rate) < .005 ? "Distance steady" :
+            (rate < 0 ? "Closing at " : "Moving apart at ") + FormatSpeed(Math.Abs(rate));
+        return "<color=#74DFFF><b>NOW</b></color>\n" + FormatDistance(distance) + " apart\n" + motion;
     }
 
     private void UpdateTargetActionVisibility()
@@ -421,7 +410,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (burning)
         {
             InvalidateEncounter();
-            encounterMessage = "Prediction paused during actual thrust; it resumes after the burn.";
+            encounterMessage = "Updating after the burn...";
         }
         if (encounterTask != null && encounterTask.IsCompleted)
         {
@@ -477,12 +466,12 @@ public sealed class RendezvousPanelUIController : IDisposable
                     velocityError * SimulationUnits.MetersPerUnit > 0.5)
                 {
                     InvalidateEncounter();
-                    encounterMessage = "Flight state changed; updating encounter prediction...";
+                    encounterMessage = "Updating closest pass...";
                 }
             }
             if (!hasEncounter)
             {
-                encounterMessage = "Prediction coverage exhausted or flight changed; updating...";
+                encounterMessage = "Updating closest pass...";
                 nextEncounterRefresh = 0;
                 HideEncounterMarkers();
             }
@@ -609,29 +598,26 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private string EncounterReadout()
     {
-        if (target == null) return "Select a target to predict closest approach.";
-        if (runtime == null) return "Encounter prediction unavailable: simulation clock missing.";
-        if (!hasEncounter) return encounterMessage ?? "Waiting for prediction...";
+        if (target == null) return "Select a target to see the closest pass.";
+        if (runtime == null) return "Prediction unavailable";
+        if (!hasEncounter) return encounterMessage ?? "Calculating closest pass...";
         double age = Math.Max(0, runtime.SimulationTimeSeconds - encounterEpoch);
-        string timing = encounter.Seconds <= Math.Max(age, encounterSearchStart) + 0.01
-            ? (encounterSearchStart > age ? "At maneuver end" : "Now")
-            : encounter.Seconds >= encounterTimeline.Horizon - 0.01 ? "At automatic search limit"
-            : "In " + UIHelpers.FormatCountdown(encounter.Seconds - age);
-        return "Closest pass in search window\n" + timing +
-            "\nMiss distance: " + FormatDistance(encounter.DistanceMeters) +
-            "\nSpeed between craft: " + encounter.RelativeSpeedMetersPerSecond.ToString("F2", Numbers) + " m/s" +
-            (encounterIncludesNode ? "\nIncludes planned burn" : "\nCoasting; no planned burn") +
-            "\nWindow left: " + Math.Max(0, (encounterTimeline.Horizon - age) / 60).ToString("F1", Numbers) +
-            " min (auto)" +
-            (encounterTask != null ? "; extending" : "") +
-            (string.IsNullOrEmpty(encounterTimeline.Notice) ? "" : "\n" + encounterTimeline.Notice);
+        string timing = encounter.Seconds <= age + .01 ? "now" :
+            "in " + UIHelpers.FormatCountdown(encounter.Seconds - age);
+        string title = encounter.Seconds >= encounterTimeline.Horizon - .01 ? "SEARCH LIMIT" :
+            encounterIncludesNode ? "PLANNED PASS" : "CLOSEST PASS";
+        string warning = string.IsNullOrEmpty(encounterTimeline.Notice) ? "" : "\nPrediction ends early";
+        return $"<color=#FFD166><b>{title}</b></color>  {timing}\n" +
+            FormatDistance(encounter.DistanceMeters) + " apart\nRelative speed " +
+            FormatSpeed(encounter.RelativeSpeedMetersPerSecond) + warning;
     }
 
-    private static void InitializeEncounterMarker(RectTransform marker)
+    private static TMP_Text InitializeEncounterMarker(RectTransform marker)
     {
-        if (marker == null) return;
+        if (marker == null) return null;
         foreach (Graphic graphic in marker.GetComponentsInChildren<Graphic>(true)) graphic.raycastTarget = false;
         UIHelpers.SetActive(marker.gameObject, false);
+        return marker.GetComponentInChildren<TMP_Text>(true);
     }
 
     private void HideEncounterMarkers()
@@ -640,24 +626,42 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (refs.rendezvousTargetEncounterMarker != null) UIHelpers.SetActive(refs.rendezvousTargetEncounterMarker.gameObject, false);
     }
 
-    private void DrawEncounterMarker(RectTransform marker, double3 position, Camera camera)
+    private bool ProjectMarker(RectTransform marker, Vector3 world, Camera camera)
     {
-        if (marker == null) return;
-        Vector3 world = position.ToVector3();
-        Canvas canvas = marker.GetComponentInParent<Canvas>();
-        RectTransform parent = marker.parent as RectTransform;
-        bool visible = open && gameplayVisible && hasEncounter && canvas != null && parent != null &&
-            CameraVisibilityPolicy.IsInsideViewport(camera.WorldToViewportPoint(world), 0.01f) &&
-            !CameraVisibilityPolicy.IsOccludedByCentralBody(camera.transform.position, world, bodies.CentralBody);
-        if (visible)
+        if (marker == null || markerCanvas == null || !(marker.parent is RectTransform parent) ||
+            !CameraVisibilityPolicy.IsInsideViewport(camera.WorldToViewportPoint(world), 0.01f) ||
+            CameraVisibilityPolicy.IsOccludedByCentralBody(camera.transform.position, world, bodies.CentralBody))
+            return false;
+
+        Canvas root = markerCanvas.rootCanvas;
+        Camera uiCamera = root.renderMode == RenderMode.ScreenSpaceOverlay ? null : root.worldCamera;
+        if (!RectTransformUtility.ScreenPointToWorldPointInRectangle(parent, camera.WorldToScreenPoint(world),
+                uiCamera, out var point)) return false;
+        marker.position = point;
+        return true;
+    }
+
+    private void DrawPassMarkers(Camera camera)
+    {
+        var you = refs.rendezvousControlledEncounterMarker;
+        var other = refs.rendezvousTargetEncounterMarker;
+        bool showYou = ProjectMarker(you, encounter.ControlledPosition.ToVector3(), camera);
+        bool showOther = ProjectMarker(other, encounter.TargetPosition.ToVector3(), camera);
+        // Both markers share the canvas. Use canvas units so zoom and UI scaling agree.
+        bool both = showYou && showOther;
+        Vector2 gap = both ? you.anchoredPosition - other.anchoredPosition : Vector2.zero;
+        mergedPass = both && gap.magnitude < (mergedPass ? 40 : 32);
+        if (mergedPass) you.anchoredPosition -= gap * .5f;
+        bool stagger = both && !mergedPass && Mathf.Abs(gap.x) < 180;
+        if (controlledPassLabel != null)
         {
-            Canvas root = canvas.rootCanvas;
-            Camera uiCamera = root.renderMode == RenderMode.ScreenSpaceOverlay ? null : root.worldCamera;
-            visible = RectTransformUtility.ScreenPointToWorldPointInRectangle(parent, camera.WorldToScreenPoint(world),
-                uiCamera, out Vector3 point);
-            if (visible) marker.position = point;
+            controlledPassLabel.text = mergedPass ? "Closest pass" : "You at pass";
+            controlledPassLabel.rectTransform.anchoredPosition = Vector2.up * (stagger && gap.y < 0 ? -30 : 30);
         }
-        UIHelpers.SetActive(marker.gameObject, visible);
+        if (targetPassLabel != null)
+            targetPassLabel.rectTransform.anchoredPosition = Vector2.up * (stagger && gap.y >= 0 ? -30 : 30);
+        if (you != null) UIHelpers.SetActive(you.gameObject, showYou);
+        if (other != null) UIHelpers.SetActive(other.gameObject, showOther && !mergedPass);
     }
 
     private void UpdateTargetOrbit()
@@ -668,11 +672,13 @@ public sealed class RendezvousPanelUIController : IDisposable
             tracker != null && tracker.Mode != CameraMode.Free, color);
     }
 
-    private static string FormatOffset(double meters, string positive, string negative)
-        => FormatDistance(Math.Abs(meters)) + " " + (meters >= 0 ? positive : negative);
+    private static string FormatDistance(double meters) => meters >= 1000
+        ? (meters / 1000).ToString(meters >= 1000000 ? "N0" : "N2", Numbers) + " km"
+        : meters.ToString("0.##", Numbers) + " m";
 
-    private static string FormatDistance(double meters) => meters >= 1000.0
-        ? (meters / 1000.0).ToString("F3", Numbers) + " km" : meters.ToString("F3", Numbers) + " m";
+    private static string FormatSpeed(double speed) => speed >= 1000
+        ? (speed / 1000).ToString("0.###", Numbers) + " km/s"
+        : speed.ToString("0.##", Numbers) + " m/s";
 
     private void ViewTarget()
     {
@@ -700,11 +706,10 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (markerFrame == Time.frameCount) return;
         markerFrame = Time.frameCount;
         Camera camera = cameraMovement != null ? cameraMovement.MainCamera : null;
-        if (camera != null && hasEncounter && open && gameplayVisible && target != null)
-        {
-            DrawEncounterMarker(refs.rendezvousControlledEncounterMarker, encounter.ControlledPosition, camera);
-            DrawEncounterMarker(refs.rendezvousTargetEncounterMarker, encounter.TargetPosition, camera);
-        }
+        // A pass happening now is already marked by the two live spacecraft.
+        if (camera != null && hasEncounter && open && gameplayVisible && target != null && runtime != null &&
+            encounterEpoch + encounter.Seconds > runtime.SimulationTimeSeconds + .01)
+            DrawPassMarkers(camera);
         else HideEncounterMarkers();
         if (!gameplayVisible || tracker == null || tracker.Mode == CameraMode.Free ||
             !IsEligible(controlled) || !IsEligible(target) || camera == null || markerCanvas == null ||
@@ -713,53 +718,23 @@ public sealed class RendezvousPanelUIController : IDisposable
             SetMarkerVisible(false);
             return;
         }
-        Vector3 position = target.RenderPosition;
-        Vector3 viewport = camera.WorldToViewportPoint(position);
-        if (!CameraVisibilityPolicy.IsInsideViewport(viewport, 0.01f) ||
-            CameraVisibilityPolicy.IsOccludedByCentralBody(camera.transform.position, position, bodies.CentralBody))
+        if (!ProjectMarker(refs.rendezvousTargetMarker, target.RenderPosition, camera))
         {
             SetMarkerVisible(false);
             return;
         }
-        RectTransform parent = refs.rendezvousTargetMarker.parent as RectTransform;
-        Canvas root = markerCanvas.rootCanvas;
-        Camera uiCamera = root.renderMode == RenderMode.ScreenSpaceOverlay ? null : root.worldCamera;
-        if (parent == null || !RectTransformUtility.ScreenPointToWorldPointInRectangle(parent,
-            camera.WorldToScreenPoint(position), uiCamera, out Vector3 worldPoint))
-        {
-            SetMarkerVisible(false);
-            return;
-        }
-        refs.rendezvousTargetMarker.position = worldPoint;
         SetMarkerVisible(true);
         if (refs.rendezvousTargetMarkerText != null && Time.unscaledTime >= nextMarkerTextTime)
         {
             nextMarkerTextTime = Time.unscaledTime + 0.1f;
-            double meters = math.length(target.state.position - controlled.state.position) * SimulationUnits.MetersPerUnit;
-            refs.rendezvousTargetMarkerText.text = "Target: " + target.name + "\n" +
-                (double.IsFinite(meters) ? FormatDistance(meters) : "Distance unavailable");
+            string label = "Target: " + target.name;
+            if (!open)
+            {
+                double meters = math.distance(target.state.position, controlled.state.position) * SimulationUnits.MetersPerUnit;
+                if (double.IsFinite(meters)) label += "\n" + FormatDistance(meters);
+            }
+            refs.rendezvousTargetMarkerText.text = label;
         }
-    }
-
-    /// <summary>Controlled ship offset in the target's radial/along-track/normal axes, in meters.
-    /// Normal follows the project's ECI-to-Unity handedness convention (-cross(r,v)).</summary>
-    public static bool TryRelativeOffsets(double3 controlledPosition, double3 targetPosition,
-        double3 targetVelocity, double3 centralPosition, double3 centralVelocity, out double3 meters)
-    {
-        meters = double3.zero;
-        double3 r = targetPosition - centralPosition;
-        double3 v = targetVelocity - centralVelocity;
-        double3 separation = controlledPosition - targetPosition;
-        if (!math.all(math.isfinite(r)) || !math.all(math.isfinite(v)) ||
-            !math.all(math.isfinite(separation)) || math.lengthsq(r) < 1e-20) return false;
-        double3 radial = math.normalize(r);
-        double3 tangent = v - radial * math.dot(v, radial);
-        if (math.lengthsq(tangent) <= Math.Max(1e-30, math.lengthsq(v) * 1e-20)) return false;
-        double3 along = math.normalize(tangent);
-        double3 normal = -math.normalize(math.cross(radial, along));
-        meters = new double3(math.dot(separation, radial), math.dot(separation, along),
-            math.dot(separation, normal)) * SimulationUnits.MetersPerUnit;
-        return math.all(math.isfinite(meters));
     }
 
     /// <summary>Same-epoch physics states in world units. Positive range rate means separating.

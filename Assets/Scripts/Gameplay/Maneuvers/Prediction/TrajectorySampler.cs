@@ -3,31 +3,23 @@ using UnityEngine;
 
 public static class TrajectorySampler
 {
-    public static bool TrySampleAtBurnTime(
-        ManeuverNode node,
-        out Vector3 position,
-        out Vector3 velocity,
-        out float floatIndex)
+    public static Vector3 PositionAt(ManeuverNode node, double seconds)
     {
-        position = Vector3.zero;
-        velocity = Vector3.zero;
-        floatIndex = 0f;
+        if (TryKepler(node, seconds, out var position, out _))
+            return position;
 
-        if (node == null || node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2)
+        return SampleAtIndex(node.trajectorySnapshot, (float)(seconds / node.snapshotDeltaTime));
+    }
+
+    private static bool TryKepler(ManeuverNode node, double seconds, out Vector3 position, out Vector3 velocity)
+    {
+        position = velocity = Vector3.zero;
+        if (node.snapshotMu <= 0 || !KeplerPropagator.TryPropagateUniversal(
+            node.snapshotPosition, node.snapshotVelocity, node.snapshotMu, seconds, out var p, out var v))
             return false;
 
-        var traj = node.trajectorySnapshot;
-        float sampleDt = Mathf.Max(1e-5f, node.snapshotDeltaTime);
-        int count = traj.Count;
-
-        // Snapshot indices are spaced in seconds, even when the orbit is drawn as a spline.
-        floatIndex = (float)((node.burnTime - node.snapshotStartTime) / sampleDt);
-        floatIndex = Mathf.Clamp(floatIndex, 0f, count - 1.0001f);
-
-        position = SampleAtIndex(traj, floatIndex);
-
-        velocity = EstimateVelocityAtIndex(traj, floatIndex, sampleDt);
-
+        position = p.ToVector3();
+        velocity = v.ToVector3();
         return true;
     }
 
@@ -47,7 +39,7 @@ public static class TrajectorySampler
         var traj = node.trajectorySnapshot;
         float sampleDt = Mathf.Max(1e-5f, node.snapshotDeltaTime);
         int count = traj.Count;
-        float maxIndex = count - 1.0001f;
+        float maxIndex = count - 1f;
         float sampleSpan = Mathf.Max(sampleDt, (count - 1) * sampleDt);
 
         double timeFromSnapshotStart = node.burnTime - node.snapshotStartTime;
@@ -55,6 +47,9 @@ public static class TrajectorySampler
             timeFromSnapshotStart = ((timeFromSnapshotStart % sampleSpan) + sampleSpan) % sampleSpan;
 
         floatIndex = Mathf.Clamp((float)(timeFromSnapshotStart / sampleDt), 0f, maxIndex);
+
+        if (TryKepler(node, timeFromSnapshotStart, out position, out velocity))
+            return true;
 
         position = SampleAtIndex(traj, floatIndex);
 
@@ -69,7 +64,7 @@ public static class TrajectorySampler
             return Vector3.zero;
 
         float sampleDt = Mathf.Max(1e-5f, dt);
-        float maxIndex = trajectory.Count - 1.0001f;
+        float maxIndex = trajectory.Count - 1f;
         float centerIndex = Mathf.Clamp(floatIndex, 0f, maxIndex);
         float beforeIndex = Mathf.Max(0f, centerIndex - 0.5f);
         float afterIndex = Mathf.Min(maxIndex, centerIndex + 0.5f);
@@ -95,9 +90,9 @@ public static class TrajectorySampler
             return traj[0];
 
         // Clamp to [0, count-1]
-        floatIndex = Mathf.Clamp(floatIndex, 0f, count - 1.0001f);
+        floatIndex = Mathf.Clamp(floatIndex, 0f, count - 1f);
 
-        int i = Mathf.FloorToInt(floatIndex);
+        int i = Mathf.Min(Mathf.FloorToInt(floatIndex), count - 2);
         float t = floatIndex - i;
 
         if (i <= 0 || i >= count - 2)

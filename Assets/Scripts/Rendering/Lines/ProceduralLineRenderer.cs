@@ -125,8 +125,8 @@ public class ProceduralLineRenderer : MonoBehaviour
     private bool uploadPending;
     private bool shaderUnavailable;
 
-    // Smoothed world-space points actually used to build the mesh
-    private Vector3[] smoothedWorldPoints;
+    // Only the mesh fallback needs CPU subdivision storage.
+    private List<Vector3> meshPoints;
 
     // Cached mesh buffers (to avoid per-frame allocations)
     private Vector3[] vertices;
@@ -134,6 +134,8 @@ public class ProceduralLineRenderer : MonoBehaviour
     private Vector2[] uvs;
     private Vector4[] tangents;
     private int[] indices;
+    private int indexedSides;
+    private int indexedSegments;
     private float[] segmentLengths;
     private bool meshDirty;
     private bool smoothClosedLoop;
@@ -144,9 +146,6 @@ public class ProceduralLineRenderer : MonoBehaviour
     private Vector3 lastTransformScale;
     private bool hasBuiltMesh;
     private string lastColorHex;
-
-    // Reusable list for smoothing to avoid per-UpdateLine allocs
-    private readonly List<Vector3> smoothingBuffer = new List<Vector3>(1024);
 
     public bool HasPoints => pointCount > 1;
 
@@ -266,7 +265,7 @@ public class ProceduralLineRenderer : MonoBehaviour
         if (lineMesh != null)
             lineMesh.Clear();
 
-        smoothedWorldPoints = null;
+        meshPoints?.Clear();
         meshDirty = false;
         hasBuiltMesh = false;
     }
@@ -318,14 +317,13 @@ public class ProceduralLineRenderer : MonoBehaviour
             return;
         }
 
-        bool nextClosedLoop = smoothClosedLoop && IsClosedLoop(points, baseCount);
+        bool nextClosedLoop = smoothClosedLoop && IsClosedLoop(points[0], points[baseCount - 1], baseCount);
         if (IsSameInputLine(points, baseCount, nextClosedLoop))
             return;
 
         this.smoothClosedLoop = nextClosedLoop;
 
-        if (worldPoints == null || worldPoints.Length < baseCount)
-            worldPoints = new Vector3[Mathf.NextPowerOfTwo(baseCount)];
+        EnsureCapacity(ref worldPoints, baseCount);
 
         Array.Copy(points, worldPoints, baseCount);
         this.pointCount = baseCount;
@@ -344,28 +342,7 @@ public class ProceduralLineRenderer : MonoBehaviour
         }
 
         ReleasePoints();
-        int baseCount = pointCount;
-
-        bool doSmoothing = enableSmoothing && baseCount <= smoothingInputSoftLimit;
-
-        if (doSmoothing)
-        {
-            int smoothCount = BuildSmoothedPoints(worldPoints, baseCount, this.smoothClosedLoop);
-
-            if (smoothedWorldPoints == null || smoothedWorldPoints.Length != smoothCount)
-                smoothedWorldPoints = new Vector3[smoothCount];
-
-            for (int i = 0; i < smoothCount; i++)
-                smoothedWorldPoints[i] = smoothingBuffer[i];
-        }
-        else
-        {
-            if (smoothedWorldPoints == null || smoothedWorldPoints.Length != baseCount)
-                smoothedWorldPoints = new Vector3[baseCount];
-
-            Array.Copy(worldPoints, smoothedWorldPoints, baseCount);
-        }
-
+        BuildMeshPoints(worldPoints, pointCount, smoothClosedLoop);
         meshDirty = true;
     }
 
@@ -384,27 +361,22 @@ public class ProceduralLineRenderer : MonoBehaviour
         return true;
     }
 
-    /// <summary>
-    /// Subdivides long segments into smaller ones (once per UpdateLine).
-    /// Uses a reusable List to avoid GC.
-    /// Returns the smoothed point count in the smoothingBuffer.
-    /// </summary>
-    private int BuildSmoothedPoints(Vector3[] src, int count, bool closedLoop)
+    private void BuildMeshPoints(Vector3[] src, int count, bool closedLoop)
     {
-        smoothingBuffer.Clear();
-
-        if (count < 2 || targetSegmentLength <= 0f)
+        meshPoints ??= new List<Vector3>(count);
+        meshPoints.Clear();
+        if (!enableSmoothing || count > smoothingInputSoftLimit || targetSegmentLength <= 0f)
         {
             for (int i = 0; i < count; i++)
-                smoothingBuffer.Add(src[i]);
-            return smoothingBuffer.Count;
+                meshPoints.Add(src[i]);
+            return;
         }
 
-        smoothingBuffer.Add(src[0]);
-        int totalCount = 1;
+        meshPoints.Add(src[0]);
         int pointBudget = Mathf.Max(count, Mathf.Min(maxSmoothedPoints, targetRenderedPointBudget));
         float segmentBudgetScale = Mathf.Clamp01((pointBudget - count) / Mathf.Max(1f, count * (maxSubdivisionsPerSegment - 1f)));
 
+        int segmentMaxSubdivisions = Mathf.Max(1, Mathf.RoundToInt(Mathf.Lerp(1f, maxSubdivisionsPerSegment, segmentBudgetScale)));
         bool useCurveInterpolation = enableCurveInterpolation && count >= 4;
 
         for (int i = 1; i < count; i++)
@@ -413,7 +385,6 @@ public class ProceduralLineRenderer : MonoBehaviour
             Vector3 p2 = src[i];
             float segLen = Vector3.Distance(p1, p2);
 
-            int segmentMaxSubdivisions = Mathf.Max(1, Mathf.RoundToInt(Mathf.Lerp(1f, maxSubdivisionsPerSegment, segmentBudgetScale)));
             int steps = Mathf.Max(1, Mathf.FloorToInt(segLen / targetSegmentLength));
             steps = Mathf.Clamp(steps, 1, segmentMaxSubdivisions);
 
@@ -422,7 +393,7 @@ public class ProceduralLineRenderer : MonoBehaviour
             // never truncate the input path itself (especially a closed orbit
             // whose final point closes the loop back to its start).
             int remainingSegments = count - i;
-            int remainingSubdivisionSlots = Mathf.Max(0, pointBudget - totalCount - remainingSegments);
+            int remainingSubdivisionSlots = Mathf.Max(0, pointBudget - meshPoints.Count - remainingSegments);
             steps = Mathf.Min(steps, 1 + remainingSubdivisionSlots);
 
             for (int s = 1; s <= steps; s++)
@@ -432,8 +403,8 @@ public class ProceduralLineRenderer : MonoBehaviour
 
                 if (useCurveInterpolation && s < steps)
                 {
-                    Vector3 p0 = GetCurvePoint(src, count, i - 2, closedLoop);
-                    Vector3 p3 = GetCurvePoint(src, count, i + 1, closedLoop);
+                    Vector3 p0 = src[NeighborIndex(count, i - 2, closedLoop)];
+                    Vector3 p3 = src[NeighborIndex(count, i + 1, closedLoop)];
                     Vector3 curved = CatmullRom(p0, p1, p2, p3, t);
 
                     if (maxCurveDeviation <= 0f ||
@@ -443,27 +414,21 @@ public class ProceduralLineRenderer : MonoBehaviour
                     }
                 }
 
-                smoothingBuffer.Add(p);
-                totalCount++;
+                meshPoints.Add(p);
             }
         }
-
-        return smoothingBuffer.Count;
     }
 
-    private static bool IsClosedLoop(Vector3[] points, int count)
+    private static bool IsClosedLoop(Vector3 first, Vector3 last, int count)
     {
-        return count >= 4 && (points[count - 1] - points[0]).sqrMagnitude <= 1e-6f;
+        return count >= 4 && (last - first).sqrMagnitude <= 1e-6f;
     }
 
-    private static Vector3 GetCurvePoint(Vector3[] src, int count, int index, bool closedLoop)
+    private static int NeighborIndex(int count, int index, bool closedLoop)
     {
-        if (!closedLoop)
-            return src[Mathf.Clamp(index, 0, count - 1)];
-
+        if (!closedLoop) return Mathf.Clamp(index, 0, count - 1);
         int uniqueCount = count - 1;
-        int wrapped = ((index % uniqueCount) + uniqueCount) % uniqueCount;
-        return src[wrapped];
+        return ((index % uniqueCount) + uniqueCount) % uniqueCount;
     }
 
     private static Vector3 CatmullRom(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
@@ -537,15 +502,17 @@ public class ProceduralLineRenderer : MonoBehaviour
         gpuMaterial.SetFloat("_MaxCurveDeviation", smoothClosedLoop ? 0 : maxCurveDeviation);
 
         gpuBounds = new Bounds(worldPoints[0], Vector3.zero);
-        int blockCount = (segments + BlockSize - 1) / BlockSize;
-        if (blocks == null || blocks.Length < blockCount) blocks = new Bounds[Mathf.NextPowerOfTwo(blockCount)];
+        if (subdivisionLimit > 1)
+            EnsureCapacity(ref blocks, (segments + BlockSize - 1) / BlockSize);
         float maxSecondDifferenceSq = 0;
         for (int i = 0; i < segments; i++)
         {
+            gpuBounds.Encapsulate(worldPoints[i + 1]);
+            if (subdivisionLimit == 1) continue;
+
             int block = i / BlockSize;
             if (i % BlockSize == 0) blocks[block] = new Bounds(worldPoints[i], Vector3.zero);
             blocks[block].Encapsulate(worldPoints[i + 1]);
-            gpuBounds.Encapsulate(worldPoints[i + 1]);
             if (i == 0 && !smoothClosedLoop) continue;
             Vector3 previous = worldPoints[i == 0 ? segments - 1 : i - 1];
             Vector3 difference = (worldPoints[i + 1] - worldPoints[i]) - (worldPoints[i] - previous);
@@ -685,7 +652,7 @@ public class ProceduralLineRenderer : MonoBehaviour
     private void RebuildMesh(Camera cam)
     {
         using var profile = MeshMarker.Auto();
-        int count = smoothedWorldPoints.Length;
+        int count = meshPoints.Count;
         if (count < 2)
         {
             Clear();
@@ -698,34 +665,25 @@ public class ProceduralLineRenderer : MonoBehaviour
             ? (count - 1) * sides * 6
             : (count - 1) * 6;
 
-        if (vertices == null || vertices.Length != vertCount)
-            vertices = new Vector3[vertCount];
-
-        if (facingMode == LineFacingMode.GpuBillboard && (normals == null || normals.Length != vertCount))
-            normals = new Vector3[vertCount];
-
-        if (uvs == null || uvs.Length != vertCount)
-            uvs = new Vector2[vertCount];
-
-        if (facingMode == LineFacingMode.GpuBillboard && (tangents == null || tangents.Length != vertCount))
-            tangents = new Vector4[vertCount];
-
-        if (indices == null || indices.Length != indexCount)
-            indices = new int[indexCount];
-
-        if (segmentLengths == null || segmentLengths.Length != count)
-            segmentLengths = new float[count];
+        EnsureCapacity(ref vertices, vertCount);
+        EnsureCapacity(ref uvs, vertCount);
+        EnsureCapacity(ref segmentLengths, count);
+        if (facingMode == LineFacingMode.GpuBillboard)
+        {
+            EnsureCapacity(ref normals, vertCount);
+            EnsureCapacity(ref tangents, vertCount);
+        }
 
         Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
-        Vector3 stableNormal = facingMode != LineFacingMode.CameraBillboard
-            ? ComputeStableNormal(smoothedWorldPoints)
+        Vector3 stableNormal = facingMode is LineFacingMode.StableRibbon or LineFacingMode.StaticTube
+            ? ComputeStableNormal(meshPoints)
             : Vector3.up;
 
         float totalLength = 0f;
         segmentLengths[0] = 0f;
         for (int i = 1; i < count; i++)
         {
-            float segLen = Vector3.Distance(smoothedWorldPoints[i - 1], smoothedWorldPoints[i]);
+            float segLen = Vector3.Distance(meshPoints[i - 1], meshPoints[i]);
             totalLength += segLen;
             segmentLengths[i] = totalLength;
         }
@@ -735,15 +693,53 @@ public class ProceduralLineRenderer : MonoBehaviour
         Bounds localMeshBounds = new Bounds();
         bool hasLocalMeshBounds = false;
 
-        bool closedLoop = smoothClosedLoop && IsClosedLoop(smoothedWorldPoints, count);
+        bool closedLoop = smoothClosedLoop && IsClosedLoop(meshPoints[0], meshPoints[count - 1], count);
 
         if (facingMode == LineFacingMode.GpuBillboard)
             BuildGpuBillboardVertices(count, invTotalLength, closedLoop, ref localMeshBounds, ref hasLocalMeshBounds);
         else if (facingMode == LineFacingMode.StaticTube)
             BuildTubeVertices(count, sides, stableNormal, ResolveStaticTubeWidth(), invTotalLength, ref localMeshBounds, ref hasLocalMeshBounds);
         else
-            BuildRibbonVertices(count, cam, camPos, stableNormal, totalLength, invTotalLength, ref localMeshBounds, ref hasLocalMeshBounds);
+            BuildRibbonVertices(count, cam, camPos, stableNormal, invTotalLength, ref localMeshBounds, ref hasLocalMeshBounds);
 
+        EnsureMeshIndices(count, sides, indexCount);
+        lineMesh.Clear();
+        lineMesh.SetVertices(vertices, 0, vertCount);
+        if (facingMode == LineFacingMode.GpuBillboard)
+        {
+            lineMesh.SetNormals(normals, 0, vertCount);
+            lineMesh.SetTangents(tangents, 0, vertCount);
+        }
+        lineMesh.SetUVs(0, uvs, 0, vertCount);
+        lineMesh.SetTriangles(indices, 0, indexCount, 0, calculateBounds: false);
+        lineMesh.bounds = localMeshBounds;
+
+        if (cam != null)
+        {
+            lastCameraPosition = cam.transform.position;
+            lastCameraRotation = cam.transform.rotation;
+        }
+
+        lastTransformPosition = transform.position;
+        lastTransformRotation = transform.rotation;
+        lastTransformScale = transform.lossyScale;
+        meshDirty = false;
+        hasBuiltMesh = true;
+    }
+
+    private static void EnsureCapacity<T>(ref T[] buffer, int count)
+    {
+        if (buffer == null || buffer.Length < count)
+            buffer = new T[Mathf.NextPowerOfTwo(count)];
+    }
+
+    private void EnsureMeshIndices(int count, int sides, int indexCount)
+    {
+        // A shorter line uses a prefix of the same triangle strip.
+        if (indexedSides == sides && indexedSegments >= count - 1) return;
+        EnsureCapacity(ref indices, indexCount);
+        indexedSides = sides;
+        indexedSegments = count - 1;
         int idx = 0;
         if (facingMode == LineFacingMode.StaticTube)
         {
@@ -784,29 +780,6 @@ public class ProceduralLineRenderer : MonoBehaviour
                 indices[idx++] = v1;
             }
         }
-
-        lineMesh.Clear();
-        lineMesh.vertices = vertices;
-        if (facingMode == LineFacingMode.GpuBillboard)
-        {
-            lineMesh.normals = normals;
-            lineMesh.tangents = tangents;
-        }
-        lineMesh.uv = uvs;
-        lineMesh.triangles = indices;
-        lineMesh.bounds = localMeshBounds;
-
-        if (cam != null)
-        {
-            lastCameraPosition = cam.transform.position;
-            lastCameraRotation = cam.transform.rotation;
-        }
-
-        lastTransformPosition = transform.position;
-        lastTransformRotation = transform.rotation;
-        lastTransformScale = transform.lossyScale;
-        meshDirty = false;
-        hasBuiltMesh = true;
     }
 
     private void BuildGpuBillboardVertices(
@@ -818,9 +791,9 @@ public class ProceduralLineRenderer : MonoBehaviour
     {
         for (int i = 0; i < count; i++)
         {
-            Vector3 pWorld = smoothedWorldPoints[i];
-            Vector3 previousWorld = GetLineNeighbor(smoothedWorldPoints, count, i - 1, closedLoop, pWorld);
-            Vector3 nextWorld = GetLineNeighbor(smoothedWorldPoints, count, i + 1, closedLoop, pWorld);
+            Vector3 pWorld = meshPoints[i];
+            Vector3 previousWorld = meshPoints[NeighborIndex(count, i - 1, closedLoop)];
+            Vector3 nextWorld = meshPoints[NeighborIndex(count, i + 1, closedLoop)];
 
             Vector3 pLocal = transform.InverseTransformPoint(pWorld);
             Vector3 previousLocal = transform.InverseTransformPoint(previousWorld);
@@ -852,14 +825,17 @@ public class ProceduralLineRenderer : MonoBehaviour
         localMeshBounds.Expand(localPadding);
     }
 
-    private static Vector3 GetLineNeighbor(Vector3[] points, int count, int index, bool closedLoop, Vector3 fallback)
+    private Vector3 MeshDirection(int i)
     {
-        if (!closedLoop)
-            return index >= 0 && index < count ? points[index] : fallback;
+        Vector3 direction;
+        if (i == 0)
+            direction = meshPoints[1] - meshPoints[0];
+        else if (i == meshPoints.Count - 1)
+            direction = meshPoints[i] - meshPoints[i - 1];
+        else
+            direction = (meshPoints[i + 1] - meshPoints[i - 1]) * 0.5f;
 
-        int uniqueCount = count - 1;
-        int wrapped = ((index % uniqueCount) + uniqueCount) % uniqueCount;
-        return points[wrapped];
+        return direction.sqrMagnitude < 1e-8f ? Vector3.forward : direction.normalized;
     }
 
     private void BuildRibbonVertices(
@@ -867,26 +843,15 @@ public class ProceduralLineRenderer : MonoBehaviour
         Camera cam,
         Vector3 camPos,
         Vector3 stableNormal,
-        float totalLength,
         float invTotalLength,
         ref Bounds localMeshBounds,
         ref bool hasLocalMeshBounds)
     {
         for (int i = 0; i < count; i++)
         {
-            Vector3 pWorld = smoothedWorldPoints[i];
+            Vector3 pWorld = meshPoints[i];
 
-            Vector3 dir;
-            if (i == 0)
-                dir = smoothedWorldPoints[1] - pWorld;
-            else if (i == count - 1)
-                dir = pWorld - smoothedWorldPoints[i - 1];
-            else
-                dir = (smoothedWorldPoints[i + 1] - smoothedWorldPoints[i - 1]) * 0.5f;
-
-            if (dir.sqrMagnitude < 1e-8f)
-                dir = Vector3.forward;
-            dir.Normalize();
+            Vector3 dir = MeshDirection(i);
 
             Vector3 side;
             if (facingMode == LineFacingMode.CameraBillboard)
@@ -953,19 +918,9 @@ public class ProceduralLineRenderer : MonoBehaviour
 
         for (int i = 0; i < count; i++)
         {
-            Vector3 pWorld = smoothedWorldPoints[i];
+            Vector3 pWorld = meshPoints[i];
 
-            Vector3 dir;
-            if (i == 0)
-                dir = smoothedWorldPoints[1] - pWorld;
-            else if (i == count - 1)
-                dir = pWorld - smoothedWorldPoints[i - 1];
-            else
-                dir = (smoothedWorldPoints[i + 1] - smoothedWorldPoints[i - 1]) * 0.5f;
-
-            if (dir.sqrMagnitude < 1e-8f)
-                dir = Vector3.forward;
-            dir.Normalize();
+            Vector3 dir = MeshDirection(i);
 
             Vector3 side = i == 0
                 ? Vector3.Cross(stableNormal, dir)
@@ -1010,11 +965,11 @@ public class ProceduralLineRenderer : MonoBehaviour
     {
         float width = lineWidth;
 
-        if (staticTubeRelativeWidth > 0f && smoothedWorldPoints != null && smoothedWorldPoints.Length > 1)
+        if (staticTubeRelativeWidth > 0f && meshPoints != null && meshPoints.Count > 1)
         {
-            Bounds bounds = new Bounds(smoothedWorldPoints[0], Vector3.zero);
-            for (int i = 1; i < smoothedWorldPoints.Length; i++)
-                bounds.Encapsulate(smoothedWorldPoints[i]);
+            Bounds bounds = new Bounds(meshPoints[0], Vector3.zero);
+            for (int i = 1; i < meshPoints.Count; i++)
+                bounds.Encapsulate(meshPoints[i]);
 
             width = Mathf.Max(width, bounds.extents.magnitude * staticTubeRelativeWidth);
         }
@@ -1024,15 +979,15 @@ public class ProceduralLineRenderer : MonoBehaviour
         return Mathf.Clamp(width, minWidth, maxWidth);
     }
 
-    private static Vector3 ComputeStableNormal(Vector3[] points)
+    private static Vector3 ComputeStableNormal(List<Vector3> points)
     {
-        if (points == null || points.Length < 3)
+        if (points == null || points.Count < 3)
             return Vector3.up;
 
         Vector3 origin = points[0];
         Vector3 normal = Vector3.zero;
 
-        for (int i = 1; i < points.Length - 1; i++)
+        for (int i = 1; i < points.Count - 1; i++)
         {
             Vector3 a = points[i] - origin;
             Vector3 b = points[i + 1] - origin;
@@ -1044,7 +999,7 @@ public class ProceduralLineRenderer : MonoBehaviour
 
         if (normal.sqrMagnitude < 1e-8f)
         {
-            Vector3 dir = points[points.Length - 1] - points[0];
+            Vector3 dir = points[points.Count - 1] - points[0];
             return ComputeFallbackSide(dir);
         }
 

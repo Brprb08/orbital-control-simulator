@@ -45,7 +45,8 @@ public partial class ManeuverNodeUIController
             this.input = input;
             this.decreaseButton = decreaseButton;
             this.increaseButton = increaseButton;
-            this.label = label;
+            // With an exact input the adjacent text is the control's caption.
+            this.label = input == null ? label : null;
             this.decimals = decimals;
             this.suffix = suffix;
             this.stepProvider = stepProvider;

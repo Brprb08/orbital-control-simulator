@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 /// <summary>
 /// Worker-only rendezvous solver. Seeds near-circular transfers analytically and
@@ -16,44 +17,55 @@ public static partial class RendezvousPlanner
     private const double VelocityResidualScaleSquared = VelocityResidualScaleSeconds * VelocityResidualScaleSeconds;
     private const double MinExtraBurnDeltaVMetersPerSecond = 1;
     private const double MinExtraBurnDurationSeconds = 0.1;
-    // Convert departure wait to a comparison cost, never to an extra burn or
-    // fuel estimate. Arrival accuracy and physical limits remain hard checks.
-    private static double PreferenceScore(double deltaV, double firstBurnSeconds, TimingPreference preference, Settings settings) => deltaV + firstBurnSeconds / 3600.0 * (preference == TimingPreference.StartSooner ? settings.StartSoonerWaitCost : preference == TimingPreference.Balanced ? settings.BalancedWaitCost : 0.0);
+    // Search all three priorities regardless of which one the player selected.
+    private static double WaitCost(TimingPreference preference, Settings settings) => preference switch
+    {
+        TimingPreference.StartSooner => settings.StartSoonerWaitCost,
+        TimingPreference.Balanced => settings.BalancedWaitCost,
+        _ => 0
+    };
+
+    private static double PreferenceScore(double deltaV, double firstBurnSeconds, TimingPreference preference, Settings settings)
+        => deltaV + firstBurnSeconds / 3600 * WaitCost(preference, settings);
+
     public static Result RankPlans(Result[] candidates, TimingPreference preference, Settings settings)
     {
         settings ??= Settings.Default;
-        var ranked = new List<Result>(candidates);
-        ranked.Sort((x, y) =>
+        // Stable tie breaks keep equal scores independent of the previous UI selection.
+        var byFuel = candidates.OrderBy(p => p.DeltaV).ThenBy(p => p.Burns[0].Start)
+            .ThenBy(p => p.ArrivalSeconds).ThenBy(p => p.Burns.Length).ToArray();
+        var efficient = byFuel[0];
+        double start = efficient.Burns[0].Start;
+        double premium = preference == TimingPreference.Balanced
+            ? Math.Min(50, efficient.DeltaV * .10)
+            : Math.Min(100, efficient.DeltaV * .25);
+        // Saving a few minutes should only buy a fraction of the hourly allowance.
+        bool saveFuel = preference == TimingPreference.SaveFuel;
+        double hourly = Math.Min(premium, WaitCost(saveFuel ? TimingPreference.StartSooner : preference, settings));
+        double Score(Result p) => p.DeltaV - hourly * ((start - p.Burns[0].Start) / 3600);
+
+        // Always offer the minimum-fuel plan and at most two distinct upgrades.
+        var choices = new List<Result>(3);
+        foreach (var plan in byFuel.OrderBy(Score))
         {
-            int score = PreferenceScore(x.DeltaV, x.Burns[0].Start, preference, settings).CompareTo(PreferenceScore(y.DeltaV, y.Burns[0].Start, preference, settings));
-            if (score != 0)
-                return score;
-            int fuel = x.DeltaV.CompareTo(y.DeltaV);
-            if (fuel != 0)
-                return fuel;
-            int start = x.Burns[0].Start.CompareTo(y.Burns[0].Start);
-            return start != 0 ? start : x.ArrivalSeconds.CompareTo(y.ArrivalSeconds);
-        });
-        var best = ranked[0];
-        var choices = new List<Result>
-        {
-            best
-        };
-        double bestScore = PreferenceScore(best.DeltaV, best.Burns[0].Start, preference, settings);
-        foreach (var candidate in ranked)
-        {
-            if (choices.Count == 3)
-                break;
-            double score = PreferenceScore(candidate.DeltaV, candidate.Burns[0].Start, preference, settings);
-            if (score > bestScore + Math.Max(25, bestScore * (preference == TimingPreference.SaveFuel ? .10 : .15)))
+            if (Score(plan) >= efficient.DeltaV) break;
+            if (plan.DeltaV > efficient.DeltaV + premium || plan.ArrivalSeconds > efficient.ArrivalSeconds)
                 continue;
-            if (choices.Exists(other => candidate.Burns.Length == other.Burns.Length && Math.Abs(candidate.Burns[0].Start - other.Burns[0].Start) < 900 && Math.Abs(candidate.ArrivalSeconds - other.ArrivalSeconds) < 1800))
+            if (choices.Exists(other =>
+                (other.DeltaV <= plan.DeltaV && other.Burns[0].Start <= plan.Burns[0].Start &&
+                 other.ArrivalSeconds <= plan.ArrivalSeconds) ||
+                (other.Burns.Length == plan.Burns.Length && Math.Abs(other.Burns[0].Start - plan.Burns[0].Start) < 60 &&
+                 Math.Abs(other.ArrivalSeconds - plan.ArrivalSeconds) < 60)))
                 continue;
-            choices.Add(candidate);
+            choices.Add(plan);
+            if (choices.Count == 2) break;
         }
 
-        foreach (var candidate in candidates)
-            candidate.Candidates = candidates;
+        choices.Insert(saveFuel ? 0 : choices.Count, efficient);
+        var best = choices[0];
+        // Preserve every validated candidate for preference switches and expired departures.
+        foreach (var candidate in byFuel)
+            candidate.Candidates = byFuel;
         best.Choices = choices.ToArray();
         best.Message = $"Validated {best.Burns.Length}-burn {best.Goal.Mode.ToString().ToLowerInvariant()} proposal; review before scheduling.";
         return best;

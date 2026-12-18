@@ -374,11 +374,14 @@ public sealed class RendezvousPlanUIController : IDisposable
     private void PopulateChoices()
     {
         if (refs.rendezvousPlanChoiceDropdown == null) return;
+        var efficient = proposal.Candidates[0];
         var labels = new System.Collections.Generic.List<string>();
         for (int i = 0; i < choices.Length; i++)
         {
             var choice = choices[i];
-            labels.Add($"Plan {i + 1}: {choice.DeltaV:F0} m/s dV, {choice.Burns.Length} burns");
+            string timing = choice == efficient ? "Save fuel" :
+                UIHelpers.FormatCountdown(efficient.Burns[0].Start - choice.Burns[0].Start) + " earlier";
+            labels.Add($"{timing} | {choice.DeltaV:F1} m/s | {choice.Burns.Length} burns");
         }
         refs.rendezvousPlanChoiceDropdown.ClearOptions();
         refs.rendezvousPlanChoiceDropdown.AddOptions(labels);
@@ -555,8 +558,19 @@ public sealed class RendezvousPlanUIController : IDisposable
             preference == 1 ? "Balanced" : "Save fuel") +
             " | Transfer: " + UIHelpers.FormatCountdown(
                 proposal.ArrivalSeconds - proposal.Burns[0].Start));
-        if (choices != null && choices.Length > 1)
-            sb.AppendLine(choices.Length + " validated choices; select a plan above.");
+        var efficient = proposal.Candidates[0];
+        if (proposal != efficient)
+        {
+            double lead = efficient.Burns[0].Start - proposal.Burns[0].Start;
+            string extra = controlled.UnlimitedPropellant
+                ? (proposal.DeltaV - efficient.DeltaV).ToString("F2", Numbers) + " m/s"
+                : (proposal.FuelKg - efficient.FuelKg).ToString("F2", Numbers) + " kg";
+            sb.AppendLine($"Starts {UIHelpers.FormatCountdown(lead)} earlier for +{extra} vs Save fuel");
+        }
+        else if (preference != 0 && choices.Length == 1)
+            sb.AppendLine("Save fuel wins. No worthwhile earlier departure found.");
+        else if (choices.Length > 1)
+            sb.AppendLine("Lowest fuel use. Compare earlier departures above.");
         sb.AppendLine("Burns (direction | starts in | delta-v | duration):");
         for (int i = 0; i < proposal.Burns.Length; i++)
         {
@@ -579,7 +593,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         }
         sb.AppendLine("Arrival in " + UIHelpers.FormatCountdown(
             epoch + proposal.ArrivalSeconds - runtime.SimulationTimeSeconds) +
-            " | miss " + proposal.SeparationMeters.ToString("F1", Numbers) + " m");
+            " | separation " + proposal.SeparationMeters.ToString("F1", Numbers) + " m");
         sb.AppendLine("Relative speed: " + proposal.RelativeSpeed.ToString("F2", Numbers) +
             " m/s | fuel: " + proposal.FuelKg.ToString("F2", Numbers) + " kg");
         sb.Append(proposal.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept

@@ -171,7 +171,8 @@ public partial class ManeuverNodeManager
         CurrentNode = rendezvousQueue.Count > 0 ? rendezvousQueue.Dequeue() : null;
         if (CurrentNode == null)
         {
-            // Finishing thrust is not arrival. Keep the plan alive through the coast.
+            // The live orbit now covers the final coast. Keep arrival validation active.
+            trajectoryRenderer?.ClearPlannedManeuver();
             uiController?.ClearManeuverFeedback();
             RefreshSetupNodeButtonState();
             return;

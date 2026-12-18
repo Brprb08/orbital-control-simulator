@@ -1,6 +1,8 @@
 using UnityEngine;
 using System.Collections.Generic;
 
+// Consume node wheel input before CameraMovement.Update reads zoom.
+[DefaultExecutionOrder(-100)]
 [RequireComponent(typeof(Collider))]
 public class NodeDragHandle : MonoBehaviour
 {
@@ -8,238 +10,128 @@ public class NodeDragHandle : MonoBehaviour
     [SerializeField] private ManeuverNodeIndicator indicator;
     [SerializeField] private float indicatorPickupPaddingPixels = 24f;
 
-    [Header("Drag Performance")]
-    [SerializeField, Min(8)] private int localSegmentSearchRadius = 96;
-    [SerializeField, Min(16)] private int fallbackSegmentSearchRadius = 320;
-    [SerializeField, Min(1f)] private float maxIndexJumpPerFrame = 32f;
+    private const float SamplesPerSecond = 1920f; // Former 32 samples/frame at 60 Hz.
+    private static int wheelFrame = -1;
+    public static bool ConsumedWheel => wheelFrame == Time.frameCount;
 
-    ManeuverNodeManager mgr;
-    Camera cam;
-    bool dragging;
-    int lastBestSegment = -1;
-    float lastDraggedFloatIndex = -1f;
+    private ManeuverNodeManager manager;
+    private Camera cam;
+    private bool dragging;
+    private Vector2 lastPointer;
+    private Vector2 dragPoint;
+    private bool following;
 
-    ManeuverNode CurrentNode =>
-        (mgr != null && mgr.HasNode) ? mgr.EditingNode : null;
-
-    List<Vector3> Traj =>
-        CurrentNode != null ? CurrentNode.trajectorySnapshot : null;
-
-    public void Init(ManeuverNodeManager manager)
+    public void Init(ManeuverNodeManager owner)
     {
-        mgr = manager;
+        manager = owner;
         cam = Camera.main;
-
         if (indicator == null)
             indicator = FindFirstObjectByType<ManeuverNodeIndicator>();
     }
 
-    void OnMouseDown()
+    private void OnMouseDown()
     {
-        if (mgr == null) return;
-        var node = CurrentNode;
-        if (node == null || node.isFinalized) return;
-
-        BeginDrag();
+        if (manager != null && manager.EditingNode?.marker == gameObject)
+            BeginDrag();
     }
 
-    void OnMouseUp()
+    private void BeginDrag()
     {
-        EndDrag();
+        if (cam == null) cam = Camera.main;
+        if (cam == null) return;
+        dragging = true;
+        following = false;
+        lastPointer = Input.mousePosition;
+        dragPoint = cam.WorldToScreenPoint(transform.position);
     }
 
-    void Update()
+    private void Update()
     {
-        if (mgr == null) return;
-
-        var node = CurrentNode;
-        var traj = Traj;
-        if (node == null || node.isFinalized || traj == null || traj.Count < 2)
+        var node = manager != null ? manager.EditingNode : null;
+        if (node == null || node.isFinalized || node.marker != gameObject ||
+            node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2)
         {
             dragging = false;
-            lastBestSegment = -1;
-            lastDraggedFloatIndex = -1f;
             return;
         }
 
         if (cam == null) cam = Camera.main;
         if (cam == null) return;
+        if (!Input.GetMouseButton(0)) dragging = false;
 
-        // The screen-space indicator is also a drag target.
-        if (!dragging && Input.GetMouseButtonDown(0))
+        Vector2 pointer = Input.mousePosition;
+        float wheel = Input.mouseScrollDelta.y;
+        if (!dragging && (wheel != 0 || Input.GetMouseButtonDown(0)))
         {
-            if (indicator != null &&
-                indicator.IsIndicatorVisible() &&
-                indicator.IsPointerOverIndicator(Input.mousePosition, indicatorPickupPaddingPixels))
+            Vector3 screen = cam.WorldToScreenPoint(transform.position);
+            bool overNode = screen.z > 0 && (pointer - (Vector2)screen).sqrMagnitude <= 144f;
+            if (!overNode && (indicator == null || !indicator.IsPointerOverIndicator(
+                pointer, wheel != 0 ? 0f : indicatorPickupPaddingPixels))) return;
+            if (UIHelpers.IsPointerOverTMPDropdown()) return;
+            if (wheel != 0)
             {
-                BeginDrag();
+                wheelFrame = Time.frameCount;
+                manager.NudgeNodeTime(wheel);
+                return;
+            }
+            BeginDrag();
+        }
+
+        if (!dragging || !manager.TryGetCurrentNodeIndex(out float current)) return;
+
+        // Scale motion, not distance to the cursor. Modifier changes never jump the marker.
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        Vector2 delta = pointer - lastPointer;
+        lastPointer = pointer;
+        if (delta == Vector2.zero && !following) return;
+
+        dragPoint += delta * (ctrl ? 0.01f : shift ? 0.1f : 1f);
+        float next = DragIndex(cam, node.trajectorySnapshot, dragPoint, current, Time.unscaledDeltaTime, out following);
+        manager.SetNodeAtFloatIndex(next);
+    }
+
+    private static float DragIndex(Camera camera, List<Vector3> path, Vector2 pointer,
+        float current, float elapsed, out bool following)
+    {
+        float travel = SamplesPerSecond * elapsed;
+        float target = ClosestIndex(camera, path, pointer, current, travel);
+        following = Mathf.Abs(current - target) > travel;
+        return Mathf.MoveTowards(current, target, travel);
+    }
+
+    private static float ClosestIndex(Camera camera, List<Vector3> path, Vector2 pointer,
+        float current, float travel)
+    {
+        // Search far enough to cover this frame even at low FPS. Stay on the nearby
+        // branch when two sides of an edge-on orbit project onto the same pixel.
+        int radius = Mathf.Max(96, Mathf.CeilToInt(travel) + 1);
+        int first = Mathf.Max(0, Mathf.FloorToInt(current) - radius);
+        int last = Mathf.Min(path.Count - 1, Mathf.CeilToInt(current) + radius);
+        float best = current;
+        float bestDistance = float.PositiveInfinity;
+        Vector3 b = camera.WorldToScreenPoint(path[first]);
+        for (int i = first; i < last; i++)
+        {
+            Vector3 a = b;
+            b = camera.WorldToScreenPoint(path[i + 1]);
+            if (a.z <= 0 || b.z <= 0) continue;
+
+            Vector2 segment = b - a;
+            if (segment.sqrMagnitude < 1e-10f) continue;
+            Vector2 offset = pointer - (Vector2)a;
+            float t = Mathf.Clamp01(Vector2.Dot(offset, segment) / segment.sqrMagnitude);
+            float distance = (offset - segment * t).sqrMagnitude;
+            if (!camera.orthographic)
+                t = t * a.z / Mathf.Lerp(b.z, a.z, t);
+            float candidate = i + t;
+            if (distance < bestDistance || (distance == bestDistance &&
+                Mathf.Abs(candidate - current) < Mathf.Abs(best - current)))
+            {
+                bestDistance = distance;
+                best = candidate;
             }
         }
-
-        if (!dragging)
-            return;
-
-        if (!Input.GetMouseButton(0))
-        {
-            EndDrag();
-            return;
-        }
-
-        if (!mgr.TryGetCurrentNodeIndex(out float currentFloatIndex))
-            return;
-
-        float referenceFloatIndex = lastDraggedFloatIndex >= 0f
-            ? lastDraggedFloatIndex
-            : currentFloatIndex;
-
-        Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-
-        int count = traj.Count;
-        int bestSeg = -1;
-        float bestSegT = 0f;
-        float bestScore = float.PositiveInfinity;
-
-        int searchAnchor = lastBestSegment >= 0
-            ? lastBestSegment
-            : Mathf.Clamp(Mathf.RoundToInt(referenceFloatIndex), 0, count - 2);
-
-        EvaluateSegmentRange(
-            ray,
-            traj,
-            referenceFloatIndex,
-            Mathf.Max(0, searchAnchor - localSegmentSearchRadius),
-            Mathf.Min(count - 2, searchAnchor + localSegmentSearchRadius),
-            ref bestSeg,
-            ref bestSegT,
-            ref bestScore
-        );
-
-        if (bestSeg < 0 && lastBestSegment < 0)
-        {
-            int fallbackAnchor = Mathf.Clamp(Mathf.RoundToInt(referenceFloatIndex), 0, count - 2);
-            EvaluateSegmentRange(
-                ray,
-                traj,
-                referenceFloatIndex,
-                Mathf.Max(0, fallbackAnchor - fallbackSegmentSearchRadius),
-                Mathf.Min(count - 2, fallbackAnchor + fallbackSegmentSearchRadius),
-                ref bestSeg,
-                ref bestSegT,
-                ref bestScore
-            );
-        }
-
-        if (bestSeg < 0 && lastBestSegment < 0)
-        {
-            EvaluateSegmentRange(
-                ray,
-                traj,
-                referenceFloatIndex,
-                0,
-                count - 2,
-                ref bestSeg,
-                ref bestSegT,
-                ref bestScore
-            );
-        }
-
-        if (bestSeg < 0)
-            return;
-
-        lastBestSegment = bestSeg;
-
-        float newFloatIndex = bestSeg + bestSegT;
-        newFloatIndex = Mathf.MoveTowards(referenceFloatIndex, newFloatIndex, maxIndexJumpPerFrame);
-        lastDraggedFloatIndex = newFloatIndex;
-
-        // Move node along trajectory -> updates burnTime + position
-        mgr.DragNodeToFloatIndex(newFloatIndex);
-    }
-
-    private void BeginDrag()
-    {
-        dragging = true;
-        lastBestSegment = -1;
-
-        if (mgr != null && mgr.TryGetCurrentNodeIndex(out float currentFloatIndex))
-            lastDraggedFloatIndex = currentFloatIndex;
-        else
-            lastDraggedFloatIndex = -1f;
-    }
-
-    private void EndDrag()
-    {
-        dragging = false;
-        lastBestSegment = -1;
-        lastDraggedFloatIndex = -1f;
-    }
-
-    private static void EvaluateSegmentRange(
-        Ray ray,
-        List<Vector3> traj,
-        float currentFloatIndex,
-        int startSeg,
-        int endSeg,
-        ref int bestSeg,
-        ref float bestSegT,
-        ref float bestScore)
-    {
-        const float indexWeight = 0.1f;
-
-        for (int i = startSeg; i <= endSeg; i++)
-        {
-            Vector3 a = traj[i];
-            Vector3 b = traj[i + 1];
-
-            ClosestPointsRaySegment(ray, a, b, out float segT, out float sqrDist);
-            segT = Mathf.Clamp01(segT);
-
-            float candidateIndex = i + segT;
-            float deltaIndex = Mathf.Abs(candidateIndex - currentFloatIndex);
-            // Prefer nearby trajectory indices when projected orbit segments overlap.
-            float score = sqrDist + (deltaIndex * indexWeight);
-
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestSeg = i;
-                bestSegT = segT;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Finds the segment fraction and squared distance used to score a drag candidate.
-    /// </summary>
-    static void ClosestPointsRaySegment(
-        Ray ray,
-        Vector3 segmentStart,
-        Vector3 segmentEnd,
-        out float segmentFraction,
-        out float squaredDistance)
-    {
-        Vector3 rayDirection = ray.direction.normalized;
-        Vector3 segmentDirection = segmentEnd - segmentStart;
-        Vector3 originOffset = ray.origin - segmentStart;
-
-        float rayLengthSquared = Vector3.Dot(rayDirection, rayDirection);
-        float segmentLengthSquared = Vector3.Dot(segmentDirection, segmentDirection);
-        float directionDot = Vector3.Dot(rayDirection, segmentDirection);
-        float rayOffsetDot = Vector3.Dot(rayDirection, originOffset);
-        float segmentOffsetDot = Vector3.Dot(segmentDirection, originOffset);
-        float denominator = rayLengthSquared * segmentLengthSquared - directionDot * directionDot;
-
-        // Near-parallel or zero-length segments need a projection fallback.
-        float fraction = denominator < 1e-6f || segmentLengthSquared < 1e-8f
-            ? (segmentLengthSquared > 1e-8f ? -segmentOffsetDot / segmentLengthSquared : 0f)
-            : (directionDot * rayOffsetDot - rayLengthSquared * segmentOffsetDot) / denominator;
-        segmentFraction = Mathf.Clamp01(fraction);
-        Vector3 segmentPoint = segmentStart + segmentDirection * segmentFraction;
-
-        // Project the selected segment point onto the forward half of the mouse ray.
-        Vector3 offsetToSegment = segmentPoint - ray.origin;
-        float rayDistance = Vector3.Dot(offsetToSegment, rayDirection) / Mathf.Max(1e-6f, rayLengthSquared);
-        Vector3 rayPoint = ray.origin + rayDirection * Mathf.Max(rayDistance, 0f);
-        squaredDistance = (segmentPoint - rayPoint).sqrMagnitude;
+        return best;
     }
 }

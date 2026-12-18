@@ -183,26 +183,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RestageOrbitIntent("Lower-perigee velocity staged.");
     }
 
-    public void StageRadialOutVelocity()
-    {
-        SelectRadialOutModifier();
-    }
-
-    public void StageRadialInVelocity()
-    {
-        SelectRadialInModifier();
-    }
-
-    public void StageNormalVelocity()
-    {
-        SelectTiltPositiveModifier();
-    }
-
-    public void StageAntiNormalVelocity()
-    {
-        SelectTiltNegativeModifier();
-    }
-
     public void SelectProgradeBase()
     {
         _orbitIntent.SelectPrograde();
@@ -260,12 +240,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RestageOrbitIntent("Orbit shaping cleared.");
     }
 
-    private void SetIntentFeedback(string message)
-    {
-        string summary = GetOrbitIntentSummary();
-        SetVelocityFeedback($"{message}\n{summary}");
-    }
-
     private void RestageOrbitIntent(string feedback, bool syncSpeedSlider = true)
     {
         if (!HasPendingPlacement())
@@ -285,13 +259,9 @@ public class PendingVelocityPlacementController : MonoBehaviour
             return;
         }
 
-        StageVelocity(
-            resolved.Velocity,
-            feedback,
-            orbitIntent: true,
-            syncSpeedSlider: syncSpeedSlider
-        );
-        if (CanApplyCurrentVelocity()) SetIntentFeedback(feedback);
+        StageOrbitVelocity(resolved.Velocity, syncSpeedSlider);
+        if (CanApplyCurrentVelocity())
+            SetVelocityFeedback($"{feedback}\n{GetOrbitIntentSummary()}");
     }
 
     private void RefreshSpeedIntentButtonStates()
@@ -310,13 +280,10 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RefreshBaseDirectionButtonState();
     }
 
-    private void StageVelocity(Vector3 velocity, string feedback, bool orbitIntent = false, bool syncSpeedSlider = true)
+    private void StageOrbitVelocity(Vector3 velocity, bool syncSpeedSlider)
     {
-        if (!HasPendingPlacement())
-            return;
-
         _previewController?.CancelLongPreview();
-        _usingOrbitIntentControls = orbitIntent;
+        _usingOrbitIntentControls = true;
         if (!PlacementSafety.TryValidateVelocity(velocity, out string velocityError))
         {
             OnVelocityInputChanged(string.Empty);
@@ -345,8 +312,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RefreshVelocityPreview();
         UpdateArrowFromCurrent();
         RefreshSetVelocityButtonState();
-        if (!orbitIntent)
-            SetVelocityFeedback(feedback);
     }
 
     private void ResetOrbitIntentState()

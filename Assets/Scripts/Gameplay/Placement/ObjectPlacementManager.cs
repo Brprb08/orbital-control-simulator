@@ -29,7 +29,7 @@ public class ObjectPlacementManager : MonoBehaviour
     [Tooltip("Placement input scale. The simulation and native physics use 10,000 meters per unit; this field does not rescale physics.")]
     [SerializeField] private double _metersPerUnit = SimulationUnits.MetersPerUnit;
 
-    [Tooltip("Standard gravitational parameter μ = GM of the central body, in m^3/s^2 (Earth by default).")]
+    [Tooltip("Standard gravitational parameter Î¼ = GM of the central body, in m^3/s^2 (Earth by default).")]
     [SerializeField] private double _mu = PhysicsConstants.EarthMuMeters;
 
     [Tooltip("Earth radius in meters (used for simple safety checks).")]
@@ -109,13 +109,8 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     public void StartPlacement()
     {
-        if (!CanStartPlacement(out var gateErr))
-        {
-            SetFeedback(gateErr);
-            return;
-        }
-
-        if (!_spawnBuilder.TryBuildManualPlaceholder(out var placement, out string error))
+        if (!CanStartPlacement(out string error) ||
+            !_spawnBuilder.TryBuildManualPlaceholder(out var placement, out error))
         {
             SetFeedback(error);
             return;
@@ -144,9 +139,9 @@ public class ObjectPlacementManager : MonoBehaviour
 
         SetFeedback(
             "Setting Satellite Velocity:\n\n" +
-            "• Choose prograde/retrograde and orbit shaping.\n" +
-            "• Adjust speed scale or enter an exact vector.\n" +
-            "• Click Set Velocity when the preview looks right."
+            "â€¢ Choose prograde/retrograde and orbit shaping.\n" +
+            "â€¢ Adjust speed scale or enter an exact vector.\n" +
+            "â€¢ Click Set Velocity when the preview looks right."
         );
 
         UIHelpers.ClearSelection();
@@ -158,32 +153,14 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     public void PlaceObjectFromKepler()
     {
-        if (!CanStartPlacement(out var gateErr))
-        {
-            SetFeedback(gateErr);
-            return;
-        }
-
-        if (!_spawnBuilder.TryBuildKeplerSpawn(out var spawn, out string error))
+        if (!CanStartPlacement(out string error) ||
+            !_spawnBuilder.TryBuildKeplerSpawn(out var spawn, out error))
         {
             SetFeedback(error);
             return;
         }
 
-        _satelliteSpawner.SpawnSatellite(
-            spawn.Name,
-            spawn.Position,
-            (float)spawn.Mass,
-            spawn.Velocity,
-            trackAfterSpawn: true,
-            fuelMassKg: spawn.FuelMassKg
-        );
-
-        ClearAllFields();
-        SetFeedback($"Placed '{spawn.Name}' from Keplerian elements.");
-
-        PendingPlacement.Clear();
-        UpdateTrackCamButtonState(false);
+        SpawnTracked(spawn, $"Placed '{spawn.Name}' from Keplerian elements.");
     }
 
     /// <summary>
@@ -192,13 +169,8 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     public void PlaceObjectFromTLE()
     {
-        if (!CanStartPlacement(out var gateErr))
-        {
-            SetFeedback(gateErr);
-            return;
-        }
-
-        if (!_spawnBuilder.TryBuildTleSpawn(out var tle, out string error))
+        if (!CanStartPlacement(out string error) ||
+            !_spawnBuilder.TryBuildTleSpawn(out var tle, out error))
         {
             SetFeedback(error);
             return;
@@ -207,23 +179,10 @@ public class ObjectPlacementManager : MonoBehaviour
         if (_pendingVelocityPlacementController?.trajectoryRenderer?.preManeuverLine != null)
             _pendingVelocityPlacementController.trajectoryRenderer.preManeuverLine.Clear();
 
-        _satelliteSpawner.SpawnSatellite(
-            tle.Spawn.Name,
-            tle.Spawn.Position,
-            (float)tle.Spawn.Mass,
-            tle.Spawn.Velocity,
-            trackAfterSpawn: true,
-            fuelMassKg: tle.Spawn.FuelMassKg
-        );
-
-        ClearAllFields();
-        SetFeedback(
+        SpawnTracked(tle.Spawn,
             $"Placed '{tle.Spawn.Name}' from TLE at {tle.WhenUtc:yyyy-MM-dd HH:mm:ss}Z " +
             $"(epoch {tle.EpochUtc:yyyy-MM-dd HH:mm:ss}Z)."
         );
-
-        PendingPlacement.Clear();
-        UpdateTrackCamButtonState(false);
     }
 
     /// <summary>
@@ -233,23 +192,17 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     public void PlaceConstellation()
     {
-        if (!CanStartPlacement(out var gateErr))
-        {
-            SetFeedback(gateErr);
-            return;
-        }
-
-        if (!_spawnBuilder.TryBuildConstellationSpawn(
+        if (!CanStartPlacement(out string error) ||
+            !_spawnBuilder.TryBuildConstellationSpawn(
                 Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots),
                 out var constellation,
-                out string error))
+                out error))
         {
             SetFeedback(error);
             return;
         }
 
         string constellationId = Guid.NewGuid().ToString("N");
-        NBody firstBody = null;
         var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
 
         _satelliteSpawner.BeginBulkSpawn();
@@ -257,15 +210,7 @@ public class ObjectPlacementManager : MonoBehaviour
         {
             foreach (var member in constellation.Members)
             {
-                NBody body = _satelliteSpawner.SpawnSatellite(
-                    member.Spawn.Name,
-                    member.Spawn.Position,
-                    (float)member.Spawn.Mass,
-                    member.Spawn.Velocity,
-                    trackAfterSpawn: false,
-                    fuelMassKg: member.Spawn.FuelMassKg
-                );
-
+                NBody body = Spawn(member.Spawn, trackAfterSpawn: false);
                 var metadata = body.GetComponent<ConstellationMember>();
                 if (metadata == null)
                     metadata = body.gameObject.AddComponent<ConstellationMember>();
@@ -277,9 +222,6 @@ public class ObjectPlacementManager : MonoBehaviour
                     member.SlotIndex,
                     member.MemberIndex
                 );
-
-                if (firstBody == null)
-                    firstBody = body;
 
                 spawnedMembers.Add(body);
             }
@@ -295,16 +237,32 @@ public class ObjectPlacementManager : MonoBehaviour
             spawnedMembers
         );
 
-        if (firstBody != null)
-            _satelliteSpawner.TrackBody(firstBody);
+        if (spawnedMembers.Count > 0)
+            _satelliteSpawner.TrackBody(spawnedMembers[0]);
 
-        ClearAllFields();
-        SetFeedback(
+        FinishPlacement(
             $"Created constellation '{constellation.Definition.NamePrefix}' with " +
             $"{constellation.Definition.TotalSatellites} satellites across " +
             $"{constellation.Definition.Planes} planes."
         );
+    }
 
+    private NBody Spawn(PlacementSpawnBuilder.SpawnData spawn, bool trackAfterSpawn)
+    {
+        return _satelliteSpawner.SpawnSatellite(spawn.Name, spawn.Position, (float)spawn.Mass,
+            spawn.Velocity, trackAfterSpawn, fuelMassKg: spawn.FuelMassKg);
+    }
+
+    private void SpawnTracked(PlacementSpawnBuilder.SpawnData spawn, string feedback)
+    {
+        Spawn(spawn, trackAfterSpawn: true);
+        FinishPlacement(feedback);
+    }
+
+    private void FinishPlacement(string feedback)
+    {
+        ClearAllFields();
+        SetFeedback(feedback);
         PendingPlacement.Clear();
         UpdateTrackCamButtonState(false);
     }

@@ -137,6 +137,24 @@ public static partial class RendezvousPlanner
         };
     }
 
+    private static double[] ArrivalResidual(TrajectoryMatchedPredictor.PropagatedPairState state, ArrivalGoal goal, double mu)
+    {
+        ArrivalError(state.A, state.VA, state.B, state.VB, goal, mu, out var dr, out var dv);
+        return Residual(dr, dv);
+    }
+
+    private static void ArrivalError(double3 a, double3 va, double3 b, double3 vb, ArrivalGoal goal,
+        double mu, out double3 dr, out double3 dv)
+    {
+        dr = (a - b - goal.Offset(b, vb)) * SimulationUnits.MetersPerUnit;
+        dv = goal.Mode == ArrivalMode.Intercept ? double3.zero :
+            (va - vb - goal.OffsetVelocity(b, vb, mu)) * SimulationUnits.MetersPerUnit;
+    }
+
+    private static double[] Residual(double3 dr, double3 dv) =>
+        new[] { dr.x, dr.y, dr.z, dv.x * VelocityResidualScaleSeconds,
+            dv.y * VelocityResidualScaleSeconds, dv.z * VelocityResidualScaleSeconds };
+
     private static Trial ApplyResidualBias(Trial trial, double[] bias)
     {
         if (trial == null || bias == null)
@@ -256,7 +274,15 @@ public static partial class RendezvousPlanner
             for (int pass = 0; pass < 3; pass++)
             {
                 cancel.ThrowIfCancellationRequested();
-                var path = TrajectoryMatchedPredictor.PredictEncounterTimeline(a, b, candidate.End + 60, cancel, sequence: candidate.Burns);
+                double horizon = candidate.End + 60;
+                double clearance = settings.Goal.ClearanceMeters;
+                if (horizon > 3600 && clearance > .5 && WithinValidationTolerance(candidate, settings) &&
+                    TrajectoryMatchedPredictor.CrossesClearance(a, b, horizon, cancel, candidate.Burns, clearance))
+                {
+                    failure = "Candidate approach passes inside the target clearance zone.";
+                    break;
+                }
+                var path = TrajectoryMatchedPredictor.PredictEncounterTimeline(a, b, horizon, cancel, sequence: candidate.Burns);
                 if (!path.IsValid || !path.TrySample(candidate.End, out var arrival))
                 {
                     if (!double.IsFinite(bestError))
@@ -271,8 +297,7 @@ public static partial class RendezvousPlanner
                     break;
                 }
 
-                double3 dr = (arrival.A - arrival.B - settings.Goal.Offset(arrival.B, arrival.VB)) * 10000;
-                double3 dv = settings.Goal.Mode == ArrivalMode.Intercept ? double3.zero : (arrival.VA - arrival.VB - settings.Goal.OffsetVelocity(arrival.B, arrival.VB, b.Mu)) * 10000;
+                ArrivalError(arrival.A, arrival.VA, arrival.B, arrival.VB, settings.Goal, b.Mu, out var dr, out var dv);
                 double fullCost = math.lengthsq(dr) + math.lengthsq(dv) * VelocityResidualScaleSquared;
                 if (fullCost < bestError)
                 {
@@ -280,12 +305,16 @@ public static partial class RendezvousPlanner
                     failure = $"Closest checked arrival: {math.length(dr):F1} m and {math.length(dv):F3} m/s; " + $"requires <= {settings.Goal.PositionTolerance(settings.ValidationDistance):F0} m" + (settings.Goal.Mode == ArrivalMode.Intercept ? "." : $" and <= {settings.ValidationSpeed:F3} m/s.");
                 }
 
-                bool clearApproach = settings.Goal.ClearanceMeters <= 0 || path.TryGetClosest(0, out var closest, 0) && closest.DistanceMeters >= settings.Goal.ClearanceMeters && path.MaintainsClearance(settings.Goal.ClearanceMeters);
-                if (!clearApproach && math.length(dr) <= settings.Goal.PositionTolerance(settings.ValidationDistance) && math.length(dv) <= settings.ValidationSpeed)
-                    failure = "Candidate approach passes inside the target clearance zone.";
-                if (math.length(dr) <= settings.Goal.PositionTolerance(settings.ValidationDistance) && math.length(dv) <= settings.ValidationSpeed && clearApproach)
+                if (math.length(dr) <= settings.Goal.PositionTolerance(settings.ValidationDistance) &&
+                    math.length(dv) <= settings.ValidationSpeed)
                 {
-                    validated.Add(ValidatedResult(a, b, candidate, path, arrival, settings));
+                    // Endpoint correction has no clearance constraint. Replaying
+                    // this converged geometry cannot route it around the target.
+                    if (clearance > 0 && (!path.TryGetClosest(0, out var closest, 0) ||
+                        closest.DistanceMeters < clearance || !path.MaintainsClearance(clearance)))
+                        failure = "Candidate approach passes inside the target clearance zone.";
+                    else
+                        validated.Add(ValidatedResult(a, b, candidate, path, arrival, settings));
                     break;
                 }
 
@@ -295,15 +324,7 @@ public static partial class RendezvousPlanner
                 Trial coarse = evaluate(candidate.Parameters);
                 if (coarse == null)
                     break;
-                double[] bias =
-                {
-                    dr.x,
-                    dr.y,
-                    dr.z,
-                    dv.x * VelocityResidualScaleSeconds,
-                    dv.y * VelocityResidualScaleSeconds,
-                    dv.z * VelocityResidualScaleSeconds
-                };
+                double[] bias = Residual(dr, dv);
                 for (int i = 0; i < bias.Length; i++)
                     bias[i] -= coarse.Residual[i];
                 candidate = correct(candidate.Parameters, bias);
@@ -431,7 +452,13 @@ public static partial class RendezvousPlanner
         return true;
     }
 
-    private static bool Accept(Trial trial, Settings settings)
+    private static bool Accept(Trial trial, Settings settings) =>
+        WithinTolerance(trial, settings.Goal.PositionTolerance(settings.OptimizerDistance), settings.OptimizerSpeed);
+
+    private static bool WithinValidationTolerance(Trial trial, Settings settings) =>
+        WithinTolerance(trial, settings.Goal.PositionTolerance(settings.ValidationDistance), settings.ValidationSpeed);
+
+    private static bool WithinTolerance(Trial trial, double positionTolerance, double speedTolerance)
     {
         double distanceSq = 0, speedSq = 0;
         for (int i = 0; i < 3; i++)
@@ -440,20 +467,7 @@ public static partial class RendezvousPlanner
             speedSq += trial.Residual[i + 3] * trial.Residual[i + 3] / VelocityResidualScaleSquared;
         }
 
-        double positionTolerance = settings.Goal.PositionTolerance(settings.OptimizerDistance);
-        return RouteSatisfied(trial) && distanceSq <= positionTolerance * positionTolerance && speedSq <= settings.OptimizerSpeed * settings.OptimizerSpeed;
-    }
-
-    private static bool WithinValidationTolerance(Trial trial, Settings settings)
-    {
-        double distanceSq = 0, speedSq = 0;
-        for (int i = 0; i < 3; i++)
-        {
-            distanceSq += trial.Residual[i] * trial.Residual[i];
-            speedSq += trial.Residual[i + 3] * trial.Residual[i + 3] / VelocityResidualScaleSquared;
-        }
-
-        double positionTolerance = settings.Goal.PositionTolerance(settings.ValidationDistance);
-        return RouteSatisfied(trial) && distanceSq <= positionTolerance * positionTolerance && speedSq <= settings.ValidationSpeed * settings.ValidationSpeed;
+        return RouteSatisfied(trial) && distanceSq <= positionTolerance * positionTolerance &&
+               speedSq <= speedTolerance * speedTolerance;
     }
 }
