@@ -101,6 +101,11 @@ public static partial class RendezvousPlanner
             times.Add(seconds);
         }
 
+        bool fastest = timingPreference == TimingPreference.FastestArrival;
+        if (fastest)
+            foreach (double seconds in new[] { 600d, 900, 1200, 1800, 2400, 3600 })
+                AddTime(seconds);
+
         foreach (double scale in new[]
         {
             .35,
@@ -168,7 +173,7 @@ public static partial class RendezvousPlanner
             };
         }
 
-        double SeedScore(double[] seed) => seed == null ? double.PositiveInfinity : seed[seed.Length - 1] * 1e6 + VectorBudget(seed);
+        double SeedScore(double[] seed) => seed == null ? double.PositiveInfinity : seed[seed.Length - 1] * 1e6 + (fastest ? seed[7] : VectorBudget(seed));
         var transferSeeds = new List<double[]>();
         foreach (double departureTime in departureWindows)
             foreach (double flightTime in times)
@@ -333,9 +338,14 @@ public static partial class RendezvousPlanner
 
         // Reject candidates that cannot be represented by this engine before numerical work.
         seeds.RemoveAll(x => !BuildVectorBurns(x, engine, epoch, settings, out _, out _, out _, out _));
-        seeds.Sort((x, y) => (x[x.Length - 1] * 1e6 + VectorBudget(x)).CompareTo(y[y.Length - 1] * 1e6 + VectorBudget(y)));
+        if (fastest)
+            seeds.Sort((x, y) => ArrivalScore(x).CompareTo(ArrivalScore(y)));
+        else
+            seeds.Sort((x, y) => (x[x.Length - 1] * 1e6 + VectorBudget(x)).CompareTo(y[y.Length - 1] * 1e6 + VectorBudget(y)));
+        double ArrivalScore(double[] seed) => seed[seed.Length - 1] * 1e6 + seed[seed.Length - 2];
         if (seeds.Count == 0 && warmSeeds.Count == 0)
-            return Fail($"No feasible Lambert transfer fit the planning window and " + $"{settings.MaxBurnDeltaV:F0} m/s per-burn limit.");
+            return fastest ? Fail("No transfer fits this engine and burn window. Try more thrust.") :
+                Fail($"No feasible Lambert transfer fit the planning window and " + $"{settings.MaxBurnDeltaV:F0} m/s per-burn limit.");
         double3 RouteOffset(int route, int stage, int count, double3 position, double3 velocity)
         {
             double radius = Math.Max(settings.Goal.DistanceMeters * 2, settings.Goal.ContactDistanceMeters + 300);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Linq;
 using Unity.Mathematics;
 using Timeline = TrajectoryMatchedPredictor.EncounterTimeline;
 
@@ -241,6 +242,9 @@ public static partial class RendezvousPlanner
         // Start with each preference winner, then retain the closest endpoint
         // from each burn family. Agreement between preferences must not shrink
         // the recovery pool down to two nearly identical failed candidates.
+        if (preference == TimingPreference.FastestArrival)
+            Add(candidates.FindAll(t => WithinValidationTolerance(t, settings))
+                .OrderBy(t => t.End).FirstOrDefault());
         foreach (var ordering in orderings)
             Add(ordering[0]);
         // A cheap near miss can be repaired by flight-model recovery. Do not

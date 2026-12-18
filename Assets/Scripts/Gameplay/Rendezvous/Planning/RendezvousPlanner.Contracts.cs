@@ -10,7 +10,8 @@ public static partial class RendezvousPlanner
     {
         SaveFuel,
         Balanced,
-        StartSooner
+        StartSooner,
+        FastestArrival
     }
 
     public enum ArrivalMode

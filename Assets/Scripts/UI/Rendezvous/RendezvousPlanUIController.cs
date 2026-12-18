@@ -21,6 +21,8 @@ public sealed class RendezvousPlanUIController : IDisposable
     private Task<RendezvousPlanner.Result> task;
     private System.Diagnostics.Stopwatch planningClock;
     private RendezvousPlanner.Progress progress;
+    private const int Fastest = (int)RendezvousPlanner.TimingPreference.FastestArrival;
+    private bool fastestSearch;
     private RendezvousPlanner.Settings activePlannerSettings;
     private TMP_Dropdown arrivalModeDropdown, waypointDirectionDropdown;
     private TMP_InputField waypointDistanceInput;
@@ -65,7 +67,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         {
             refs.rendezvousTimingPreferenceDropdown.ClearOptions();
             refs.rendezvousTimingPreferenceDropdown.AddOptions(new System.Collections.Generic.List<string>
-                { "Save fuel", "Balanced", "Start sooner" });
+                { "Save fuel", "Balanced", "Start sooner", "What Budget?" });
             refs.rendezvousTimingPreferenceDropdown.SetValueWithoutNotify(0);
             refs.rendezvousTimingPreferenceDropdown.onValueChanged.AddListener(ChangeTimingPreference);
         }
@@ -291,7 +293,8 @@ public sealed class RendezvousPlanUIController : IDisposable
         int burnCount = countChoice == 0 ? 0 : countChoice + (SelectedArrivalMode == RendezvousPlanner.ArrivalMode.Intercept ? 0 : 1);
         int timingChoice = refs.rendezvousTimingPreferenceDropdown != null ?
             refs.rendezvousTimingPreferenceDropdown.value : 0;
-        var timingPreference = (RendezvousPlanner.TimingPreference)Math.Clamp(timingChoice, 0, 2);
+        var timingPreference = (RendezvousPlanner.TimingPreference)Math.Clamp(timingChoice, 0, Fastest);
+        fastestSearch = timingChoice == Fastest;
         var plannerSettings = refs.rendezvousPlannerSettings != null
             ? refs.rendezvousPlannerSettings.Snapshot() : RendezvousPlanner.Settings.Default;
         plannerSettings = plannerSettings.WithGoal(goal);
@@ -355,7 +358,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             candidate => age < candidate.Burns[0].Start - 5);
         if (available.Length == 0) return false;
         proposal = RendezvousPlanner.RankPlans(available,
-            (RendezvousPlanner.TimingPreference)Math.Clamp(preference, 0, 2), activePlannerSettings);
+            (RendezvousPlanner.TimingPreference)Math.Clamp(preference, 0, Fastest), activePlannerSettings);
         if (!ProposalCurrent()) return false;
         choices = proposal.Choices;
         PopulateChoices();
@@ -366,7 +369,9 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     private void ChangeTimingPreference(int preference)
     {
-        if (proposal != null && !RerankAvailablePlans(preference))
+        if (fastestSearch != (preference == Fastest) && proposal != null)
+            CancelDraft("Build a new plan for this priority.");
+        else if (proposal != null && !RerankAvailablePlans(preference))
             CancelDraft("Proposals expired or flight state changed; rebuild the plan.");
         Refresh();
     }
@@ -379,7 +384,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         for (int i = 0; i < choices.Length; i++)
         {
             var choice = choices[i];
-            string timing = choice == efficient ? "Save fuel" :
+            string timing = fastestSearch ? "Fastest arrival" : choice == efficient ? "Save fuel" :
                 UIHelpers.FormatCountdown(efficient.Burns[0].Start - choice.Burns[0].Start) + " earlier";
             labels.Add($"{timing} | {choice.DeltaV:F1} m/s | {choice.Burns.Length} burns");
         }
@@ -554,12 +559,14 @@ public sealed class RendezvousPlanUIController : IDisposable
                 : ""));
         int preference = refs.rendezvousTimingPreferenceDropdown != null ?
             refs.rendezvousTimingPreferenceDropdown.value : 0;
-        sb.AppendLine("Priority: " + (preference == 2 ? "Start sooner" :
+        sb.AppendLine("Priority: " + (preference == Fastest ? "What Budget?" : preference == 2 ? "Start sooner" :
             preference == 1 ? "Balanced" : "Save fuel") +
             " | Transfer: " + UIHelpers.FormatCountdown(
                 proposal.ArrivalSeconds - proposal.Burns[0].Start));
         var efficient = proposal.Candidates[0];
-        if (proposal != efficient)
+        if (fastestSearch)
+            sb.AppendLine("Earliest validated arrival. No delta-v budget.");
+        else if (proposal != efficient)
         {
             double lead = efficient.Burns[0].Start - proposal.Burns[0].Start;
             string extra = controlled.UnlimitedPropellant

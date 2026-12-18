@@ -129,12 +129,15 @@ public class RendezvousPlanner_EditModeTests
         var detour = Plan(101, 60);
         detour.ArrivalSeconds = efficient.ArrivalSeconds + 3600;
         var pool = new[] { detour, sooner, efficient, balanced };
-        var expected = new[] { efficient, balanced, sooner };
+        var expected = new[] { efficient, balanced, sooner, sooner };
         foreach (RendezvousPlanner.TimingPreference mode in Enum.GetValues(typeof(RendezvousPlanner.TimingPreference)))
         {
             var winner = RendezvousPlanner.RankPlans(pool, mode, null);
             Assert.AreSame(expected[(int)mode], winner);
-            CollectionAssert.Contains(winner.Choices, efficient);
+            if (mode == RendezvousPlanner.TimingPreference.FastestArrival)
+                CollectionAssert.AreEqual(new[] { sooner }, winner.Choices);
+            else
+                CollectionAssert.Contains(winner.Choices, efficient);
             CollectionAssert.DoesNotContain(winner.Choices, detour);
             CollectionAssert.AreEquivalent(pool, winner.Candidates);
             pool = (RendezvousPlanner.Result[])winner.Candidates.Clone();
@@ -156,6 +159,31 @@ public class RendezvousPlanner_EditModeTests
         Assert.GreaterOrEqual(settings.ValidationDistance, settings.OptimizerDistance);
         Assert.GreaterOrEqual(settings.ValidationSpeed, settings.OptimizerSpeed);
         Assert.AreEqual(defaults.Goal.Mode, settings.Goal.Mode);
+    }
+
+    [Test]
+    public void Fastest_arrival_requires_unlimited_fuel_and_can_exceed_the_normal_budget()
+    {
+        const double mu = PhysicsConstants.EarthMuMeters / 1e12;
+        var a = new TrajectoryMatchedPredictionWorkItem(new double3(700, 0, 0),
+            new double3(0, 1.18 * Math.Sqrt(mu / 700), 0), 1000, 0, 0, mu, 1, .02f, 2);
+        var b = CircularOrbit(678, .5, 1.4);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
+        var settings = RendezvousPlanner.Settings.Default.WithGoal(goal);
+        RendezvousPlanner.Result Solve(bool finite) => RendezvousPlanner.Solve(a, b,
+            new RendezvousPlanner.Propulsion(50000, 600, 400, 350, finite), default,
+            timingPreference: RendezvousPlanner.TimingPreference.FastestArrival, settings: settings);
+
+        Assert.IsFalse(Solve(true).Success);
+        var plan = Solve(false);
+        Assert.IsTrue(plan.Success, plan.Message);
+        Assert.Greater(plan.DeltaV, settings.MaxVectorDeltaV);
+        Assert.IsTrue(plan.Prediction.MaintainsClearance(goal.ClearanceMeters));
+        Assert.IsTrue(TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b,
+            plan.ArrivalSeconds, default, out var end, plan.Burns));
+        Assert.IsTrue(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, mu,
+            settings.ValidationDistance, settings.ValidationSpeed));
     }
 
     [TestCase(700, .05, 0, 60)]
@@ -183,15 +211,16 @@ public class RendezvousPlanner_EditModeTests
             plan.ArrivalSeconds, default, out var end, plan.Burns));
         Assert.IsTrue(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, mu,
             settings.ValidationDistance, settings.ValidationSpeed));
+    }
 
-        static TrajectoryMatchedPredictionWorkItem CircularOrbit(double r, double angle, double inclination)
-        {
-            double3 tangent = new double3(0, Math.Cos(inclination), Math.Sin(inclination));
-            double3 radial = new double3(1, 0, 0);
-            double c = Math.Cos(angle), s = Math.Sin(angle);
-            return new TrajectoryMatchedPredictionWorkItem((radial * c + tangent * s) * r,
-                (tangent * c - radial * s) * Math.Sqrt(mu / r), 1000, 0, 0, mu, 1, .02f, 2);
-        }
+    private static TrajectoryMatchedPredictionWorkItem CircularOrbit(double r, double angle, double inclination)
+    {
+        const double mu = PhysicsConstants.EarthMuMeters / 1e12;
+        double3 tangent = new double3(0, Math.Cos(inclination), Math.Sin(inclination));
+        double3 radial = new double3(1, 0, 0);
+        double c = Math.Cos(angle), s = Math.Sin(angle);
+        return new TrajectoryMatchedPredictionWorkItem((radial * c + tangent * s) * r,
+            (tangent * c - radial * s) * Math.Sqrt(mu / r), 1000, 0, 0, mu, 1, .02f, 2);
     }
 
     private static RendezvousPlanner.Result Plan(double deltaV, double start) =>

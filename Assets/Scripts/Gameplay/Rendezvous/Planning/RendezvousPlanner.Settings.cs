@@ -37,6 +37,12 @@ public static partial class RendezvousPlanner
             Goal = goal;
         }
 
+        // Burn duration and thrust still bound the deliverable impulse.
+        public Settings WithoutFuelBudget() => new Settings(MinHorizon, MaxHorizon, ScalarCandidates,
+            VectorCandidates, ExplicitVectorCandidates, ScalarIterations, VectorIterations, FuelIterations,
+            BalancedWaitCost, StartSoonerWaitCost, double.MaxValue, double.MaxValue, MaxBurnDuration,
+            OptimizerDistance, OptimizerSpeed, ValidationDistance, ValidationSpeed, Goal);
+
         public Settings WithGoal(ArrivalGoal goal) => new Settings(MinHorizon, MaxHorizon, ScalarCandidates, VectorCandidates, ExplicitVectorCandidates, ScalarIterations, VectorIterations, FuelIterations, BalancedWaitCost, StartSoonerWaitCost, MaxBurnDeltaV, MaxVectorDeltaV, MaxBurnDuration, OptimizerDistance, OptimizerSpeed, ValidationDistance, ValidationSpeed, goal);
     }
 }

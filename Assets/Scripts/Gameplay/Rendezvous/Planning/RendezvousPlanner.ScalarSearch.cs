@@ -37,6 +37,12 @@ public static partial class RendezvousPlanner
         if (burnCount != 0 && (burnCount < (settings.Goal.Mode == ArrivalMode.Intercept ? 1 : 2) || burnCount > 4))
             return Fail("Choose Auto or a supported burn count.");
         double planningHorizon = Math.Min(settings.MaxHorizon, Math.Max(settings.MinHorizon, 2 * Math.Max(ta, tb)));
+        if (timingPreference == TimingPreference.FastestArrival)
+        {
+            if (engine.Finite) return Fail("What Budget? requires unlimited fuel.");
+            return SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress,
+                burnCount, timingPreference, settings.WithoutFuelBudget());
+        }
         // Radius ratio alone does not make a transfer a 3D problem. Circular,
         // coplanar LEO/GEO-style rendezvous are exactly the cases for which the
         // analytic Hohmann/phasing seeds below are strongest. Sending them to

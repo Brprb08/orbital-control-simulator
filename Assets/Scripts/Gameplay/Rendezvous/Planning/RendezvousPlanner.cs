@@ -34,6 +34,14 @@ public static partial class RendezvousPlanner
         // Stable tie breaks keep equal scores independent of the previous UI selection.
         var byFuel = candidates.OrderBy(p => p.DeltaV).ThenBy(p => p.Burns[0].Start)
             .ThenBy(p => p.ArrivalSeconds).ThenBy(p => p.Burns.Length).ToArray();
+        if (preference == TimingPreference.FastestArrival)
+        {
+            var fastest = byFuel.OrderBy(p => p.ArrivalSeconds).First();
+            fastest.Candidates = byFuel;
+            fastest.Choices = new[] { fastest };
+            fastest.Message = "Earliest validated arrival. Unlimited fuel required.";
+            return fastest;
+        }
         var efficient = byFuel[0];
         double start = efficient.Burns[0].Start;
         double premium = preference == TimingPreference.Balanced
