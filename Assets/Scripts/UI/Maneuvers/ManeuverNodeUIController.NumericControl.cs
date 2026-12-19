@@ -65,7 +65,7 @@ public partial class ManeuverNodeUIController
                 slider.wholeNumbers = false;
                 slider.minValue = min;
                 slider.maxValue = max;
-                slider.onValueChanged.RemoveAllListeners();
+                slider.onValueChanged.RemoveListener(OnSliderChanged);
                 slider.SetValueWithoutNotify(Mathf.Clamp(value, min, max));
                 slider.onValueChanged.AddListener(OnSliderChanged);
             }
@@ -110,7 +110,7 @@ public partial class ManeuverNodeUIController
             if (slider != null)
             {
                 slider.interactable = false;
-                slider.onValueChanged.RemoveAllListeners();
+                slider.onValueChanged.RemoveListener(OnSliderChanged);
             }
 
             if (input != null)

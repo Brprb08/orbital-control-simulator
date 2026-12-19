@@ -162,6 +162,17 @@ public class RendezvousPlanner_EditModeTests
     }
 
     [Test]
+    public void What_budget_spends_extra_delta_v_only_for_meaningful_time_savings()
+    {
+        var expensive = Plan(22000, 120);
+        var close = Plan(12000, 150);
+        var late = Plan(12000, 5400);
+        const RendezvousPlanner.TimingPreference mode = RendezvousPlanner.TimingPreference.FastestArrival;
+        Assert.AreSame(close, RendezvousPlanner.RankPlans(new[] { expensive, close }, mode, null));
+        Assert.AreSame(expensive, RendezvousPlanner.RankPlans(new[] { late, expensive }, mode, null));
+    }
+
+    [Test]
     public void Fastest_arrival_requires_unlimited_fuel_and_can_exceed_the_normal_budget()
     {
         const double mu = PhysicsConstants.EarthMuMeters / 1e12;

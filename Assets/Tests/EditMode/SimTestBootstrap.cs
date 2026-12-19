@@ -159,27 +159,6 @@ public static class SimTestBootstrap
         );
     }
 
-    public static T GetUiMember<T>(UIReferences refs, string memberName) where T : class
-    {
-        if (refs == null) return null;
-
-        const BindingFlags flags =
-            BindingFlags.Instance |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly;
-
-        var field = typeof(UIReferences).GetField(memberName, flags);
-        if (field != null)
-            return field.GetValue(refs) as T;
-
-        var prop = typeof(UIReferences).GetProperty(memberName, flags);
-        if (prop != null && prop.GetIndexParameters().Length == 0)
-            return prop.GetValue(refs) as T;
-
-        return null;
-    }
-
     private static UIReferences CreateUiReferences(Transform parent, bool withTMP)
     {
         var go = new GameObject("UIReferences");
@@ -187,30 +166,14 @@ public static class SimTestBootstrap
 
         var refs = go.AddComponent<UIReferences>();
 
-        const BindingFlags flags =
-            BindingFlags.Instance |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly;
-
-        foreach (var field in typeof(UIReferences).GetFields(flags))
+        foreach (var group in typeof(UIReferences).GetFields(BindingFlags.Instance | BindingFlags.Public))
         {
-            if (field.IsInitOnly) continue;
-            if (field.Name.Contains("k__BackingField")) continue;
-
-            var value = CreateValueForType(field.FieldType, parent, field.Name, withTMP);
-            if (value != null && field.FieldType.IsAssignableFrom(value.GetType()))
-                field.SetValue(refs, value);
-        }
-
-        foreach (var prop in typeof(UIReferences).GetProperties(flags))
-        {
-            if (!prop.CanWrite) continue;
-            if (prop.GetIndexParameters().Length > 0) continue;
-
-            var value = CreateValueForType(prop.PropertyType, parent, prop.Name, withTMP);
-            if (value != null && prop.PropertyType.IsAssignableFrom(value.GetType()))
-                prop.SetValue(refs, value);
+            var controls = group.GetValue(refs);
+            foreach (var field in group.FieldType.GetFields())
+            {
+                var value = CreateValueForType(field.FieldType, parent, field.Name, withTMP);
+                if (value != null) field.SetValue(controls, value);
+            }
         }
 
         return refs;
@@ -565,18 +528,9 @@ public sealed class SimTestRig : IDisposable
 
     public void Dispose()
     {
-        // ScriptableObjects do not belong to the GameObject hierarchy.
-        var generatedAssets = new HashSet<ScriptableObject>();
-        if (UIRefs != null)
-        {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            foreach (var field in typeof(UIReferences).GetFields(flags))
-                if (field.GetValue(UIRefs) is ScriptableObject asset)
-                    generatedAssets.Add(asset);
-        }
+        if (UIRefs != null && UIRefs.rendezvous.rendezvousPlannerSettings != null)
+            UnityEngine.Object.DestroyImmediate(UIRefs.rendezvous.rendezvousPlannerSettings);
         if (Root != null)
             UnityEngine.Object.DestroyImmediate(Root);
-        foreach (var asset in generatedAssets)
-            if (asset != null) UnityEngine.Object.DestroyImmediate(asset);
     }
 }

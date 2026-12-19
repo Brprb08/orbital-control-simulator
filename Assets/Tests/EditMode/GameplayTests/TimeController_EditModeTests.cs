@@ -117,7 +117,7 @@ public class TimeController_EditModeTests
     {
         rig = SimTestBootstrap.CreateWithUI(750);
         controller.Initialize(rig.Ctx);
-        var slider = rig.UIRefs.timeSlider;
+        var slider = rig.UIRefs.timeControls.timeSlider;
 
         Assert.AreEqual(100f, slider.maxValue);
         controller.SetTimeScale(250f);

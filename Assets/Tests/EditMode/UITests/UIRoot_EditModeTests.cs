@@ -19,6 +19,16 @@ public class UIRoot_EditModeTests
         rig = null;
     }
 
+    [Test]
+    public void Flight_disposes_after_rendezvous_dropdown_is_destroyed()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        rig.UIRefs.rendezvous.rendezvousPanelButton.onClick.Invoke();
+        Object.DestroyImmediate(rig.UIRefs.rendezvous.rendezvousTargetDropdown.gameObject);
+        Assert.DoesNotThrow(rig.UI.FlightUI.Dispose);
+    }
+
     [UnityTest]
     public IEnumerator Initialize_builds_all_UI_facades()
     {
@@ -44,8 +54,8 @@ public class UIRoot_EditModeTests
         rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
         yield return null;
 
-        var freeCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "freeCamButton");
-        var trackCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "trackCamButton");
+        var freeCamButton = rig.UIRefs.navigation.freeCamButton;
+        var trackCamButton = rig.UIRefs.navigation.trackCamButton;
 
         Assert.NotNull(freeCamButton, "UIReferences.freeCamButton was not created.");
         Assert.NotNull(trackCamButton, "UIReferences.trackCamButton was not created.");
@@ -69,8 +79,8 @@ public class UIRoot_EditModeTests
     {
         rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
 
-        var placementModeButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "placementModeButton");
-        var randomSatelliteButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "randomSatelliteButton");
+        var placementModeButton = rig.UIRefs.placement.placementModeButton;
+        var randomSatelliteButton = rig.UIRefs.placement.randomSatelliteButton;
 
         Assert.NotNull(placementModeButton, "UIReferences.placementModeButton was not created.");
         Assert.NotNull(randomSatelliteButton, "UIReferences.randomSatelliteButton was not created.");
@@ -91,7 +101,7 @@ public class UIRoot_EditModeTests
     {
         rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
 
-        var trackCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "trackCamButton");
+        var trackCamButton = rig.UIRefs.navigation.trackCamButton;
         Assert.NotNull(trackCamButton, "UIReferences.trackCamButton was not created.");
 
         rig.UI.SetTrackCamButtonInteractable(false);
@@ -128,8 +138,8 @@ public class UIRoot_EditModeTests
         rig.UI.RefreshAllUi();
         yield return null;
 
-        var freeCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "freeCamButton");
-        var trackCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "trackCamButton");
+        var freeCamButton = rig.UIRefs.navigation.freeCamButton;
+        var trackCamButton = rig.UIRefs.navigation.trackCamButton;
 
         Assert.NotNull(freeCamButton);
         Assert.NotNull(trackCamButton);
@@ -146,7 +156,7 @@ public class UIRoot_EditModeTests
         rig.Controller.BreakToFreeCam();
         yield return null;
 
-        var timeControlsPanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "timeControlsPanel");
+        var timeControlsPanel = rig.UIRefs.timeControls.timeControlsPanel;
         Assert.NotNull(timeControlsPanel);
         Assert.IsTrue(timeControlsPanel.activeSelf);
     }
@@ -170,15 +180,15 @@ public class UIRoot_EditModeTests
 
         rig.UI.RefreshAllUi();
 
-        var earthButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "earthView");
-        var apogeePerigeePanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "apogeePerigeePanel");
-        var toggleOptionsPanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "toggleOptionsPanel");
-        var objectPlacementPanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "objectPlacementPanel");
-        var placementSelectPanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "placementSelectPanel");
-        var freeCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "freeCamButton");
-        var trackCamButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "trackCamButton");
-        var removeSatelliteButton = SimTestBootstrap.GetUiMember<Button>(rig.UIRefs, "removeSatellite");
-        var confirmRemoveSatPanel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, "confirmRemoveSatPanel");
+        var earthButton = rig.UIRefs.navigation.earthView;
+        var apogeePerigeePanel = rig.UIRefs.trajectory.apogeePerigeePanel;
+        var toggleOptionsPanel = rig.UIRefs.trajectory.toggleOptionsPanel;
+        var objectPlacementPanel = rig.UIRefs.placement.objectPlacementPanel;
+        var placementSelectPanel = rig.UIRefs.placement.placementSelectPanel;
+        var freeCamButton = rig.UIRefs.navigation.freeCamButton;
+        var trackCamButton = rig.UIRefs.navigation.trackCamButton;
+        var removeSatelliteButton = rig.UIRefs.navigation.removeSatellite;
+        var confirmRemoveSatPanel = rig.UIRefs.navigation.confirmRemoveSatPanel;
 
         Assert.NotNull(earthButton);
         Assert.NotNull(apogeePerigeePanel);
@@ -223,21 +233,21 @@ public class UIRoot_EditModeTests
 
         rig.UI.SetGameplayUiVisibleForPause(false);
 
-        AssertPanelInactive("thrustButtons");
-        AssertPanelInactive("maneuverNodePanel");
-        AssertPanelInactive("burnControlsPanel");
-        AssertPanelInactive("attitudeControlPanel");
-        AssertPanelInactive("toggleOptionsPanel");
-        AssertPanelInactive("dropdown");
+        Assert.IsFalse(rig.UIRefs.flight.thrustButtons.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.maneuverNodePanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.attitudeControlPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.trajectory.toggleOptionsPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.dropdown.activeSelf);
 
-        AssertPanelInactive("objectPlacementPanel");
-        AssertPanelInactive("placeTLEPanel");
-        AssertPanelInactive("placeKeplerPanel");
-        AssertPanelInactive("placementSelectPanel");
-        AssertPanelInactive("randomPlacementPanel");
+        Assert.IsFalse(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.placement.placeTLEPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.placement.placeKeplerPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.placement.placementSelectPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.placement.randomPlacementPanel.activeSelf);
 
-        AssertPanelInactive("cameraControls");
-        AssertPanelInactive("confirmRemoveSatPanel");
+        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.confirmRemoveSatPanel.activeSelf);
     }
 
     [Test]
@@ -246,28 +256,28 @@ public class UIRoot_EditModeTests
         rig = SimTestBootstrap.CreateWithUI();
         var ui = rig.UIRefs;
         rig.Controller.TrackBody(rig.Satellites[0]);
-        ui.enginePanelButton.onClick.Invoke();
-        Assert.IsTrue(ui.enginePanel.activeSelf);
-        ui.rendezvousPanelButton.onClick.Invoke();
-        Assert.IsTrue(ui.rendezvousPanel.activeSelf);
-        Assert.IsTrue(ui.dropdown.activeSelf && ui.earthView.gameObject.activeSelf);
-        Assert.IsFalse(ui.trackedSatellites.gameObject.activeSelf);
-        AssertPanelInactive("cameraControls");
-        AssertPanelInactive("enginePanel");
-        AssertPanelInactive("burnControlsPanel");
+        ui.engine.enginePanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.engine.enginePanel.activeSelf);
+        ui.rendezvous.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.rendezvous.rendezvousPanel.activeSelf);
+        Assert.IsTrue(ui.navigation.dropdown.activeSelf && ui.navigation.earthView.gameObject.activeSelf);
+        Assert.IsFalse(ui.navigation.trackedSatellites.gameObject.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
+        Assert.IsFalse(rig.UIRefs.engine.enginePanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
 
         rig.UI.SetGameplayUiVisibleForPause(false);
         rig.UI.RefreshAllUi();
-        AssertPanelInactive("rendezvousPanel");
-        AssertPanelInactive("dropdown");
-        AssertPanelInactive("cameraControls");
+        Assert.IsFalse(rig.UIRefs.rendezvous.rendezvousPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.dropdown.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
         rig.UI.SetGameplayUiVisibleForPause(true);
-        Assert.IsTrue(ui.rendezvousPanel.activeSelf);
-        AssertPanelInactive("burnControlsPanel");
-        ui.rendezvousPanelButton.onClick.Invoke();
-        Assert.IsTrue(ui.cameraControls.activeSelf && ui.burnControlsPanel.activeSelf);
-        Assert.IsTrue(ui.trackedSatellites.gameObject.activeSelf);
-        Assert.IsTrue(ui.enginePanelButton.gameObject.activeSelf);
+        Assert.IsTrue(ui.rendezvous.rendezvousPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
+        ui.rendezvous.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.navigation.cameraControls.activeSelf && ui.flight.burnControlsPanel.activeSelf);
+        Assert.IsTrue(ui.navigation.trackedSatellites.gameObject.activeSelf);
+        Assert.IsTrue(ui.engine.enginePanelButton.gameObject.activeSelf);
     }
 
     [Test]
@@ -276,14 +286,14 @@ public class UIRoot_EditModeTests
         rig = SimTestBootstrap.CreateWithUI();
         rig.Controller.BreakToFreeCam();
         var ui = rig.UIRefs;
-        ui.nameInputField.SetTextWithoutNotify("Test satellite");
+        ui.placement.nameInputField.SetTextWithoutNotify("Test satellite");
         rig.UI.SetGameplayUiVisibleForPause(false);
         rig.UI.RefreshAllUi();
-        AssertPanelInactive("objectPlacementPanel");
-        AssertPanelInactive("placementSelectPanel");
+        Assert.IsFalse(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.placement.placementSelectPanel.activeSelf);
         rig.UI.SetGameplayUiVisibleForPause(true);
-        Assert.IsTrue(ui.objectPlacementPanel.activeSelf);
-        Assert.AreEqual("Test satellite", ui.nameInputField.text);
+        Assert.IsTrue(ui.placement.objectPlacementPanel.activeSelf);
+        Assert.AreEqual("Test satellite", ui.placement.nameInputField.text);
     }
 
     [Test]
@@ -292,26 +302,19 @@ public class UIRoot_EditModeTests
         rig = SimTestBootstrap.CreateWithUI();
         var ui = rig.UIRefs;
         rig.Controller.TrackBody(rig.Satellites[0]);
-        ui.burnControlButton.onClick.Invoke();
-        Assert.IsTrue(ui.maneuverNodePanel.activeSelf);
-        ui.rendezvousPanelButton.onClick.Invoke();
+        ui.flight.burnControlButton.onClick.Invoke();
+        Assert.IsTrue(ui.flight.maneuverNodePanel.activeSelf);
+        ui.rendezvous.rendezvousPanelButton.onClick.Invoke();
         rig.Controller.SwitchToEarthCam();
         rig.UI.RefreshAllUi();
-        AssertPanelInactive("maneuverNodePanel");
-        AssertPanelInactive("thrustButtons");
-        Assert.IsTrue(ui.earthView.gameObject.activeSelf);
-        ui.rendezvousPanelButton.onClick.Invoke();
-        Assert.IsTrue(ui.maneuverNodePanel.activeSelf);
-        AssertPanelInactive("thrustButtons");
+        Assert.IsFalse(rig.UIRefs.flight.maneuverNodePanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.thrustButtons.activeSelf);
+        Assert.IsTrue(ui.navigation.earthView.gameObject.activeSelf);
+        ui.rendezvous.rendezvousPanelButton.onClick.Invoke();
+        Assert.IsTrue(ui.flight.maneuverNodePanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.flight.thrustButtons.activeSelf);
         rig.Controller.BreakToFreeCam();
-        AssertPanelInactive("maneuverNodePanel");
-        Assert.IsTrue(ui.placementSelectPanel.activeSelf);
-    }
-
-    private void AssertPanelInactive(string memberName)
-    {
-        var panel = SimTestBootstrap.GetUiMember<GameObject>(rig.UIRefs, memberName);
-        Assert.NotNull(panel, $"UIReferences.{memberName} was not created.");
-        Assert.IsFalse(panel.activeSelf, $"{memberName} should be inactive.");
+        Assert.IsFalse(rig.UIRefs.flight.maneuverNodePanel.activeSelf);
+        Assert.IsTrue(ui.placement.placementSelectPanel.activeSelf);
     }
 }

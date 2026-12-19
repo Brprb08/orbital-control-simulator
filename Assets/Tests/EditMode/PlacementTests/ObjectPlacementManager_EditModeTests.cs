@@ -140,59 +140,59 @@ public class ObjectPlacementManager_EditModeTests
 
         yield return null; // let EventSystem.current initialize
 
-        rig.UIRefs.nameInputField.text = "Sat";
-        rig.UIRefs.massInputField.text = "5000";
-        rig.UIRefs.radiusInputField.text = "1,1,1";
-        rig.UIRefs.positionInputField.text = "700,0,0";
+        rig.UIRefs.placement.nameInputField.text = "Sat";
+        rig.UIRefs.placement.massInputField.text = "5000";
+        rig.UIRefs.placement.radiusInputField.text = "1,1,1";
+        rig.UIRefs.placement.positionInputField.text = "700,0,0";
 
-        rig.UIRefs.kepNameInputField.text = "KSat";
-        rig.UIRefs.kepMassInputField.text = "5000";
+        rig.UIRefs.placement.kepNameInputField.text = "KSat";
+        rig.UIRefs.placement.kepMassInputField.text = "5000";
 
-        rig.UIRefs.tleNameInputField.text = "TSat";
-        rig.UIRefs.tleMassInputField.text = "5000";
-        rig.UIRefs.tleLine1InputField.text = "L1";
-        rig.UIRefs.tleLine2InputField.text = "L2";
+        rig.UIRefs.placement.tleNameInputField.text = "TSat";
+        rig.UIRefs.placement.tleMassInputField.text = "5000";
+        rig.UIRefs.placement.tleLine1InputField.text = "L1";
+        rig.UIRefs.placement.tleLine2InputField.text = "L2";
 
-        rig.UIRefs.constellationNamePrefixInputField.text = "Const";
-        rig.UIRefs.constellationMassInputField.text = "5000";
-        rig.UIRefs.constellationSemiMajorAxisInputField.text = "7000000";
-        rig.UIRefs.constellationEccInputField.text = "0";
-        rig.UIRefs.constellationIncDegInputField.text = "53";
-        rig.UIRefs.constellationArgPDegInputField.text = "0";
-        rig.UIRefs.constellationRAANStartDegInputField.text = "0";
-        rig.UIRefs.constellationRAANSpreadDegInputField.text = "360";
-        rig.UIRefs.constellationPlanesInputField.text = "3";
-        rig.UIRefs.constellationSatellitesPerPlaneInputField.text = "4";
-        rig.UIRefs.constellationWalkerPhaseInputField.text = "1";
-        rig.UIRefs.constellationTrueAnomalyOffsetDegInputField.text = "0";
+        rig.UIRefs.placement.constellationNamePrefixInputField.text = "Const";
+        rig.UIRefs.placement.constellationMassInputField.text = "5000";
+        rig.UIRefs.placement.constellationSemiMajorAxisInputField.text = "7000000";
+        rig.UIRefs.placement.constellationEccInputField.text = "0";
+        rig.UIRefs.placement.constellationIncDegInputField.text = "53";
+        rig.UIRefs.placement.constellationArgPDegInputField.text = "0";
+        rig.UIRefs.placement.constellationRAANStartDegInputField.text = "0";
+        rig.UIRefs.placement.constellationRAANSpreadDegInputField.text = "360";
+        rig.UIRefs.placement.constellationPlanesInputField.text = "3";
+        rig.UIRefs.placement.constellationSatellitesPerPlaneInputField.text = "4";
+        rig.UIRefs.placement.constellationWalkerPhaseInputField.text = "1";
+        rig.UIRefs.placement.constellationTrueAnomalyOffsetDegInputField.text = "0";
 
         mgr.ClearAllFields();
 
-        Assert.AreEqual("", rig.UIRefs.nameInputField.text);
-        Assert.AreEqual("", rig.UIRefs.massInputField.text);
-        Assert.AreEqual("", rig.UIRefs.radiusInputField.text);
-        Assert.AreEqual("", rig.UIRefs.positionInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.nameInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.massInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.radiusInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.positionInputField.text);
 
-        Assert.AreEqual("", rig.UIRefs.kepNameInputField.text);
-        Assert.AreEqual("", rig.UIRefs.kepMassInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.kepNameInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.kepMassInputField.text);
 
-        Assert.AreEqual("", rig.UIRefs.tleNameInputField.text);
-        Assert.AreEqual("", rig.UIRefs.tleMassInputField.text);
-        Assert.AreEqual("", rig.UIRefs.tleLine1InputField.text);
-        Assert.AreEqual("", rig.UIRefs.tleLine2InputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.tleNameInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.tleMassInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.tleLine1InputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.tleLine2InputField.text);
 
-        Assert.AreEqual("", rig.UIRefs.constellationNamePrefixInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationMassInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationSemiMajorAxisInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationEccInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationIncDegInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationArgPDegInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationRAANStartDegInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationRAANSpreadDegInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationPlanesInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationSatellitesPerPlaneInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationWalkerPhaseInputField.text);
-        Assert.AreEqual("", rig.UIRefs.constellationTrueAnomalyOffsetDegInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationNamePrefixInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationMassInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationSemiMajorAxisInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationEccInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationIncDegInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationArgPDegInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationRAANStartDegInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationRAANSpreadDegInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationPlanesInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationSatellitesPerPlaneInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationWalkerPhaseInputField.text);
+        Assert.AreEqual("", rig.UIRefs.placement.constellationTrueAnomalyOffsetDegInputField.text);
     }
 
     [Test]
@@ -206,7 +206,7 @@ public class ObjectPlacementManager_EditModeTests
         pending.Set(placed);
         SetPrivateField(mgr, "_pendingPlacement", pending);
 
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
         feedback.text = "hello";
 
         mgr.CancelPlacement();
@@ -226,7 +226,7 @@ public class ObjectPlacementManager_EditModeTests
         pending.Set(placed);
         SetPrivateField(mgr, "_pendingPlacement", pending);
 
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
         feedback.text = "pending";
 
         mgr.ClearPendingPlacement();
@@ -241,7 +241,7 @@ public class ObjectPlacementManager_EditModeTests
         BuildManager();
 
         rig.Controller.ReturnToTracking(); // should be Track
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
 
         mgr.StartPlacement();
 
@@ -260,7 +260,7 @@ public class ObjectPlacementManager_EditModeTests
         pending.Set(placed);
         SetPrivateField(mgr, "_pendingPlacement", pending);
 
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
         mgr.StartPlacement();
 
         Assert.That(feedback.text, Does.Contain("Finish setting velocity"));
@@ -274,7 +274,7 @@ public class ObjectPlacementManager_EditModeTests
         InvokePrivate(mgr, "OnPositionInputChanged", "not-a-vector");
 
         var ghost = GetPrivateField<GameObject>(mgr, "_ghostInstance");
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
 
         Assert.IsFalse(ghost.activeSelf);
         Assert.That(feedback.text, Does.Contain("Invalid Position"));
@@ -288,7 +288,7 @@ public class ObjectPlacementManager_EditModeTests
         InvokePrivate(mgr, "OnPositionInputChanged", "100,0,0"); // below 638
 
         var ghost = GetPrivateField<GameObject>(mgr, "_ghostInstance");
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
 
         Assert.IsFalse(ghost.activeSelf);
         Assert.That(feedback.text, Does.Contain("Position magnitude must be between"));
@@ -302,7 +302,7 @@ public class ObjectPlacementManager_EditModeTests
         InvokePrivate(mgr, "OnPositionInputChanged", "700,0,0");
 
         var ghost = GetPrivateField<GameObject>(mgr, "_ghostInstance");
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
         var ghostPlaced = GetPrivateField<bool>(mgr, "_ghostObjectPlaced");
 
         Assert.IsTrue(ghost.activeSelf);
@@ -320,7 +320,7 @@ public class ObjectPlacementManager_EditModeTests
         InvokePrivate(mgr, "OnPositionInputChanged", "");
 
         var ghost = GetPrivateField<GameObject>(mgr, "_ghostInstance");
-        var feedback = rig.UIRefs.feedbackText;
+        var feedback = rig.UIRefs.placement.feedbackText;
 
         Assert.IsFalse(ghost.activeSelf);
         Assert.AreEqual("", feedback.text);

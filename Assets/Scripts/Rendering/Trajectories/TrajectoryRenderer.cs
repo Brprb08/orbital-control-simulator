@@ -303,9 +303,13 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearPreManeuverOrbit()
     {
-        ClearPreManeuverSnapshot();
         ClearBurnTrace();
+        ClearReferenceOrbit();
+    }
 
+    private void ClearReferenceOrbit()
+    {
+        ClearPreManeuverSnapshot();
         if (referenceOrbitBody != null)
         {
 #if UNITY_EDITOR
@@ -749,6 +753,10 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void HandleThrustStopped(bool nodeBurn)
     {
+        // Only retain a completed trace alongside its removable reference orbit.
+        if (!HasPreManeuverSnapshot)
+            ClearBurnTrace();
+
         InvalidatePredictionWork();
         ResetContinuousRefreshState();
 
@@ -1088,7 +1096,9 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void OnClearPreManeuverClicked()
     {
-        ClearPreManeuverOrbit();
+        ClearReferenceOrbit();
+        if (!isThrusting)
+            ClearBurnTrace();
         SetPreManeuverButtonVisible(false);
     }
 

@@ -3,11 +3,11 @@ using TMPro;
 
 public class TrajectoryUI
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Trajectory refs;
 
     public event Action ClearPreManeuverClicked;
 
-    public TrajectoryUI(UIReferences refs)
+    public TrajectoryUI(UIReferences.Trajectory refs)
     {
         this.refs = refs;
     }

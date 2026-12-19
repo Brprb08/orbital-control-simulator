@@ -384,7 +384,7 @@ public class ThrustController : MonoBehaviour
         if (showNodeFeedback)
             ctx?.ManeuverNodeManager?.uiController?.ShowThrustTimeScaleLimitFeedback(message);
 
-        var feedbackText = ctx?.UIRoot?.References?.feedbackText;
+        var feedbackText = ctx?.UIRoot?.References?.placement.feedbackText;
         if (feedbackText != null)
         {
             feedbackText.text = message;

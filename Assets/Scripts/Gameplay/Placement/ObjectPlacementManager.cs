@@ -74,7 +74,7 @@ public class ObjectPlacementManager : MonoBehaviour
         _cameraTracker = ctx.CameraTracker;
         _uiRoot = ctx.UIRoot;
         _tutorialController = ctx.TutorialController ?? _tutorialController;
-        _fields = new PlacementFieldsUI(_uiRoot.References, _uiRoot, _tutorialController, _mainCamera);
+        _fields = new PlacementFieldsUI(_uiRoot.References.placement, _uiRoot, _tutorialController, _mainCamera);
         _spawnBuilder = new PlacementSpawnBuilder(
             _fields,
             _mainCamera,

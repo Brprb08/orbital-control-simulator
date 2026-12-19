@@ -10,7 +10,8 @@ using UnityEngine;
 /// <summary>Owns proposal jobs and review UI; scheduling remains in ManeuverNodeManager.</summary>
 public sealed class RendezvousPlanUIController : IDisposable
 {
-    private readonly UIReferences refs;
+    private readonly ButtonBindings buttons = new();
+    private readonly UIReferences.Rendezvous refs;
     private readonly BodyService bodies;
     private readonly BodyRuntimeCoordinator runtime;
     private readonly ManeuverNodeManager nodes;
@@ -43,7 +44,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     private string message = "Select a target, then build a burn plan.";
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
 
-    public RendezvousPlanUIController(UIReferences refs, BodyService bodies, BodyRuntimeCoordinator runtime,
+    public RendezvousPlanUIController(UIReferences.Rendezvous refs, BodyService bodies, BodyRuntimeCoordinator runtime,
         ManeuverNodeManager nodes, TrajectoryRenderer renderer,
         Action<RendezvousPlanner.Result, double> showProposal, Action clearProposal)
     {
@@ -78,9 +79,9 @@ public sealed class RendezvousPlanUIController : IDisposable
             refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(false);
             refs.rendezvousPlanChoiceDropdown.onValueChanged.AddListener(SelectPlan);
         }
-        refs.rendezvousBuildPlanButton?.onClick.AddListener(Build);
-        refs.rendezvousSchedulePlanButton?.onClick.AddListener(Schedule);
-        refs.rendezvousCancelPlanButton?.onClick.AddListener(CancelRequested);
+        buttons.Bind(refs.rendezvousBuildPlanButton, Build);
+        buttons.Bind(refs.rendezvousSchedulePlanButton, Schedule);
+        buttons.Bind(refs.rendezvousCancelPlanButton, CancelRequested);
     }
 
     private void InitializeArrivalControls()
@@ -384,7 +385,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         for (int i = 0; i < choices.Length; i++)
         {
             var choice = choices[i];
-            string timing = fastestSearch ? "Fastest arrival" : choice == efficient ? "Save fuel" :
+            string timing = fastestSearch ? "Fast arrival" : choice == efficient ? "Save fuel" :
                 UIHelpers.FormatCountdown(efficient.Burns[0].Start - choice.Burns[0].Start) + " earlier";
             labels.Add($"{timing} | {choice.DeltaV:F1} m/s | {choice.Burns.Length} burns");
         }
@@ -444,11 +445,16 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     public void CancelAll()
     {
+        ClearPlan();
+        Refresh();
+    }
+
+    private void ClearPlan()
+    {
         CancelDraft("Plan canceled. Build a new proposal when ready.");
         if (nodes != null && nodes.HasRendezvousPlan) nodes.ClearNode();
         activePlan = null;
         activeBurnReadouts = null;
-        Refresh();
     }
 
     private void CancelRequested()
@@ -565,7 +571,7 @@ public sealed class RendezvousPlanUIController : IDisposable
                 proposal.ArrivalSeconds - proposal.Burns[0].Start));
         var efficient = proposal.Candidates[0];
         if (fastestSearch)
-            sb.AppendLine("Earliest validated arrival. No delta-v budget.");
+            sb.AppendLine("Favors speed. Avoids huge burns for small time gains.");
         else if (proposal != efficient)
         {
             double lead = efficient.Burns[0].Start - proposal.Burns[0].Start;
@@ -651,14 +657,12 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     public void Dispose()
     {
+        buttons.Clear();
         if (nodes != null) nodes.RendezvousEnded -= OnRendezvousEnded;
-        CancelAll();
+        ClearPlan();
         refs.rendezvousBurnCountDropdown?.onValueChanged.RemoveListener(ChangeBurnCount);
         refs.rendezvousTimingPreferenceDropdown?.onValueChanged.RemoveListener(ChangeTimingPreference);
         refs.rendezvousPlanChoiceDropdown?.onValueChanged.RemoveListener(SelectPlan);
-        refs.rendezvousBuildPlanButton?.onClick.RemoveListener(Build);
-        refs.rendezvousSchedulePlanButton?.onClick.RemoveListener(Schedule);
-        refs.rendezvousCancelPlanButton?.onClick.RemoveListener(CancelRequested);
         arrivalModeDropdown?.onValueChanged.RemoveListener(ChangeArrivalMode);
         waypointDirectionDropdown?.onValueChanged.RemoveListener(ChangeWaypointDirection);
         waypointDistanceInput?.onEndEdit.RemoveListener(ChangeWaypointDistance);

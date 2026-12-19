@@ -1,11 +1,11 @@
 public class VectorOverlayUIController
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Trajectory refs;
     private readonly NBodyVectorOverlayController vectorOverlayController;
 
     private bool vectorsVisible = true;
 
-    public VectorOverlayUIController(UIReferences refs, NBodyVectorOverlayController vectorOverlayController)
+    public VectorOverlayUIController(UIReferences.Trajectory refs, NBodyVectorOverlayController vectorOverlayController)
     {
         this.refs = refs;
         this.vectorOverlayController = vectorOverlayController;

@@ -2,10 +2,10 @@ using TMPro;
 
 public class TutorialUIController
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Tutorial refs;
     private readonly TutorialController tutorialController;
 
-    public TutorialUIController(UIReferences refs, TutorialController tutorialController)
+    public TutorialUIController(UIReferences.Tutorial refs, TutorialController tutorialController)
     {
         this.refs = refs;
         this.tutorialController = tutorialController;

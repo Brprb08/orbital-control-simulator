@@ -11,6 +11,9 @@ public class CameraInfoUIController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI trackingObjectNameText;
 
     private ICameraTracker cameraTracker;
+    private NBody displayedBody;
+    private double nextRefresh;
+    private bool wasPaused;
 
     public void Initialize(SimContext ctx)
     {
@@ -26,6 +29,7 @@ public class CameraInfoUIController : MonoBehaviour
         velocityText = velocity;
         altitudeText = altitude;
         trackingObjectNameText = trackingObjectName;
+        displayedBody = null;
     }
 
     private void LateUpdate()
@@ -37,24 +41,26 @@ public class CameraInfoUIController : MonoBehaviour
     {
         NBody body = cameraTracker?.CurrentBody;
         if (body == null)
+        {
+            displayedBody = null;
+            return;
+        }
+
+        // Sample at 10 Hz in real time. Target and pause changes need an immediate reading.
+        bool paused = Time.timeScale == 0f;
+        double now = Time.unscaledTimeAsDouble;
+        if (body == displayedBody && paused == wasPaused && now < nextRefresh)
             return;
 
+        displayedBody = body;
+        wasPaused = paused;
+        nextRefresh = now + 0.1;
+
         if (velocityText != null)
-        {
-            float velocityMagnitude = body.velocity.magnitude;
-            float velocityInMetersPerSecond = velocityMagnitude * SimulationUnits.MetersPerUnit;
-            velocityText.text = $"Velocity: {velocityInMetersPerSecond:F2} m/s";
-        }
-
+            velocityText.text = $"Velocity: {body.velocity.magnitude * SimulationUnits.MetersPerUnit:F2} m/s";
         if (altitudeText != null)
-        {
-            float altitude = (float)body.altitude;
-            altitudeText.text = $"Altitude: {altitude * SimulationUnits.KilometersPerUnit:F3} km";
-        }
-
+            altitudeText.text = $"Altitude: {(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km";
         if (trackingObjectNameText != null)
-        {
             trackingObjectNameText.text = body.name;
-        }
     }
 }

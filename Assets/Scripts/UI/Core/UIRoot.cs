@@ -30,6 +30,7 @@ public class UIRoot : MonoBehaviour
     public CameraModeUIController CameraModeUI => cameraModeUI;
     public UIReferences References => refs;
 
+    private readonly ButtonBindings buttons = new();
     private bool initialized;
     private bool gameplayVisible = true;
 
@@ -60,21 +61,21 @@ public class UIRoot : MonoBehaviour
         objectPlacementManager = ctx.ObjectPlacementManager;
         tutorialController = ctx.TutorialController;
 
-        timeUI = new TimeUI(refs);
+        timeUI = new TimeUI(refs.timeControls);
 
-        trajectoryUI = new TrajectoryUI(refs);
+        trajectoryUI = new TrajectoryUI(refs.trajectory);
         trajectoryUI.Initialize();
 
-        instructionsUI = new InstructionsUIController(refs, initialVisible: false);
+        instructionsUI = new InstructionsUIController(refs.tutorial, initialVisible: false);
         instructionsUI.Initialize();
 
-        vectorUI = new VectorOverlayUIController(refs, vectorOverlayController);
+        vectorUI = new VectorOverlayUIController(refs.trajectory, vectorOverlayController);
         vectorUI.Initialize();
 
-        tutorialUI = new TutorialUIController(refs, tutorialController);
+        tutorialUI = new TutorialUIController(refs.tutorial, tutorialController);
         tutorialUI.Initialize();
 
-        placementUI = new PlacementUIController(refs, objectPlacementManager);
+        placementUI = new PlacementUIController(refs.placement, objectPlacementManager);
         placementUI.Initialize();
 
         flightUI = new FlightUIController(refs, ctx, RefreshAll);
@@ -100,7 +101,7 @@ public class UIRoot : MonoBehaviour
     private void OnDestroy()
     {
         UnbindCameraEvents();
-        UnbindButtons();
+        buttons.Clear();
 
         timeUI?.Dispose();
         trajectoryUI?.Dispose();
@@ -109,56 +110,14 @@ public class UIRoot : MonoBehaviour
 
     private void BindButtons()
     {
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.onClick.AddListener(OnFreeCamPressed);
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.onClick.AddListener(OnTrackCamPressed);
-
-        if (refs.instructionsButton != null)
-            refs.instructionsButton.onClick.AddListener(OnInstructionsPressed);
-
-        if (refs.placementModeButton != null)
-            refs.placementModeButton.onClick.AddListener(OnPlacementModePressed);
-
-        if (refs.placeConstellationObjectButton != null)
-            refs.placeConstellationObjectButton.onClick.AddListener(OnPlaceConstellationPressed);
-
-        if (refs.burnControlButton != null)
-            refs.burnControlButton.onClick.AddListener(OnBurnModePressed);
-
-        if (refs.vectorToggleButton != null)
-            refs.vectorToggleButton.onClick.AddListener(OnVectorTogglePressed);
-
-        if (refs.skipButton != null)
-            refs.skipButton.onClick.AddListener(OnSkipTutorialPressed);
-    }
-
-    private void UnbindButtons()
-    {
-        if (refs.freeCamButton != null)
-            refs.freeCamButton.onClick.RemoveListener(OnFreeCamPressed);
-
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.onClick.RemoveListener(OnTrackCamPressed);
-
-        if (refs.instructionsButton != null)
-            refs.instructionsButton.onClick.RemoveListener(OnInstructionsPressed);
-
-        if (refs.placementModeButton != null)
-            refs.placementModeButton.onClick.RemoveListener(OnPlacementModePressed);
-
-        if (refs.placeConstellationObjectButton != null)
-            refs.placeConstellationObjectButton.onClick.RemoveListener(OnPlaceConstellationPressed);
-
-        if (refs.burnControlButton != null)
-            refs.burnControlButton.onClick.RemoveListener(OnBurnModePressed);
-
-        if (refs.vectorToggleButton != null)
-            refs.vectorToggleButton.onClick.RemoveListener(OnVectorTogglePressed);
-
-        if (refs.skipButton != null)
-            refs.skipButton.onClick.RemoveListener(OnSkipTutorialPressed);
+        buttons.Bind(refs.navigation.freeCamButton, OnFreeCamPressed);
+        buttons.Bind(refs.navigation.trackCamButton, OnTrackCamPressed);
+        buttons.Bind(refs.tutorial.instructionsButton, OnInstructionsPressed);
+        buttons.Bind(refs.placement.placementModeButton, OnPlacementModePressed);
+        buttons.Bind(refs.placement.placeConstellationObjectButton, OnPlaceConstellationPressed);
+        buttons.Bind(refs.flight.burnControlButton, OnBurnModePressed);
+        buttons.Bind(refs.trajectory.vectorToggleButton, OnVectorTogglePressed);
+        buttons.Bind(refs.tutorial.skipButton, OnSkipTutorialPressed);
     }
 
     private void BindCameraEvents()
@@ -185,8 +144,8 @@ public class UIRoot : MonoBehaviour
         // results once on the transition, not on ordinary UI refreshes/errors.
         bool manualPlacementActive = ctx?.PendingVelocityPlacementController != null &&
                                      ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive;
-        if (mode == CameraMode.Free && !manualPlacementActive && refs.feedbackText != null)
-            refs.feedbackText.text = string.Empty;
+        if (mode == CameraMode.Free && !manualPlacementActive && refs.placement.feedbackText != null)
+            refs.placement.feedbackText.text = string.Empty;
 
         RefreshAll();
     }
@@ -229,8 +188,8 @@ public class UIRoot : MonoBehaviour
     private void ApplyFlightControls(Visibility view)
     {
         flightUI.Apply(view);
-        UIHelpers.SetInteractable(refs.freeCamButton, view.Flight && !view.BurnActive);
-        UIHelpers.SetInteractable(refs.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
+        UIHelpers.SetInteractable(refs.navigation.freeCamButton, view.Flight && !view.BurnActive);
+        UIHelpers.SetInteractable(refs.navigation.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
         timeUI.SetPauseButtonInteractable(!view.BurnActive && ctx.TimeController?.IsPlanningHeld != true);
         ctx.BodyDropdownManager?.SetInteractable(!view.BurnActive);
         ctx.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!view.BurnActive);
@@ -304,17 +263,17 @@ public class UIRoot : MonoBehaviour
     // PLACEMENT
     public void SetPlacementButtonsLocked(bool locked)
     {
-        if (refs.placementModeButton != null)
-            refs.placementModeButton.interactable = !locked;
+        if (refs.placement.placementModeButton != null)
+            refs.placement.placementModeButton.interactable = !locked;
 
-        if (refs.randomSatelliteButton != null)
-            refs.randomSatelliteButton.interactable = !locked;
+        if (refs.placement.randomSatelliteButton != null)
+            refs.placement.randomSatelliteButton.interactable = !locked;
     }
 
     public void SetTrackCamButtonInteractable(bool interactable)
     {
-        if (refs.trackCamButton != null)
-            refs.trackCamButton.interactable = interactable;
+        if (refs.navigation.trackCamButton != null)
+            refs.navigation.trackCamButton.interactable = interactable;
     }
 
     public void EnterTrackingMode()

@@ -2,12 +2,12 @@ using UnityEngine.Events;
 
 public class TimeUI
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.TimeControls refs;
 
     private UnityAction<float> onSliderChanged;
     private UnityAction onPauseClicked;
 
-    public TimeUI(UIReferences refs)
+    public TimeUI(UIReferences.TimeControls refs)
     {
         this.refs = refs;
     }

@@ -9,7 +9,7 @@ public class FlightUIController
         ManeuverNodes
     }
 
-    private readonly UIReferences refs;
+    private readonly UIReferences.Flight refs;
     private readonly ManeuverNodeManager maneuverNodeManager;
     private readonly ThrustController thrustController;
     private readonly EnginePanelUIController enginePanel;
@@ -20,11 +20,11 @@ public class FlightUIController
 
     public FlightUIController(UIReferences refs, SimContext ctx, Action onRendezvousModeChanged)
     {
-        this.refs = refs;
+        this.refs = refs.flight;
         maneuverNodeManager = ctx != null ? ctx.ManeuverNodeManager : null;
         thrustController = ctx != null ? ctx.ThrustController : null;
-        enginePanel = new EnginePanelUIController(refs, ctx?.CameraTracker, maneuverNodeManager);
-        rendezvousPanel = new RendezvousPanelUIController(refs, ctx?.CameraTracker, ctx?.BodyService,
+        enginePanel = new EnginePanelUIController(refs.engine, ctx?.CameraTracker, maneuverNodeManager);
+        rendezvousPanel = new RendezvousPanelUIController(refs.rendezvous, ctx?.CameraTracker, ctx?.BodyService,
             ctx?.CameraMovement, ctx?.TrajectoryRenderer, ctx?.BodyRuntimeCoordinator,
             maneuverNodeManager, onRendezvousModeChanged);
     }

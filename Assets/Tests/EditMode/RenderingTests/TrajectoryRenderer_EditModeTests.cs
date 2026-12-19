@@ -267,6 +267,30 @@ public class TrajectoryRenderer_EditModeTests
         Assert.AreEqual(0f, tr.latestPredictionDeltaTime);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Burn_trace_survives_thrust_stop_only_with_a_reference_orbit(bool removeDuringBurn)
+    {
+        BuildRenderer();
+        var trace = GetPrivateField<BurnTraceModule>(tr, "burnTrace");
+        SetPrivateField(tr, "preManeuverSnapshot", new List<Vector3> { Vector3.zero, Vector3.one });
+        SetPrivateField(tr, "isThrusting", true);
+        trace.Update(true, tr.transform, 0);
+        tr.transform.position = Vector3.right * 100;
+        trace.Update(true, tr.transform, 10);
+        if (removeDuringBurn)
+            InvokePrivateMethod(tr, "OnClearPreManeuverClicked");
+        Assert.IsTrue(tr.burnLine.HasPoints);
+
+        SetPrivateField(tr, "isThrusting", false);
+        InvokePrivateMethod(tr, "HandleThrustStopped", true);
+        tr.transform.position = Vector3.right * 200;
+        trace.Update(false, tr.transform, 20);
+        Assert.AreEqual(!removeDuringBurn, tr.burnLine.HasPoints);
+        InvokePrivateMethod(tr, "OnClearPreManeuverClicked");
+        Assert.IsFalse(tr.burnLine.HasPoints);
+    }
+
     [Test]
     public void ClearPreManeuverOrbit_clears_reference_orbit_body()
     {

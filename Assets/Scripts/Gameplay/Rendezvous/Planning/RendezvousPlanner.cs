@@ -28,6 +28,13 @@ public static partial class RendezvousPlanner
     private static double PreferenceScore(double deltaV, double firstBurnSeconds, TimingPreference preference, Settings settings)
         => deltaV + firstBurnSeconds / 3600 * WaitCost(preference, settings);
 
+    // What Budget? trades 30 seconds per km/s plus a growing premium for extreme burns.
+    private static double RapidArrivalScore(double arrivalSeconds, double deltaV)
+    {
+        double kmPerSecond = deltaV / 1000;
+        return arrivalSeconds + kmPerSecond * (30 + 2 * kmPerSecond);
+    }
+
     public static Result RankPlans(Result[] candidates, TimingPreference preference, Settings settings)
     {
         settings ??= Settings.Default;
@@ -36,10 +43,10 @@ public static partial class RendezvousPlanner
             .ThenBy(p => p.ArrivalSeconds).ThenBy(p => p.Burns.Length).ToArray();
         if (preference == TimingPreference.FastestArrival)
         {
-            var fastest = byFuel.OrderBy(p => p.ArrivalSeconds).First();
+            var fastest = byFuel.OrderBy(p => RapidArrivalScore(p.ArrivalSeconds, p.DeltaV)).First();
             fastest.Candidates = byFuel;
             fastest.Choices = new[] { fastest };
-            fastest.Message = "Earliest validated arrival. Unlimited fuel required.";
+            fastest.Message = "Fast arrival. Unlimited fuel required.";
             return fastest;
         }
         var efficient = byFuel[0];

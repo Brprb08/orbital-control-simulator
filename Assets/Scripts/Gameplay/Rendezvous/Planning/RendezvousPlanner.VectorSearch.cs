@@ -173,7 +173,12 @@ public static partial class RendezvousPlanner
             };
         }
 
-        double SeedScore(double[] seed) => seed == null ? double.PositiveInfinity : seed[seed.Length - 1] * 1e6 + (fastest ? seed[7] : VectorBudget(seed));
+        double SeedScore(double[] seed)
+        {
+            if (seed == null) return double.PositiveInfinity;
+            double dv = VectorBudget(seed);
+            return seed[seed.Length - 1] * 1e6 + (fastest ? RapidArrivalScore(seed[seed.Length - 2], dv) : dv);
+        }
         var transferSeeds = new List<double[]>();
         foreach (double departureTime in departureWindows)
             foreach (double flightTime in times)
@@ -338,11 +343,7 @@ public static partial class RendezvousPlanner
 
         // Reject candidates that cannot be represented by this engine before numerical work.
         seeds.RemoveAll(x => !BuildVectorBurns(x, engine, epoch, settings, out _, out _, out _, out _));
-        if (fastest)
-            seeds.Sort((x, y) => ArrivalScore(x).CompareTo(ArrivalScore(y)));
-        else
-            seeds.Sort((x, y) => (x[x.Length - 1] * 1e6 + VectorBudget(x)).CompareTo(y[y.Length - 1] * 1e6 + VectorBudget(y)));
-        double ArrivalScore(double[] seed) => seed[seed.Length - 1] * 1e6 + seed[seed.Length - 2];
+        seeds.Sort((x, y) => SeedScore(x).CompareTo(SeedScore(y)));
         if (seeds.Count == 0 && warmSeeds.Count == 0)
             return fastest ? Fail("No transfer fits this engine and burn window. Try more thrust.") :
                 Fail($"No feasible Lambert transfer fit the planning window and " + $"{settings.MaxBurnDeltaV:F0} m/s per-burn limit.");

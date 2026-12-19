@@ -2,11 +2,11 @@ using TMPro;
 
 public class InstructionsUIController
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Tutorial refs;
 
     private bool showInstructionText;
 
-    public InstructionsUIController(UIReferences refs, bool initialVisible = false)
+    public InstructionsUIController(UIReferences.Tutorial refs, bool initialVisible = false)
     {
         this.refs = refs;
         showInstructionText = initialVisible;

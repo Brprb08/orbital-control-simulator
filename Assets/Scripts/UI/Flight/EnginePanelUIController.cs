@@ -21,7 +21,7 @@ public sealed class EnginePanelUIController : IDisposable
         ("High thrust (50 kN)", 50000f, 300f)
     };
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
-    private readonly UIReferences refs;
+    private readonly UIReferences.Engine refs;
     private readonly ICameraTracker tracker;
     private readonly ManeuverNodeManager maneuvers;
     private readonly List<Action> unbind = new();
@@ -32,7 +32,7 @@ public sealed class EnginePanelUIController : IDisposable
     private float nextReadoutTime;
     private string validationMessage = "";
 
-    public EnginePanelUIController(UIReferences refs, ICameraTracker tracker, ManeuverNodeManager maneuvers = null)
+    public EnginePanelUIController(UIReferences.Engine refs, ICameraTracker tracker, ManeuverNodeManager maneuvers = null)
     {
         this.refs = refs;
         this.tracker = tracker;

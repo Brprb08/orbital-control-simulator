@@ -18210,18 +18210,6 @@ MonoBehaviour:
           m_StringArgument: 
           m_BoolArgument: 0
         m_CallState: 2
-      - m_Target: {fileID: 0}
-        m_TargetAssemblyTypeName: UIManager, CoreRuntime
-        m_MethodName: ShowFeedbackPanel
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
 --- !u!114 &499242615
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -42793,30 +42781,6 @@ MonoBehaviour:
           m_StringArgument: 
           m_BoolArgument: 0
         m_CallState: 2
-      - m_Target: {fileID: 1667378689}
-        m_TargetAssemblyTypeName: CameraButtonProxy, CoreRuntime
-        m_MethodName: FreeCam
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-      - m_Target: {fileID: 0}
-        m_TargetAssemblyTypeName: UIManager, Assembly-CSharp
-        m_MethodName: OnFreeCamPressed
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
 --- !u!114 &1142357710
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -49074,128 +49038,136 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5b79058b47500004fb8d7eb7333cb370, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  freeCamButton: {fileID: 1142357709}
-  trackCamButton: {fileID: 1407380277}
-  instructionsButton: {fileID: 499242614}
-  placeObjectButton: {fileID: 229281974}
-  placeKeplerObjectButton: {fileID: 1653725848}
-  placeTleObjectButton: {fileID: 634844777}
-  placeConstellationObjectButton: {fileID: 1209629352}
-  placementModeButton: {fileID: 1746140638}
-  randomSatelliteButton: {fileID: 135207881}
-  burnControlButton: {fileID: 844738191}
-  removePreManeuverLineButton: {fileID: 2092976187}
-  vectorToggleButton: {fileID: 1652595124}
-  earthView: {fileID: 1490468289}
-  removeSatellite: {fileID: 1389466305}
-  skipButton: {fileID: 1730640448}
-  pauseButton: {fileID: 2112860532}
-  objectPlacementPanel: {fileID: 61829408}
-  objectInfoPanel: {fileID: 223772662}
-  thrustButtons: {fileID: 573697104}
-  maneuverNodePanel: {fileID: 209359998}
-  burnControlsPanel: {fileID: 2034361207}
-  apogeePerigeePanel: {fileID: 397926655}
-  timeControlsPanel: {fileID: 1063296264}
-  instructionsPanel: {fileID: 1138443353}
-  toggleOptionsPanel: {fileID: 1948112842}
-  dropdown: {fileID: 1612063109}
-  placeTLEPanel: {fileID: 2110860975}
-  placementSelectPanel: {fileID: 1861547495}
-  randomPlacementPanel: {fileID: 28241653}
-  cameraControls: {fileID: 790294473}
-  constellationNavigationPanel: {fileID: 1350379385}
-  placeKeplerPanel: {fileID: 1609824493}
-  placeConstellationPanel: {fileID: 1440376169}
-  confirmRemoveSatPanel: {fileID: 1867441399}
-  attitudeControlPanel: {fileID: 1226517827}
-  tutorialPanel: {fileID: 1975263423}
-  nameInputField: {fileID: 861192241}
-  positionInputField: {fileID: 1784521142}
-  massInputField: {fileID: 916841083}
-  fuelMassInputField: {fileID: 1901419747}
-  radiusInputField: {fileID: 770696344}
-  velocityInputField: {fileID: 151038885}
-  kepNameInputField: {fileID: 281207403}
-  kepMassInputField: {fileID: 1713516112}
-  kepFuelMassInputField: {fileID: 39746314}
-  kepADegOrMetersInputField: {fileID: 372281857}
-  kepEccInputField: {fileID: 667094550}
-  kepIncDegInputField: {fileID: 2110941232}
-  kepRAANDegInputField: {fileID: 329563524}
-  kepArgPDegInputField: {fileID: 1150980957}
-  kepTrueAnomDegInputField: {fileID: 513570131}
-  tleNameInputField: {fileID: 687411727}
-  tleMassInputField: {fileID: 2004575630}
-  tleFuelMassInputField: {fileID: 452161467}
-  tleLine1InputField: {fileID: 706326777}
-  tleLine2InputField: {fileID: 812988481}
-  constellationNamePrefixInputField: {fileID: 1334624476}
-  constellationMassInputField: {fileID: 1685846294}
-  constellationFuelMassInputField: {fileID: 148567210}
-  constellationSemiMajorAxisInputField: {fileID: 1840704601}
-  constellationEccInputField: {fileID: 1357770814}
-  constellationIncDegInputField: {fileID: 2067233887}
-  constellationArgPDegInputField: {fileID: 192566756}
-  constellationRAANStartDegInputField: {fileID: 1939490789}
-  constellationRAANSpreadDegInputField: {fileID: 821794442}
-  constellationPlanesInputField: {fileID: 435176858}
-  constellationSatellitesPerPlaneInputField: {fileID: 1329741156}
-  constellationWalkerPhaseInputField: {fileID: 1739426658}
-  constellationTrueAnomalyOffsetDegInputField: {fileID: 446903040}
-  trackedSatellites: {fileID: 1744299771}
-  earthCamButtonText: {fileID: 26694654}
-  instructionText: {fileID: 1138443355}
-  feedbackText: {fileID: 885149437}
-  apogeeText: {fileID: 1715665085}
-  perigeeText: {fileID: 288121592}
-  semiMajorAxisText: {fileID: 1873600792}
-  eccentricityText: {fileID: 1219915336}
-  orbitalPeriodText: {fileID: 289863554}
-  inclinationText: {fileID: 1511272215}
-  raanText: {fileID: 696612674}
-  meanAnomalyText: {fileID: 28634314}
-  deltaVText: {fileID: 444277609}
-  timeToPerigeeText: {fileID: 291051919}
-  timeToApogeeText: {fileID: 1621258852}
-  vectorToggleButtonText: {fileID: 953917742}
-  timeScaleText: {fileID: 365525810}
-  pauseButtonText: {fileID: 60513572}
-  timeSlider: {fileID: 1873310758}
-  enginePanelButton: {fileID: 580137034}
-  enginePanel: {fileID: 777469878}
-  enginePresetDropdown: {fileID: 90919968}
-  engineThrustInputField: {fileID: 1442911204}
-  engineIspInputField: {fileID: 1213543871}
-  engineMassInputField: {fileID: 568706567}
-  engineFuelMassInputField: {fileID: 1089831385}
-  engineUnlimitedFuelToggle: {fileID: 244898079}
-  engineTargetText: {fileID: 1278841288}
-  engineReadoutText: {fileID: 515739173}
-  engineStatusText: {fileID: 420921947}
-  rendezvousPanelButton: {fileID: 1146806656}
-  rendezvousPanel: {fileID: 2048657601}
-  rendezvousTargetDropdown: {fileID: 851928744}
-  rendezvousCancelTargetButton: {fileID: 2074790403}
-  rendezvousSelectionText: {fileID: 738550757}
-  rendezvousReadoutText: {fileID: 985009869}
-  rendezvousViewTargetButton: {fileID: 555076778}
-  rendezvousTargetMarker: {fileID: 598964655}
-  rendezvousTargetMarkerText: {fileID: 2045184838}
-  rendezvousArrivalModeDropdown: {fileID: 188410558}
-  rendezvousWaypointDirectionDropdown: {fileID: 1145156147}
-  rendezvousWaypointDistanceInput: {fileID: 234237994}
-  rendezvousEncounterText: {fileID: 462092753}
-  rendezvousControlledEncounterMarker: {fileID: 1243299302}
-  rendezvousTargetEncounterMarker: {fileID: 1087720883}
-  rendezvousBurnCountDropdown: {fileID: 312540612}
-  rendezvousTimingPreferenceDropdown: {fileID: 974010335}
-  rendezvousPlanChoiceDropdown: {fileID: 1097940944}
-  rendezvousBuildPlanButton: {fileID: 3138985}
-  rendezvousSchedulePlanButton: {fileID: 1865216240}
-  rendezvousCancelPlanButton: {fileID: 1314833236}
-  rendezvousPlanText: {fileID: 1973868387}
-  rendezvousPlannerSettings: {fileID: 0}
+  navigation:
+    freeCamButton: {fileID: 1142357709}
+    trackCamButton: {fileID: 1407380277}
+    earthView: {fileID: 1490468289}
+    earthCamButtonText: {fileID: 26694654}
+    trackedSatellites: {fileID: 1744299771}
+    removeSatellite: {fileID: 1389466305}
+    cameraControls: {fileID: 790294473}
+    dropdown: {fileID: 1612063109}
+    constellationNavigationPanel: {fileID: 1350379385}
+    confirmRemoveSatPanel: {fileID: 1867441399}
+  flight:
+    burnControlButton: {fileID: 844738191}
+    burnControlsPanel: {fileID: 2034361207}
+    thrustButtons: {fileID: 573697104}
+    attitudeControlPanel: {fileID: 1226517827}
+    maneuverNodePanel: {fileID: 209359998}
+  engine:
+    enginePanelButton: {fileID: 580137034}
+    enginePanel: {fileID: 777469878}
+    enginePresetDropdown: {fileID: 90919968}
+    engineThrustInputField: {fileID: 1442911204}
+    engineIspInputField: {fileID: 1213543871}
+    engineMassInputField: {fileID: 568706567}
+    engineFuelMassInputField: {fileID: 1089831385}
+    engineUnlimitedFuelToggle: {fileID: 244898079}
+    engineTargetText: {fileID: 1278841288}
+    engineReadoutText: {fileID: 515739173}
+    engineStatusText: {fileID: 420921947}
+  placement:
+    placementModeButton: {fileID: 1746140638}
+    randomSatelliteButton: {fileID: 135207881}
+    placementSelectPanel: {fileID: 1861547495}
+    randomPlacementPanel: {fileID: 28241653}
+    feedbackText: {fileID: 885149437}
+    objectPlacementPanel: {fileID: 61829408}
+    placeObjectButton: {fileID: 229281974}
+    placeKeplerPanel: {fileID: 1609824493}
+    placeKeplerObjectButton: {fileID: 1653725848}
+    placeTLEPanel: {fileID: 2110860975}
+    placeTleObjectButton: {fileID: 634844777}
+    placeConstellationPanel: {fileID: 1440376169}
+    placeConstellationObjectButton: {fileID: 1209629352}
+    nameInputField: {fileID: 861192241}
+    positionInputField: {fileID: 1784521142}
+    massInputField: {fileID: 916841083}
+    fuelMassInputField: {fileID: 1901419747}
+    radiusInputField: {fileID: 770696344}
+    velocityInputField: {fileID: 151038885}
+    kepNameInputField: {fileID: 281207403}
+    kepMassInputField: {fileID: 1713516112}
+    kepFuelMassInputField: {fileID: 39746314}
+    kepADegOrMetersInputField: {fileID: 372281857}
+    kepEccInputField: {fileID: 667094550}
+    kepIncDegInputField: {fileID: 2110941232}
+    kepRAANDegInputField: {fileID: 329563524}
+    kepArgPDegInputField: {fileID: 1150980957}
+    kepTrueAnomDegInputField: {fileID: 513570131}
+    tleNameInputField: {fileID: 687411727}
+    tleMassInputField: {fileID: 2004575630}
+    tleFuelMassInputField: {fileID: 452161467}
+    tleLine1InputField: {fileID: 706326777}
+    tleLine2InputField: {fileID: 812988481}
+    constellationNamePrefixInputField: {fileID: 1334624476}
+    constellationMassInputField: {fileID: 1685846294}
+    constellationFuelMassInputField: {fileID: 148567210}
+    constellationSemiMajorAxisInputField: {fileID: 1840704601}
+    constellationEccInputField: {fileID: 1357770814}
+    constellationIncDegInputField: {fileID: 2067233887}
+    constellationArgPDegInputField: {fileID: 192566756}
+    constellationRAANStartDegInputField: {fileID: 1939490789}
+    constellationRAANSpreadDegInputField: {fileID: 821794442}
+    constellationPlanesInputField: {fileID: 435176858}
+    constellationSatellitesPerPlaneInputField: {fileID: 1329741156}
+    constellationWalkerPhaseInputField: {fileID: 1739426658}
+    constellationTrueAnomalyOffsetDegInputField: {fileID: 446903040}
+  trajectory:
+    objectInfoPanel: {fileID: 223772662}
+    apogeePerigeePanel: {fileID: 397926655}
+    toggleOptionsPanel: {fileID: 1948112842}
+    removePreManeuverLineButton: {fileID: 2092976187}
+    vectorToggleButton: {fileID: 1652595124}
+    vectorToggleButtonText: {fileID: 953917742}
+    apogeeText: {fileID: 1715665085}
+    perigeeText: {fileID: 288121592}
+    semiMajorAxisText: {fileID: 1873600792}
+    eccentricityText: {fileID: 1219915336}
+    orbitalPeriodText: {fileID: 289863554}
+    inclinationText: {fileID: 1511272215}
+    raanText: {fileID: 696612674}
+    meanAnomalyText: {fileID: 28634314}
+    deltaVText: {fileID: 444277609}
+    timeToPerigeeText: {fileID: 291051919}
+    timeToApogeeText: {fileID: 1621258852}
+  rendezvous:
+    rendezvousPanelButton: {fileID: 1146806656}
+    rendezvousPanel: {fileID: 2048657601}
+    rendezvousTargetDropdown: {fileID: 851928744}
+    rendezvousCancelTargetButton: {fileID: 2074790403}
+    rendezvousSelectionText: {fileID: 738550757}
+    rendezvousReadoutText: {fileID: 985009869}
+    rendezvousViewTargetButton: {fileID: 555076778}
+    rendezvousTargetMarker: {fileID: 598964655}
+    rendezvousTargetMarkerText: {fileID: 2045184838}
+    rendezvousArrivalModeDropdown: {fileID: 188410558}
+    rendezvousWaypointDirectionDropdown: {fileID: 1145156147}
+    rendezvousWaypointDistanceInput: {fileID: 234237994}
+    rendezvousEncounterText: {fileID: 462092753}
+    rendezvousControlledEncounterMarker: {fileID: 1243299302}
+    rendezvousTargetEncounterMarker: {fileID: 1087720883}
+    rendezvousBurnCountDropdown: {fileID: 312540612}
+    rendezvousTimingPreferenceDropdown: {fileID: 974010335}
+    rendezvousPlanChoiceDropdown: {fileID: 1097940944}
+    rendezvousBuildPlanButton: {fileID: 3138985}
+    rendezvousSchedulePlanButton: {fileID: 1865216240}
+    rendezvousCancelPlanButton: {fileID: 1314833236}
+    rendezvousPlanText: {fileID: 1973868387}
+    rendezvousPlannerSettings: {fileID: 0}
+  timeControls:
+    timeControlsPanel: {fileID: 1063296264}
+    timeSlider: {fileID: 1873310758}
+    timeScaleText: {fileID: 365525810}
+    pauseButton: {fileID: 2112860532}
+    pauseButtonText: {fileID: 60513572}
+  tutorial:
+    instructionsButton: {fileID: 499242614}
+    instructionsPanel: {fileID: 1138443353}
+    instructionText: {fileID: 1138443355}
+    skipButton: {fileID: 1730640448}
+    tutorialPanel: {fileID: 1975263423}
 --- !u!114 &1323397340
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -51778,18 +51750,6 @@ MonoBehaviour:
       - m_Target: {fileID: 237235845}
         m_TargetAssemblyTypeName: UIButtonSound, CoreRuntime
         m_MethodName: PlayClickSound
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-      - m_Target: {fileID: 1667378689}
-        m_TargetAssemblyTypeName: CameraButtonProxy, CoreRuntime
-        m_MethodName: ReturnToTracking
         m_Mode: 1
         m_Arguments:
           m_ObjectArgument: {fileID: 0}
@@ -62042,18 +62002,6 @@ MonoBehaviour:
       - m_Target: {fileID: 237235845}
         m_TargetAssemblyTypeName: UIButtonSound, CoreRuntime
         m_MethodName: PlayClickSound
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
-      - m_Target: {fileID: 0}
-        m_TargetAssemblyTypeName: UIManager, CoreRuntime
-        m_MethodName: OnSkipButtonPressed
         m_Mode: 1
         m_Arguments:
           m_ObjectArgument: {fileID: 0}

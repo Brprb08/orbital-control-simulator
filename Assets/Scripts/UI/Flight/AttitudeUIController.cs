@@ -58,35 +58,23 @@ public class AttitudeUIController : MonoBehaviour
         ForceFullRefresh();
     }
 
+    private readonly ButtonBindings buttons = new();
+
     void OnEnable()
     {
-        btnPrograde.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.Velocity));
-        btnRetrograde.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.Retrograde));
-        btnNadir.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.Nadir));
-        btnZenith.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.Zenith));
-        btnNormal.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.Normal));
-        btnAntiNormal.onClick.AddListener(() => SetMode(AttitudeController.PointingMode.AntiNormal));
-
-        if (btnHold) btnHold.onClick.AddListener(HoldHere);
-
+        foreach (var entry in modeToButton)
+            buttons.Bind(entry.Value, () => SetMode(entry.Key));
+        buttons.Bind(btnHold, HoldHere);
         if (tSnap) tSnap.onValueChanged.AddListener(SetSnap);
         if (slewRate) slewRate.onValueChanged.AddListener(SetSlew);
-
         ForceFullRefresh();
     }
 
     void OnDisable()
     {
-        btnPrograde.onClick.RemoveAllListeners();
-        btnRetrograde.onClick.RemoveAllListeners();
-        btnNadir.onClick.RemoveAllListeners();
-        btnZenith.onClick.RemoveAllListeners();
-        btnNormal.onClick.RemoveAllListeners();
-        btnAntiNormal.onClick.RemoveAllListeners();
-        if (btnHold) btnHold.onClick.RemoveAllListeners();
-
-        if (tSnap) tSnap.onValueChanged.RemoveAllListeners();
-        if (slewRate) slewRate.onValueChanged.RemoveAllListeners();
+        buttons.Clear();
+        if (tSnap) tSnap.onValueChanged.RemoveListener(SetSnap);
+        if (slewRate) slewRate.onValueChanged.RemoveListener(SetSlew);
     }
 
     void Update()

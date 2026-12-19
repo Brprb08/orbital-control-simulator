@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using UnityEngine.Events;
 using System;
 using TMPro;
 using UnityEngine;
@@ -92,5 +94,25 @@ public static class UIHelpers
     public static void ClearSelection()
     {
         EventSystem.current?.SetSelectedGameObject(null);
+    }
+}
+
+// Keep the exact button and delegate so teardown never removes another owner's listeners.
+internal sealed class ButtonBindings
+{
+    private readonly List<(Button button, UnityAction action)> bindings = new();
+
+    public void Bind(Button button, UnityAction action)
+    {
+        if (button == null) return;
+        button.onClick.AddListener(action);
+        bindings.Add((button, action));
+    }
+
+    public void Clear()
+    {
+        foreach (var (button, action) in bindings)
+            if (button != null) button.onClick.RemoveListener(action);
+        bindings.Clear();
     }
 }

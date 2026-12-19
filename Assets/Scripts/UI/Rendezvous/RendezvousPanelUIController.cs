@@ -15,7 +15,8 @@ using UnityEngine.UI;
 /// </summary>
 public sealed class RendezvousPanelUIController : IDisposable
 {
-    private readonly UIReferences refs;
+    private readonly ButtonBindings buttons = new();
+    private readonly UIReferences.Rendezvous refs;
     private readonly ICameraTracker tracker;
     private readonly BodyService bodies;
     private readonly CameraMovement cameraMovement;
@@ -61,7 +62,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     public NBody TargetBody => target;
     public bool IsModeActive => open && gameplayVisible && controlled != null;
 
-    public RendezvousPanelUIController(UIReferences refs, ICameraTracker tracker, BodyService bodies,
+    public RendezvousPanelUIController(UIReferences.Rendezvous refs, ICameraTracker tracker, BodyService bodies,
         CameraMovement cameraMovement = null, TrajectoryRenderer trajectories = null,
         BodyRuntimeCoordinator runtime = null, ManeuverNodeManager maneuvers = null,
         Action modeChanged = null)
@@ -83,7 +84,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         planPanel.Initialize();
         controlledPassLabel = InitializeEncounterMarker(refs.rendezvousControlledEncounterMarker);
         targetPassLabel = InitializeEncounterMarker(refs.rendezvousTargetEncounterMarker);
-        if (refs.rendezvousViewTargetButton != null) refs.rendezvousViewTargetButton.onClick.AddListener(ViewTarget);
+        buttons.Bind(refs.rendezvousViewTargetButton, ViewTarget);
         var anchor = refs.rendezvousTargetMarker ?? refs.rendezvousControlledEncounterMarker ?? refs.rendezvousTargetEncounterMarker;
         if (anchor != null) markerCanvas = anchor.GetComponentInParent<Canvas>();
         if (refs.rendezvousTargetMarker != null)
@@ -94,8 +95,8 @@ public sealed class RendezvousPanelUIController : IDisposable
             refs.rendezvousTargetMarker.gameObject.SetActive(false);
         }
         Canvas.willRenderCanvases += UpdateMarker;
-        if (refs.rendezvousPanelButton != null) refs.rendezvousPanelButton.onClick.AddListener(Toggle);
-        if (refs.rendezvousCancelTargetButton != null) refs.rendezvousCancelTargetButton.onClick.AddListener(CancelTarget);
+        buttons.Bind(refs.rendezvousPanelButton, Toggle);
+        buttons.Bind(refs.rendezvousCancelTargetButton, CancelTarget);
         if (refs.rendezvousTargetDropdown != null) refs.rendezvousTargetDropdown.onValueChanged.AddListener(SelectTarget);
         if (tracker != null)
         {
@@ -108,6 +109,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     public void Dispose()
     {
+        buttons.Clear();
         planPanel.Dispose();
         InvalidateEncounter();
         if (target != null) target.FlightConfigurationChanged -= OnEncounterConfigurationChanged;
@@ -124,9 +126,6 @@ public sealed class RendezvousPanelUIController : IDisposable
         Canvas.willRenderCanvases -= UpdateMarker;
         cameraMovement?.ClearRendezvousFocus();
         SetMarkerVisible(false);
-        if (refs.rendezvousViewTargetButton != null) refs.rendezvousViewTargetButton.onClick.RemoveListener(ViewTarget);
-        if (refs.rendezvousPanelButton != null) refs.rendezvousPanelButton.onClick.RemoveListener(Toggle);
-        if (refs.rendezvousCancelTargetButton != null) refs.rendezvousCancelTargetButton.onClick.RemoveListener(CancelTarget);
         if (refs.rendezvousTargetDropdown != null) refs.rendezvousTargetDropdown.onValueChanged.RemoveListener(SelectTarget);
         if (tracker != null)
         {
@@ -136,7 +135,6 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (bodies != null) bodies.MembershipChanged -= OnMembershipChanged;
         controlled = target = null;
         open = false;
-        ApplyVisibility();
     }
 
     private bool IsEligible(NBody body) => body != null && registered.Contains(body) &&
@@ -250,13 +248,20 @@ public sealed class RendezvousPanelUIController : IDisposable
         UIHelpers.SetActive(refs.rendezvousPanelButton != null ? refs.rendezvousPanelButton.gameObject : null, available);
         UIHelpers.SetActive(refs.rendezvousPanel, available && open);
         UpdateTargetActionVisibility();
-        if (!available || !open) refs.rendezvousTargetDropdown?.Hide();
+        if (!available || !open) HideTargetDropdown();
         if (refs.rendezvousPanelButton != null)
         {
             refs.rendezvousPanelButton.interactable = refs.rendezvousPanel != null;
             TMP_Text label = refs.rendezvousPanelButton.GetComponentInChildren<TMP_Text>(true);
             if (label != null) label.text = available && open ? "Normal Mode" : "Rendezvous Mode";
         }
+    }
+
+    private void HideTargetDropdown()
+    {
+        // TMP Hide selects the control even when the list is already closed.
+        var dropdown = refs.rendezvousTargetDropdown;
+        if (dropdown != null && dropdown.IsExpanded) dropdown.Hide();
     }
 
     private void RebuildOptions()
@@ -281,7 +286,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         }
         if (refs.rendezvousTargetDropdown != null)
         {
-            refs.rendezvousTargetDropdown.Hide();
+            HideTargetDropdown();
             refs.rendezvousTargetDropdown.ClearOptions();
             refs.rendezvousTargetDropdown.AddOptions(labels);
             refs.rendezvousTargetDropdown.SetValueWithoutNotify(selectedIndex);
@@ -333,8 +338,9 @@ public sealed class RendezvousPanelUIController : IDisposable
 
         optionsDirty = true;
         UpdateTargetActionVisibility();
-        refs.rendezvousTargetDropdown?.Hide();
-        refs.rendezvousTargetDropdown?.SetValueWithoutNotify(0);
+        HideTargetDropdown();
+        if (refs.rendezvousTargetDropdown != null)
+            refs.rendezvousTargetDropdown.SetValueWithoutNotify(0);
     }
 
     public void CancelTarget()

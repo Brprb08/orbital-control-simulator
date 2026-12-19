@@ -8,7 +8,7 @@ using UnityEngine;
 /// </summary>
 public class PlacementFieldsUI
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Placement refs;
     private readonly UIRoot uiRoot;
     private readonly TutorialController tutorialController;
     private readonly Camera mainCamera;
@@ -49,7 +49,7 @@ public class PlacementFieldsUI
     public TMP_InputField ConstellationWalkerPhaseInputField => refs.constellationWalkerPhaseInputField;
     public TMP_InputField ConstellationTrueAnomalyOffsetDegInputField => refs.constellationTrueAnomalyOffsetDegInputField;
 
-    public PlacementFieldsUI(UIReferences refs, UIRoot uiRoot, TutorialController tutorialController, Camera mainCamera)
+    public PlacementFieldsUI(UIReferences.Placement refs, UIRoot uiRoot, TutorialController tutorialController, Camera mainCamera)
     {
         this.refs = refs;
         this.uiRoot = uiRoot;

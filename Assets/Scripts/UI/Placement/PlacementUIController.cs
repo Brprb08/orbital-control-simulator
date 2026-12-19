@@ -8,7 +8,7 @@ using UnityEngine;
 /// </summary>
 public class PlacementUIController
 {
-    private readonly UIReferences refs;
+    private readonly UIReferences.Placement refs;
     private readonly ObjectPlacementManager objectPlacementManager;
 
     private enum PlacementMode
@@ -22,7 +22,7 @@ public class PlacementUIController
     private PlacementMode placementMode = PlacementMode.Manual;
     private bool wasFree;
 
-    public PlacementUIController(UIReferences refs, ObjectPlacementManager objectPlacementManager)
+    public PlacementUIController(UIReferences.Placement refs, ObjectPlacementManager objectPlacementManager)
     {
         this.refs = refs;
         this.objectPlacementManager = objectPlacementManager;

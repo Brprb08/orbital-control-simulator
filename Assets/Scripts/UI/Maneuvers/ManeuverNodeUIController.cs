@@ -359,10 +359,6 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         if (button == null || action == null)
             return;
 
-        // Replace the click event entirely so old inspector-wired listeners
-        // cannot double-fire alongside the hold-repeat handler.
-        button.onClick = new Button.ButtonClickedEvent();
-
         HoldRepeatButton repeatButton = button.GetComponent<HoldRepeatButton>();
         if (repeatButton == null)
             repeatButton = button.gameObject.AddComponent<HoldRepeatButton>();

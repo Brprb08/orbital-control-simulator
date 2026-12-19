@@ -121,8 +121,6 @@ public sealed class ManualVelocityButtonBinder
         if (button == null || action == null)
             return;
 
-        button.onClick = new Button.ButtonClickedEvent();
-
         HoldRepeatButton holdButton = button.GetComponent<HoldRepeatButton>();
         if (holdButton == null)
             holdButton = button.gameObject.AddComponent<HoldRepeatButton>();
