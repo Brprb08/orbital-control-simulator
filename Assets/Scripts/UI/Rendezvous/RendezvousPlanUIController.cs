@@ -40,7 +40,11 @@ public sealed class RendezvousPlanUIController : IDisposable
     private bool pendingSuccess;
     public bool IsCalculating => task != null;
     private float nextReadoutTime;
-    private string configuration;
+    private (float thrust, double dryMass, double fuel, float isp, bool unlimited) engineConfig;
+    private (float radius, float drag, double area) controlledConfig;
+    private (float radius, float drag, double area, double mass) targetConfig;
+    private (RendezvousPlanner.ArrivalMode mode, int? direction, string distance) arrivalConfig;
+    private double centralMass;
     private string message = "Select a target, then build a burn plan.";
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
 
@@ -187,7 +191,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             CancelDraft("Plan review closed; build a new proposal when ready.");
         if ((proposal != null || task != null && jobGeneration == generation) &&
             (controlled == null || target == null || controlled.isThrusting || target.isThrusting ||
-             nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan || Configuration() != configuration))
+             nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan || !ConfigurationMatches()))
             CancelDraft("Flight or maneuver configuration changed; rebuild the plan.");
 
         if (task != null && task.IsCompleted)
@@ -229,14 +233,20 @@ public sealed class RendezvousPlanUIController : IDisposable
         { nextReadoutTime = Time.unscaledTime + 0.1f; Refresh(); }
     }
 
-    private string Configuration() => controlled == null || target == null ? "" :
-        FormattableString.Invariant($"{controlled.radius:R}/{target.radius:R}/{controlled.TotalMassKilograms:R}/{controlled.EffectiveThrustNewtons:R}/{controlled.DryMassKilograms:R}/{controlled.FuelMassKilograms:R}/{controlled.SpecificImpulseSeconds:R}/{controlled.UnlimitedPropellant}/{controlled.dragCoefficient:R}/{controlled.DragAreaSquareUnits:R}/{target.TotalMassKilograms:R}/{target.dragCoefficient:R}/{target.DragAreaSquareUnits:R}/{bodies?.CentralBody?.TotalMassKilograms:R}/{SelectedArrivalMode}/{waypointDirectionDropdown?.value}/{waypointDistanceInput?.text}");
+    private (float, double, double, float, bool) EngineConfig => (controlled.EffectiveThrustNewtons,
+        controlled.DryMassKilograms, controlled.FuelMassKilograms, controlled.SpecificImpulseSeconds, controlled.UnlimitedPropellant);
+    private (float, float, double) ControlledConfig => (controlled.radius, controlled.dragCoefficient, controlled.DragAreaSquareUnits);
+    private (float, float, double, double) TargetConfig => (target.radius, target.dragCoefficient, target.DragAreaSquareUnits, target.TotalMassKilograms);
+    private (RendezvousPlanner.ArrivalMode, int?, string) ArrivalConfig => (SelectedArrivalMode, waypointDirectionDropdown?.value, waypointDistanceInput?.text);
+
+    private bool ConfigurationMatches() => engineConfig == EngineConfig && controlledConfig == ControlledConfig &&
+        targetConfig == TargetConfig && centralMass == bodies?.CentralBody?.TotalMassKilograms && arrivalConfig == ArrivalConfig;
 
     private bool ProposalCurrent()
     {
         bool blockingNode = nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan;
         if (proposal == null || runtime == null || controlled != requestedBody || target != requestedTarget ||
-            controlled == null || target == null || nodes == null || blockingNode || Configuration() != configuration) return false;
+            controlled == null || target == null || nodes == null || blockingNode || !ConfigurationMatches()) return false;
         double age = runtime.SimulationTimeSeconds - epoch;
         if (age < 0 || age >= proposal.Burns[0].Start - 5 || !proposal.CoastReference.TrySample(age, out var expected)) return false;
         return proposal.MatchesFlight(expected, controlled.state.position, controlled.state.velocity,
@@ -279,10 +289,15 @@ public sealed class RendezvousPlanUIController : IDisposable
         var request = new TrajectoryPredictionRequest(1, .02f, (float)runtime.SimulationTimeSeconds, 5, true, TrajectoryPredictionBackend.NativeMatched, 2);
         if (!TrajectoryMatchedPredictor.TryBuildWorkItem(controlled, bodies, request, out var a) ||
             !TrajectoryMatchedPredictor.TryBuildWorkItem(target, bodies, request, out var b)) return;
-        var engine = new RendezvousPlanner.Propulsion(controlled.EffectiveThrustNewtons, controlled.DryMassKilograms,
-            controlled.FuelMassKilograms, controlled.SpecificImpulseSeconds, !controlled.UnlimitedPropellant);
+        engineConfig = EngineConfig;
+        controlledConfig = ControlledConfig;
+        targetConfig = TargetConfig;
+        arrivalConfig = ArrivalConfig;
+        centralMass = bodies.CentralBody.TotalMassKilograms;
+        var engine = new RendezvousPlanner.Propulsion(engineConfig.thrust, engineConfig.dryMass,
+            engineConfig.fuel, engineConfig.isp, !engineConfig.unlimited);
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(NativePhysics).TypeHandle);
-        epoch = runtime.SimulationTimeSeconds; requestedBody = controlled; requestedTarget = target; configuration = Configuration();
+        epoch = runtime.SimulationTimeSeconds; requestedBody = controlled; requestedTarget = target;
         jobGeneration = ++generation;
         cancellation = new CancellationTokenSource();
         var token = cancellation.Token;

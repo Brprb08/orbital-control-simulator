@@ -65,7 +65,9 @@ public class PhysicsBatchTests
     [TestCase(0.0, 1, false)]
     [TestCase(0.005, 0, false)]
     [TestCase(0.0, 1, true)]
-    public void FastCrossingResolvesFirstEntryAndRejectsNearMiss(double offset, int expected, bool accelerated)
+    [TestCase(0.0, 1, true, true)]
+    [TestCase(0.005, 0, true, true)]
+    public void FastCrossingResolvesFirstEntryAndRejectsNearMiss(double offset, int expected, bool accelerated, bool scheduled = false)
     {
         using var rig = SimTestBootstrap.CreateBasic(2);
         var runtime = rig.Root.AddComponent<BodyRuntimeCoordinator>();
@@ -87,7 +89,7 @@ public class PhysicsBatchTests
                 // Both start stationary. Thrust must be included in the broad phase.
                 body.trueMass = 100;
                 body.state.velocity = double3.zero;
-                body.state.force = Vector3.forward * (i == 0 ? 100f : -100f);
+                body.state.force = scheduled && i == 0 ? Vector3.zero : Vector3.forward * (i == 0 ? 100f : -100f);
             }
             body.state.mass = body.DryMassKilograms;
         }
@@ -96,8 +98,21 @@ public class PhysicsBatchTests
         var stepper = typeof(BodyService).GetField("physicsStepper", flags).GetValue(rig.BodyService);
         void Call(string method, params object[] args) => stepper.GetType().GetMethod(method, flags).Invoke(stepper, args);
         Call("UpdateGravitationalParameter");
-        Call("PrepareBodyBuffers", 2, null);
-        Call("IntegrateChunk", 2, 2f, null, -1, Vector3.zero);
+        object burn = null;
+        if (scheduled)
+        {
+            var first = rig.Satellites[0];
+            Assert.IsTrue(first.TryConfigurePropulsion(1000000, 350));
+            var manager = rig.Ctx.ManeuverNodeManager = rig.Root.AddComponent<ManeuverNodeManager>();
+            var node = new ManeuverNode { targetBody = first, isFinalized = true, duration = 2,
+                usesVectorDirection = true, vectorDirectionWorld = Vector3.forward };
+            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
+            var commandType = stepper.GetType().Assembly.GetType("ScheduledBurn");
+            burn = Activator.CreateInstance(commandType, node, first.EffectiveThrustNewtons);
+        }
+        Call("PrepareBodyBuffers", 2, burn);
+        // At 1.25 s the second body alone cannot close the gap.
+        Call("IntegrateChunk", 2, scheduled ? 1.25f : 2f, burn, scheduled ? 0 : -1, Vector3.zero);
         Assert.AreEqual(expected, events);
         if (expected > 0) Assert.AreEqual(0.002, Math.Abs(contact.z), 1e-7);
     }

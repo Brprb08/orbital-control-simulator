@@ -70,8 +70,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
     public void Step(float stepDt)
     {
-        foreach (NBody body in bodyService.Bodies)
+        var bodies = bodyService.Bodies;
+        for (int i = 0; i < bodies.Count; i++)
         {
+            NBody body = bodies[i];
             if (body == null)
                 continue;
             ReportNaNPosition(body);
@@ -88,7 +90,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 ? ctx.ThrustController.PrepareSimulationStep(satellites, satelliteAttitudes, (float)remaining)
                 : default;
             float chunk = (float)remaining;
-            if (burn.IsValid && ctx?.ManeuverNodeManager != null && ctx.ManeuverNodeManager.HasRendezvousPlan)
+            if (burn.IsValid)
             {
                 double untilEnd = burn.EndTime - ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
                 if (untilEnd > 0)
@@ -182,7 +184,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         ctx?.BodyRuntimeCoordinator?.AdvanceSimulation(stepDt);
         ctx?.BodyRuntimeCoordinator?.FlushPendingRemovals();
         // Impact objects remain registered as camera anchors, but leave the integrator.
-        if (satellites.Exists(b => ctx?.BodyRuntimeCoordinator != null && ctx.BodyRuntimeCoordinator.IsImpactHeld(b)))
+        if (runtime != null && runtime.HasHeldImpacts && satellites.Exists(runtime.IsImpactHeld))
             RebuildSatelliteCache();
     }
 
@@ -399,29 +401,43 @@ internal sealed class BodyPhysicsStepper : IDisposable
         double gravity = gravitationalParameter / (earthRadius * earthRadius);
         const double maxDrag = 0.1 / SimulationUnits.KilometersPerUnit;
         double halfTimeSquared = 0.5 * duration * duration;
+        double3 min = new double3(double.PositiveInfinity), max = new double3(double.NegativeInfinity);
+        double3 frameVelocity = default;
         for (int i = 0; i < satellites.Count; i++)
         {
             var body = satellites[i];
             if (body == null || !body.isActiveAndEnabled || body.isReferenceOrbit ||
-                runtime.IsPendingRemoval(body) || !(body.radius > 0))
+                runtime.IsPendingRemoval(body) || !(body.radius > 0) ||
+                !math.all(math.isfinite(positionBuffer[i])) || !math.all(math.isfinite(velocityBuffer[i])))
                 continue;
             double thrust = baseThrustBuffer[i].magnitude;
             if (i == burnTarget) thrust += body.EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
             double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
             if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0) accel += maxDrag;
             double reach = body.radius + ContactTolerance + halfTimeSquared * accel;
-            double3 end = positionBuffer[i] + velocityBuffer[i] * duration;
+            // A common translation preserves every pair's separation and keeps convoy
+            // bounds tight even when the group travels much farther than its spacing.
+            if (sweptBounds.Count == 0) frameVelocity = velocityBuffer[i];
+            double3 end = positionBuffer[i] + (velocityBuffer[i] - frameVelocity) * duration;
+            min = math.min(min, positionBuffer[i]);
+            max = math.max(max, positionBuffer[i]);
             sweptBounds.Add(new SweptBounds(i, math.min(positionBuffer[i], end) - reach,
                 math.max(positionBuffer[i], end) + reach, reach));
         }
-        sweptBounds.Sort((a, b) => a.Min.x.CompareTo(b.Min.x));
+        // Sweep along the widest axis so a tightly spaced column doesn't degenerate
+        // into comparing every pair when its x coordinates nearly coincide.
+        double3 span = max - min;
+        int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
+        if (axis == 0) sweptBounds.Sort((a, b) => a.Min.x.CompareTo(b.Min.x));
+        else if (axis == 1) sweptBounds.Sort((a, b) => a.Min.y.CompareTo(b.Min.y));
+        else sweptBounds.Sort((a, b) => a.Min.z.CompareTo(b.Min.z));
         for (int i = 0; i < sweptBounds.Count; i++)
         {
             var a = sweptBounds[i];
-            for (int j = i + 1; j < sweptBounds.Count && sweptBounds[j].Min.x <= a.Max.x; j++)
+            for (int j = i + 1; j < sweptBounds.Count && sweptBounds[j].Min[axis] <= a.Max[axis]; j++)
             {
                 var b = sweptBounds[j];
-                if (b.Min.y > a.Max.y || b.Max.y < a.Min.y || b.Min.z > a.Max.z || b.Max.z < a.Min.z)
+                if (math.any(b.Min > a.Max) || math.any(b.Max < a.Min))
                     continue;
                 // Swept boxes can overlap at different times, especially in a convoy.
                 double3 r = positionBuffer[a.Index] - positionBuffer[b.Index];
@@ -473,7 +489,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
         if (burnEnd > cursor)
         {
-            IntegrateBurnWindow(n, (float)(burnEnd - cursor), burn, nodeTargetIndex, center);
+            IntegrateChunk(n, (float)(burnEnd - cursor), burn, nodeTargetIndex, center);
             cursor = burnEnd;
         }
 
@@ -481,32 +497,19 @@ internal sealed class BodyPhysicsStepper : IDisposable
             IntegrateChunk(n, (float)(stepEnd - cursor), default, -1, center);
     }
 
-    private void IntegrateBurnWindow(
-        int n,
-        float burnDt,
-        ScheduledBurn burn,
-        int nodeTargetIndex,
-        Vector3 center)
-    {
-        double remaining = burnDt;
-        const float burnDirectionUpdateDt = BodyRuntimeCoordinator.BaseSimulationStep;
-
-        while (remaining > 1e-6f)
-        {
-            float chunkDt = (float)Math.Min(burnDirectionUpdateDt, remaining);
-            IntegrateChunk(n, chunkDt, burn, nodeTargetIndex, center);
-            remaining -= chunkDt;
-        }
-    }
-
     private void IntegrateChunk(int n, float chunkDt, ScheduledBurn burn, int nodeTargetIndex, Vector3 center)
     {
         double remaining = chunkDt;
         var manager = ctx?.ManeuverNodeManager;
-        while (remaining > 0)
+        // The acceleration envelope includes full thrust in any direction. If the entire
+        // burn window is clear, its direction updates don't need separate collision sweeps.
+        const float burnStep = BodyRuntimeCoordinator.BaseSimulationStep;
+        bool powered = burn.IsValid;
+        bool checkContacts = !powered || chunkDt <= burnStep || MayContact(chunkDt, nodeTargetIndex);
+        while (remaining > (powered ? 1e-6f : 0))
         {
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
-            double slice = remaining;
+            double slice = powered ? Math.Min(remaining, burnStep) : remaining;
             if (manager != null && manager.HasRendezvousPlan)
             {
                 slice = Math.Min(slice, 1.0);
@@ -516,7 +519,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
             // Test the exact float duration that native integration will receive.
             float dt = (float)slice;
-            bool contact = MayContact(dt, nodeTargetIndex);
+            bool contact = checkContacts && MayContact(dt, nodeTargetIndex);
             while (contact && dt > BodyRuntimeCoordinator.BaseSimulationStep)
             {
                 dt = Math.Max(BodyRuntimeCoordinator.BaseSimulationStep, dt * .5f);
@@ -573,9 +576,11 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
         }
 
+        var runtime = ctx?.BodyRuntimeCoordinator;
+        bool held = runtime != null && runtime.HasHeldImpacts;
         for (int i = 0; i < n; i++)
         {
-            if (ctx?.BodyRuntimeCoordinator != null && ctx.BodyRuntimeCoordinator.IsImpactHeld(satellites[i]))
+            if (held && runtime.IsImpactHeld(satellites[i]))
             {
                 thrustBuffer[i] = Vector3.zero;
                 normalSignBuffer[i] = 0;
@@ -598,8 +603,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
         // Keep the existing UI contract of km/s, with double precision across long runs.
         for (int i = 0; i < n; i++)
         {
+            if (deltaVBuffer[i] == 0 && finiteFuelBuffer[i] == 0)
+                continue;
             NBody body = satellites[i];
-            if (ctx?.BodyRuntimeCoordinator != null && ctx.BodyRuntimeCoordinator.IsImpactHeld(body))
+            if (held && runtime.IsImpactHeld(body))
                 continue;
             if (body != null)
             {

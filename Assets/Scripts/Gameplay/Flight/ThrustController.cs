@@ -434,11 +434,9 @@ public class ThrustController : MonoBehaviour
         if (!target.isReferenceOrbit)
             UpdateNodeBurnLifecycle(target, targetAttitude, node, stepDt);
 
-        // Completion may remove the node. Never hand the integrator a stale command.
-        if (ctx?.ManeuverNodeManager == null)
-            return default;
+        // Completion can promote another manual or rendezvous burn inside this tick.
         if (ctx.ManeuverNodeManager.CurrentNode != node)
-            return ctx.ManeuverNodeManager.HasRendezvousPlan
+            return ctx.ManeuverNodeManager.CurrentNode != null
                 ? PrepareSimulationStep(bodies, attitudes, stepDt) : default;
 
         return new ScheduledBurn(node, target.EffectiveThrustNewtons);

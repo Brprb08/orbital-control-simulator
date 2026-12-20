@@ -191,7 +191,8 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (effect != null) Destroy(effect);
     }
 
-    internal bool IsImpactHeld(NBody body) => body != null && impactRemovalTimes.ContainsKey(body);
+    internal bool HasHeldImpacts => impactRemovalTimes.Count != 0;
+    internal bool IsImpactHeld(NBody body) => HasHeldImpacts && body != null && impactRemovalTimes.ContainsKey(body);
 
     internal void CheckPostStepRemoval(NBody body)
     {
