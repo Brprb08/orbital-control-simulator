@@ -11,94 +11,42 @@ public class TutorialUIController
         this.tutorialController = tutorialController;
     }
 
+    private TMP_Text launcher;
+
     public void Initialize()
     {
-        HideLegacyInstructions();
-        RefreshButtonLabels();
+        launcher = refs.instructionsButton?.GetComponentInChildren<TMP_Text>(true);
+        Apply();
     }
 
     public void Apply()
     {
-        HideLegacyInstructions();
-        RefreshButtonLabels();
+        if (refs.instructionsPanel) refs.instructionsPanel.SetActive(false);
+        if (launcher) launcher.text = IsOpen ? "Minimize Tutorial" : "Open Tutorial";
     }
 
-    public void ToggleTutorial()
+    private bool IsOpen => tutorialController ? tutorialController.IsOpen :
+        refs.tutorialPanel && refs.tutorialPanel.activeInHierarchy;
+
+    public void ToggleTutorial() => SetOpen(!IsOpen);
+    public void OpenTutorial() => SetOpen(true);
+    public void MinimizeTutorial() => SetOpen(false);
+
+    private void SetOpen(bool open)
     {
-        if (tutorialController != null)
-            tutorialController.ToggleTutorial();
-        else if (refs.tutorialPanel != null)
-            refs.tutorialPanel.SetActive(!refs.tutorialPanel.activeSelf);
+        if (tutorialController)
+        {
+            if (open) tutorialController.OpenTutorial();
+            else tutorialController.MinimizeTutorial();
+        }
+        else if (refs.tutorialPanel) refs.tutorialPanel.SetActive(open);
 
-        HideLegacyInstructions();
-        RefreshButtonLabels();
-    }
-
-    public void OpenTutorial()
-    {
-        if (tutorialController != null)
-            tutorialController.OpenTutorial();
-        else if (refs.tutorialPanel != null)
-            refs.tutorialPanel.SetActive(true);
-
-        HideLegacyInstructions();
-        RefreshButtonLabels();
-    }
-
-    public void MinimizeTutorial()
-    {
-        if (tutorialController != null)
-            tutorialController.MinimizeTutorial();
-        else if (refs.tutorialPanel != null)
-            refs.tutorialPanel.SetActive(false);
-
-        HideLegacyInstructions();
-        RefreshButtonLabels();
+        Apply();
     }
 
     public void SkipTutorial()
     {
-        if (tutorialController != null)
-        {
-            tutorialController.SkipTutorial();
-        }
-        else if (refs.tutorialPanel != null)
-        {
-            refs.tutorialPanel.SetActive(false);
-        }
-
-        HideLegacyInstructions();
-        RefreshButtonLabels();
-    }
-
-    private void HideLegacyInstructions()
-    {
-        if (refs.instructionsPanel != null)
-            refs.instructionsPanel.SetActive(false);
-    }
-
-    private void RefreshButtonLabels()
-    {
-        TMP_Text instructionsButtonText = refs.instructionsButton != null
-            ? refs.instructionsButton.GetComponentInChildren<TMP_Text>(true)
-            : null;
-
-        if (instructionsButtonText != null)
-            instructionsButtonText.text = IsTutorialOpen() ? "Minimize Tutorial" : "Open Tutorial";
-
-        TMP_Text skipButtonText = refs.skipButton != null
-            ? refs.skipButton.GetComponentInChildren<TMP_Text>(true)
-            : null;
-
-        if (skipButtonText != null)
-            skipButtonText.text = "Minimize";
-    }
-
-    private bool IsTutorialOpen()
-    {
-        if (tutorialController != null)
-            return tutorialController.IsOpen;
-
-        return refs.tutorialPanel != null && refs.tutorialPanel.activeSelf;
+        if (tutorialController) tutorialController.SkipTutorial();
+        else SetOpen(false);
     }
 }

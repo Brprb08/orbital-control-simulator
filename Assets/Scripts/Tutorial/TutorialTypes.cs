@@ -1,60 +1,29 @@
-using UnityEngine;
-
-/// <summary>
-/// Defines all requirement types that can appear in a tutorial step,
-/// representing specific player actions or conditions that must be met
-/// to progress through the tutorial sequence.
-/// </summary>
 public enum RequirementType
 {
-    None,
-    RotateViewRMB,
-    ZoomScroll,
-    SwitchSatelliteTrack,
-    SwitchToEarthCam,
-    SwitchToFreeCam,
-    PressW,
-    PressA,
-    PressS,
-    PressD,
-    RotateViewRMBFree,
-    EnterPosition,
-    EnterMass,
-    EnterRadius,
-    PlaceSatellite,
-    AddVelocity,
-    SetVelocity,
-    ChangedTimeScale,
-    ApplyThrust,
-    ClickSetupForNode,
-    PlaceManeuverNode
+    RotateViewRMB, ZoomScroll, SwitchSatelliteTrack, SwitchToEarthCam, ChangedTimeScale,
+    SwitchToFreeCam, MoveFree, RotateViewRMBFree, EnterPosition, EnterMass, EnterRadius,
+    PlaceSatellite, AddVelocity, SetVelocity, Engine, ApplyThrust, ClickSetupForNode,
+    PlaceManeuverNode, Rendezvous, Target
 }
 
-/// <summary>
-/// Describes a single tutorial requirement, including its type and display label
-/// for checklist items in the tutorial UI.
-/// </summary>
-[System.Serializable]
-public struct RequirementDef
+public readonly struct TutorialStep
 {
-    public RequirementType type;
-    [Tooltip("What the checkbox label shows for this requirement.")]
-    public string label;
-}
+    public readonly string Topic, Title, Body, Tip;
+    public readonly (RequirementType Action, string Label)[] Practice;
 
-/// <summary>
-/// Represents one step in the tutorial sequence, containing instructional text,
-/// a list of completion requirements, optional interstitial transition content,
-/// and auto-advance settings for smooth tutorial flow.
-/// </summary>
-[System.Serializable]
-public struct TutorialStep
-{
-    [TextArea(3, 12)] public string body;
-    public RequirementDef[] requirements;
+    public TutorialStep(string topic, string title, string body,
+        params (RequirementType Action, string Label)[] practice)
+    {
+        Topic = topic;
+        Title = title;
+        Body = body;
+        Practice = practice;
+        Tip = null;
+    }
 
-    [TextArea(2, 8)] public string interstitialBody;
-    public bool showInterstitialAfterComplete;
-    public bool autoAdvanceFromInterstitial;
-    public float autoAdvanceDelay;
+    public TutorialStep(string topic, string title, string body, string tip)
+        : this(topic, title, body)
+    {
+        Tip = tip;
+    }
 }

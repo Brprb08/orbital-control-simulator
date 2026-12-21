@@ -65,7 +65,7 @@ internal static class MissionGuidance
         (Objective.Switchback, _) => "A 4° plane change at your current speed costs too much. Use the transfer itself to create a cheaper opportunity.",
         (Objective.Pursuit, _) => $"Relay is ahead at {definition.Target:N0} km. Your lower orbit gains on it. Pick a departure time that puts both ships at transfer apogee together.",
         (Objective.DropIn, _) => "Relay is behind at 700 km and gaining fast. Descend to meet it. Budget for braking at both ends of the transfer.",
-        (Objective.Crossing, _) => $"Your orbit is tilted {definition.InitialTilt}�. Meet Relay in its equatorial orbit at {definition.Target:N0} km. A crossing alone leaves too much sideways speed.",
+        (Objective.Crossing, _) => $"Your orbit is tilted {definition.InitialTilt}°. Meet Relay in its equatorial orbit at {definition.Target:N0} km. A crossing alone leaves too much sideways speed.",
         (Objective.Phase, Difficulty.Easy) => "Relay is 3° ahead on the same orbit. Use a shorter lap to catch up, then restore your speed. Fly manually or use maneuver nodes.",
         (Objective.Phase, Difficulty.Normal) => "Relay trails by 6°. Let it gain on you for a lap, then match velocity. The automatic planner is off for this exercise.",
         (Objective.Phase, _) => "Relay is 18° ahead. A single catch-up lap would take you too low and cost too much. Plan a multi-orbit drift.",
@@ -117,7 +117,7 @@ internal static class MissionGuidance
                 0 when level == Difficulty.Hard => "Where can you remove the tilt without leaving the target plane? Check which way you cross the equator.",
                 0 => "Plan Normal thrust at the descending equator crossing, half a lap from launch. Bring inclination close to zero.",
                 1 => $"Center the plane change near 2,963 s. Then burn Prograde to raise apogee to {mission.Target:N0} km. Relay must reach that point with you.",
-                _ => "Center departure near 2,988 s. Circularize with Prograde half a transfer period later. Residual tilt of 0.03� alone costs nearly 4 m/s."
+                _ => "Center departure near 2,988 s. Circularize with Prograde half a transfer period later. Residual tilt of 0.03° alone costs nearly 4 m/s."
             };
         if (task is Objective.Pursuit or Objective.DropIn)
         {
@@ -127,8 +127,8 @@ internal static class MissionGuidance
                 : level switch { Difficulty.Easy => 240, Difficulty.Normal => 600, _ => 1200 };
             return step switch
             {
-                0 when level == Difficulty.Hard => "During half your transfer period, will Relay travel more or less than 180�? The difference sets the gap at departure.",
-                0 => up ? "Let the lead shrink. Use Prograde to lift apogee to Relay�s altitude. You need some lead left when you depart."
+                0 when level == Difficulty.Hard => "During half your transfer period, will Relay travel more or less than 180°? The difference sets the gap at departure.",
+                0 => up ? "Let the lead shrink. Use Prograde to lift apogee to Relay’s altitude. You need some lead left when you depart."
                     : "Let Relay gain on you. Use Retrograde to lower perigee to 700 km while Relay is still behind.",
                 1 => $"Center the first burn near {departure:N0} s on the mission clock. Aim for {mission.Target:N0} km at the opposite end. Note the predicted period.",
                 _ => $"Center a second {direction} burn half a transfer period after departure. Circularize at {mission.Target:N0} km. If you miss along track, adjust departure time."

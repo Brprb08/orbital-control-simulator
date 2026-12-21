@@ -75,9 +75,14 @@ public sealed class MissionConsole : MonoBehaviour
         group = Instantiate(tertiary, tertiary.transform.parent);
         group.name = "Mission group";
         var rect = (RectTransform)group.transform;
-        rect.anchoredPosition = new Vector2(270, 262);
-        rect.sizeDelta = new Vector2(254, 36);
-        group.GetComponentInChildren<TMP_Text>(true).fontSize = 15;
+        rect.anchoredPosition = new Vector2(257, 262);
+        rect.sizeDelta = new Vector2(280, 36);
+        var label = group.GetComponentInChildren<TMP_Text>(true);
+        label.rectTransform.sizeDelta = rect.sizeDelta - new Vector2(20, 0);
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.fontSizeMin = 12;
+        label.fontSizeMax = 15;
+        label.enableAutoSizing = true;
         group.onClick.AddListener(() =>
         {
             groupIndex = (groupIndex + 1) % Groups.Length;
@@ -104,15 +109,19 @@ public sealed class MissionConsole : MonoBehaviour
 
     private void Browse()
     {
-        if (ctx.TimeController.IsPlanningHeld || ctx.ThrustController.IsThrusting ||
-            ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive ||
-            ctx.UIRoot.FlightUI.Rendezvous.IsModeActive)
+        if (ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive)
+            Notify("Finish placement with Set Velocity.");
+        else if (ctx.ThrustController.IsThrusting)
+            Notify("Wait for thrust to stop first.");
+        else if (ctx.TimeController.IsPlanningHeld)
+            Notify("Finish or cancel planning first.");
+        else if (ctx.UIRoot.FlightUI.Rendezvous.IsModeActive)
+            Notify("Select Normal Mode (top left) first.");
+        else
         {
-            Notify("Finish placement, thrust or rendezvous planning first.");
-            return;
+            Open();
+            Brief(definition.Level);
         }
-        Open();
-        Brief(definition.Level);
     }
 
     private void Brief(Difficulty level, Objective? task = null)

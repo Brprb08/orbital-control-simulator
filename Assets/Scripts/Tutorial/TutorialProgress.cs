@@ -1,49 +1,36 @@
-using System;
 using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using TMPro;
+using static RequirementType;
 
-/// <summary>
-/// Tracks completion state for all tutorial requirements.
-/// Provides lookup, mutation, and reset utilities for step evaluation.
-/// </summary>
-public class TutorialProgress
+/// <summary>Preserve completed practice across pages, but never count typing as flight input.</summary>
+internal sealed class TutorialProgress
 {
-    private readonly Dictionary<RequirementType, bool> _completed = new();
+    private readonly HashSet<RequirementType> completed = new();
+    public bool Done(RequirementType action) => completed.Contains(action);
 
-    public TutorialProgress()
+    public void Reset() => completed.Clear();
+
+    public bool Record(RequirementType action, bool observed)
+        => observed && completed.Add(action);
+
+    public static bool CameraAction(RequirementType action, CameraMovement camera)
     {
-        foreach (RequirementType type in Enum.GetValues(typeof(RequirementType)))
+        if (!camera) return false;
+        if (action == RotateViewRMB) return camera.RotatedThisFrame;
+        if (action == ZoomScroll) return camera.ZoomedThisFrame;
+        if (!camera.IsFreeCamMode) return false;
+        if (action == SwitchToFreeCam) return true;
+        if (EventSystem.current?.currentSelectedGameObject?.GetComponentInParent<TMP_InputField>()) return false;
+
+        return action switch
         {
-            if (type != RequirementType.None)
-                _completed[type] = false;
-        }
-    }
-
-    /// <summary>
-    /// Returns whether a given requirement has been completed.
-    /// </summary>
-    public bool IsComplete(RequirementType type)
-    {
-        if (type == RequirementType.None) return true;
-        return _completed.TryGetValue(type, out var v) && v;
-    }
-
-    /// <summary>
-    /// Marks a specific requirement as complete or incomplete.
-    /// </summary>
-    public void SetComplete(RequirementType type, bool value = true)
-    {
-        if (type == RequirementType.None) return;
-        if (_completed.ContainsKey(type))
-            _completed[type] = value;
-    }
-
-    /// <summary>
-    /// Clears all progress flags, setting all requirements to incomplete.
-    /// </summary>
-    public void ResetAll()
-    {
-        var keys = new List<RequirementType>(_completed.Keys);
-        foreach (var k in keys)
-            _completed[k] = false;
+            MoveFree => Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.A) ||
+                        Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.D),
+            RotateViewRMBFree => Input.GetMouseButton(1) &&
+                (Input.GetAxis("Mouse X") != 0 || Input.GetAxis("Mouse Y") != 0),
+            _ => false
+        };
     }
 }

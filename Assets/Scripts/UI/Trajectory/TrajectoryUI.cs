@@ -67,7 +67,7 @@ public class TrajectoryUI
     {
         // Open orbits use a negative apogee and zero placeholders for unavailable elements.
         bool escape = orbitalPeriod <= 0 && apogee < 0;
-        if (escape && refs.apogeeText) refs.apogeeText.text = "Apogee: Escape";
+        if (escape && refs.apogeeText) refs.apogeeText.text = "Apogee:<pos=49%><color=#F1F8FF>Escape</color>";
         else SetText(refs.apogeeText, "Apogee", apogee);
         SetText(refs.perigeeText, "Perigee", perigee);
         SetText(refs.eccentricityText, "Eccentricity", eccentricity, "", "F3");
@@ -75,11 +75,11 @@ public class TrajectoryUI
         SetText(refs.raanText, "RAAN", raan, "°", "F1");
         if (escape)
         {
-            if (refs.semiMajorAxisText) refs.semiMajorAxisText.text = "Semi-Major Axis: N/A";
-            if (refs.orbitalPeriodText) refs.orbitalPeriodText.text = "Orbital Period: N/A";
-            if (refs.meanAnomalyText) refs.meanAnomalyText.text = "Mean Anomaly: N/A";
-            if (refs.timeToPerigeeText) refs.timeToPerigeeText.text = "Time to Perigee: N/A";
-            if (refs.timeToApogeeText) refs.timeToApogeeText.text = "Time to Apogee: N/A";
+            SetUnavailable(refs.semiMajorAxisText, "Semi-Major Axis");
+            SetUnavailable(refs.orbitalPeriodText, "Orbital Period");
+            SetUnavailable(refs.meanAnomalyText, "Mean Anomaly");
+            SetUnavailable(refs.timeToPerigeeText, "Time to Perigee");
+            SetUnavailable(refs.timeToApogeeText, "Time to Apogee");
             return;
         }
         SetText(refs.semiMajorAxisText, "Semi-Major Axis", semiMajorAxis * SimulationUnits.KilometersPerUnit);
@@ -98,9 +98,14 @@ public class TrajectoryUI
         ClearPreManeuverClicked?.Invoke();
     }
 
-    private void SetText(TextMeshProUGUI textElement, string label, float value, string unit = "km", string format = "F0")
+    private static void SetUnavailable(TextMeshProUGUI field, string label)
+    {
+        if (field) field.text = $"{label}:<pos=49%><color=#F1F8FF>N/A</color>";
+    }
+
+    private static void SetText(TextMeshProUGUI textElement, string label, float value, string unit = "km", string format = "F0")
     {
         if (textElement != null)
-            textElement.text = value >= 0 ? $"{label}: {value.ToString(format)} {unit}".Trim() : string.Empty;
+            textElement.text = value >= 0 ? $"{label}:<pos=49%><color=#F1F8FF>{value.ToString(format)} {unit}</color>" : string.Empty;
     }
 }

@@ -85,8 +85,13 @@ public class CameraMovement : MonoBehaviour
         mainCamera = GetComponentInChildren<Camera>();
     }
 
+    // Tutorial checks run in LateUpdate, after the camera accepts or rejects input.
+    internal bool RotatedThisFrame { get; private set; }
+    internal bool ZoomedThisFrame { get; private set; }
+
     void Update()
     {
+        RotatedThisFrame = ZoomedThisFrame = false;
         if (!isFreeCamMode)
         {
             if (Input.GetMouseButtonDown(1))
@@ -106,8 +111,11 @@ public class CameraMovement : MonoBehaviour
 
             if (isRightMouseHeld)
             {
-                yaw += Input.GetAxis("Mouse X") * sensitivity * 0.01f;
-                pitch -= Input.GetAxis("Mouse Y") * sensitivity * 0.01f;
+                float x = Input.GetAxis("Mouse X");
+                float y = Input.GetAxis("Mouse Y");
+                RotatedThisFrame = x != 0 || y != 0;
+                yaw += x * sensitivity * 0.01f;
+                pitch -= y * sensitivity * 0.01f;
                 pitch = Mathf.Clamp(pitch, -80f, 80f);
 
                 Quaternion targetRotation = Quaternion.Euler(pitch, yaw, 0f);
@@ -307,6 +315,7 @@ public class CameraMovement : MonoBehaviour
 
         float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (Mathf.Abs(scroll) <= 0.01f) return;
+        ZoomedThisFrame = true;
 
         NBody zoomBody = inEarthFocus ? earthFocusBody : focusBody;
         float sizeMultiplier = Mathf.Clamp(zoomBody != null ? zoomBody.cameraDistanceRadius / 20f : 0.4f, 1f, 15f);

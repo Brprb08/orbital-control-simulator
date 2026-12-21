@@ -72,10 +72,10 @@ public class PlacementUIController
 
         txt.text = placementMode switch
         {
-            PlacementMode.Manual => "Mode: Cartesian  (next: TLE)",
-            PlacementMode.TLE => "Mode: TLE       (next: Kepler)",
-            PlacementMode.Kepler => "Mode: Kepler      (next: Constellation)",
-            PlacementMode.Constellation => "Mode: Constellation (next: Cartesian)",
+            PlacementMode.Manual => "Cartesian\n<size=85%><color=#A7D9F4>Next  TLE</color></size>",
+            PlacementMode.TLE => "TLE\n<size=85%><color=#A7D9F4>Next  Kepler</color></size>",
+            PlacementMode.Kepler => "Kepler\n<size=85%><color=#A7D9F4>Next  Constellation</color></size>",
+            PlacementMode.Constellation => "Constellation\n<size=85%><color=#A7D9F4>Next  Cartesian</color></size>",
             _ => txt.text
         };
     }
@@ -89,6 +89,7 @@ public class PlacementUIController
             UIHelpers.SetInteractable(refs.nameInputField, manual);
             UIHelpers.SetInteractable(refs.positionInputField, manual);
             UIHelpers.SetInteractable(refs.massInputField, manual);
+            UIHelpers.SetInteractable(refs.fuelMassInputField, manual);
             UIHelpers.SetInteractable(refs.radiusInputField, manual);
             UIHelpers.SetInteractable(refs.placeObjectButton, manual);
         }
@@ -111,6 +112,7 @@ public class PlacementUIController
         SetInputVisible(refs.nameInputField, visible);
         SetInputVisible(refs.positionInputField, visible);
         SetInputVisible(refs.massInputField, visible);
+        SetInputVisible(refs.fuelMassInputField, visible);
         SetInputVisible(refs.radiusInputField, visible);
 
         UIHelpers.SetActive(refs.placeObjectButton != null ? refs.placeObjectButton.gameObject : null, visible);
@@ -119,6 +121,7 @@ public class PlacementUIController
         UIHelpers.SetChildActive(panelRoot, "Txt_Name", visible);
         UIHelpers.SetChildActive(panelRoot, "Txt_Position", visible);
         UIHelpers.SetChildActive(panelRoot, "Txt_Mass", visible);
+        UIHelpers.SetChildActive(panelRoot, "Txt_FuelMass", visible);
         UIHelpers.SetChildActive(panelRoot, "Txt_Radius", visible);
     }
 

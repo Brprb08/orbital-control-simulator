@@ -1,9 +1,8 @@
-using System.Collections;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.TestTools;
+using UnityEngine.Rendering;
 
 public class TrajectoryGpuTests
 {
@@ -56,8 +55,8 @@ public class TrajectoryGpuTests
         finally { Object.DestroyImmediate(go); }
     }
 
-    [UnityTest]
-    public IEnumerator ReadbackUsesActiveRangeAndStepZero()
+    [Test]
+    public void ReadbackUsesActiveRangeAndStepZero()
     {
         if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
             Assert.Ignore("Requires compute and async readback.");
@@ -67,15 +66,18 @@ public class TrajectoryGpuTests
         {
             controller.trajectoryComputeShader = AssetDatabase.LoadAssetAtPath<ComputeShader>(
                 "Assets/Scripts/Rendering/Trajectories/TrajectoryRenderShaderCompute.compute");
+            Assert.IsNotNull(controller.trajectoryComputeShader, "Trajectory compute shader not found.");
             foreach (int count in new[] { 4999, 11 })
             {
                 Vector3[] result = null;
                 bool done = false;
                 controller.CalculateTrajectoryGPU_Async(Vector3.up, Vector3.right, 100,
                     new Vector3[0], new float[0], 1f, count, points => { result = points; done = true; });
-                double deadline = EditorApplication.timeSinceStartup + 15;
-                while (!done && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsNotNull(result);
+
+                // Edit Mode can idle between frames. Synchronize only in this data-contract test.
+                AsyncGPUReadback.WaitAllRequests();
+                Assert.IsTrue(done, $"Readback callback did not run for {count} steps.");
+                Assert.IsNotNull(result, $"GPU returned no trajectory for {count} steps.");
                 Assert.AreEqual(count == 4999 ? 2500 : 11, result.Length);
                 Assert.AreEqual(Vector3.up, result[0]);
                 Assert.AreEqual(new Vector3(count - 1, 1, 0), result[result.Length - 1]);

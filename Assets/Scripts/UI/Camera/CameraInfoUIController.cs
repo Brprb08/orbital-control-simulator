@@ -57,9 +57,9 @@ public class CameraInfoUIController : MonoBehaviour
         nextRefresh = now + 0.1;
 
         if (velocityText != null)
-            velocityText.text = $"Velocity: {body.velocity.magnitude * SimulationUnits.MetersPerUnit:F2} m/s";
+            velocityText.text = $"Velocity:<pos=49%><color=#F1F8FF>{body.velocity.magnitude * SimulationUnits.MetersPerUnit:F2} m/s</color>";
         if (altitudeText != null)
-            altitudeText.text = $"Altitude: {(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km";
+            altitudeText.text = $"Altitude:<pos=49%><color=#F1F8FF>{(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km</color>";
         if (trackingObjectNameText != null)
         {
             trackingObjectNameText.richText = false;

@@ -188,6 +188,8 @@ public class UIRoot : MonoBehaviour
     private void ApplyFlightControls(Visibility view)
     {
         flightUI.Apply(view);
+        tutorialController?.SetRightSide(flightUI.Rendezvous.IsModeActive ||
+            (refs.flight.maneuverNodePanel && refs.flight.maneuverNodePanel.activeSelf));
         if (ctx.IsMission)
         {
             UIHelpers.SetActive(refs.navigation.cameraControls, false);
