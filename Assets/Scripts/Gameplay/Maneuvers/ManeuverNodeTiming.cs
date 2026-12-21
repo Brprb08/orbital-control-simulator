@@ -2,6 +2,16 @@ using UnityEngine;
 
 public static class ManeuverNodeTiming
 {
+    public static double DurationSteps(double seconds)
+    {
+        double steps = seconds / BodyRuntimeCoordinator.BaseSimulationStep;
+        double nearest = System.Math.Round(steps);
+        // UI durations arrive as floats. Do not round an already aligned value up a second time.
+        const double floatPrecision = 1.1920928955078125e-7;
+        if (System.Math.Abs(steps - nearest) <= nearest * floatPrecision) steps = nearest;
+        return System.Math.Max(1, System.Math.Ceiling(steps));
+    }
+
     public static bool TryGetBoundOrbitPeriod(BodyService bodyService, NBody body, out float orbitalPeriod)
     {
         orbitalPeriod = 0f;

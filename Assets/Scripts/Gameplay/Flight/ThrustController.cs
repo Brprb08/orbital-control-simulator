@@ -16,8 +16,6 @@ public class ThrustController : MonoBehaviour
     [FormerlySerializedAs("thrustPowerScale"), SerializeField, HideInInspector]
     private float legacyThrustScale = 1f;
     [SerializeField, Min(0.01f)] private float maxThrustTimeScale = 30f;
-    [SerializeField] private string thrustTimeScaleLimitMessage =
-        "Thrust can only be performed at {0}x timescale and below.";
 
     /// <summary>
     /// Migration defaults only. Runtime burns read the target body's propulsion settings.
@@ -197,7 +195,7 @@ public class ThrustController : MonoBehaviour
         float rampedThrustFactor = 1f
     )
     {
-        if (targetBody == null || targetBody.isCentralBody || !targetBody.HasUsableThrust ||
+        if (ctx?.IsMissionReview == true || targetBody == null || targetBody.isCentralBody || !targetBody.HasUsableThrust ||
             !float.IsFinite(rampedThrustFactor) || rampedThrustFactor <= 0f) return;
 
         Vector3 adjustedThrustDirection = thrustDirection.normalized;
@@ -265,7 +263,7 @@ public class ThrustController : MonoBehaviour
 
     public void StartNodeBurn(ManeuverNode node)
     {
-        if (node == null || node.targetBody == null || !node.targetBody.HasUsableThrust) return;
+        if (ctx?.IsMissionReview == true || node == null || node.targetBody == null || !node.targetBody.HasUsableThrust) return;
 
         bool changed = !nodeBurnActive || activeBurnBody != node.targetBody ||
             activeBurnType != node.burnType || activeBurnUsesVector != node.usesVectorDirection ||
@@ -379,7 +377,7 @@ public class ThrustController : MonoBehaviour
 
     private void ShowThrustTimeScaleLimitFeedback(bool showNodeFeedback)
     {
-        string message = string.Format(thrustTimeScaleLimitMessage, FormatTimeScale(maxThrustTimeScale));
+        string message = $"Time warp reduced to {FormatTimeScale(maxThrustTimeScale)}x for thrust.";
 
         if (showNodeFeedback)
             ctx?.ManeuverNodeManager?.uiController?.ShowThrustTimeScaleLimitFeedback(message);
@@ -534,7 +532,7 @@ public class ThrustController : MonoBehaviour
 
     private bool CanStartManualThrust()
     {
-        if (nodeBurnActive)
+        if (nodeBurnActive || ctx?.IsMissionReview == true)
             return false;
 
         ManeuverNode node = ctx != null && ctx.ManeuverNodeManager != null

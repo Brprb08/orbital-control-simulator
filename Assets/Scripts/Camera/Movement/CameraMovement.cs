@@ -146,10 +146,7 @@ public class CameraMovement : MonoBehaviour
                 float radius = Vector3.Distance(focusPosition, targetPosition) * 0.5f +
                     Mathf.Max(focusBody.cameraDistanceRadius, rendezvousTarget.cameraDistanceRadius);
                 focusPosition = (focusPosition + targetPosition) * 0.5f;
-                float verticalHalfFov = mainCamera.fieldOfView * Mathf.Deg2Rad * 0.5f;
-                float horizontalHalfFov = Mathf.Atan(Mathf.Tan(verticalHalfFov) * mainCamera.aspect);
-                float limitingHalfFov = Mathf.Max(0.01f, Mathf.Min(verticalHalfFov, horizontalHalfFov));
-                float fitDistance = radius / Mathf.Sin(limitingHalfFov) * 1.15f;
+                float fitDistance = FitDistance(radius, 1.15f);
                 distance = Mathf.Max(distance, fitDistance, radius + mainCamera.nearClipPlane);
             }
         }
@@ -175,6 +172,28 @@ public class CameraMovement : MonoBehaviour
         );
 
         mainCamera.transform.LookAt(focusPosition);
+    }
+
+    private float FitDistance(float radius, float margin)
+    {
+        float verticalHalfFov = mainCamera.fieldOfView * Mathf.Deg2Rad * 0.5f;
+        float horizontalHalfFov = Mathf.Atan(Mathf.Tan(verticalHalfFov) * mainCamera.aspect);
+        float limitingHalfFov = Mathf.Max(0.01f, Mathf.Min(verticalHalfFov, horizontalHalfFov));
+        return radius / Mathf.Sin(limitingHalfFov) * margin;
+    }
+
+    // Leave space for the mission strip and orbital readouts above and below Earth.
+    public float OrbitViewDistance(float radius) => FitDistance(radius, 2.4f);
+
+    public void FaceOrbitPlane(Vector3 normal)
+    {
+        if (normal == Vector3.zero) return;
+        // Keep the current heading for equatorial orbits and respect the drag pitch limit.
+        if (normal.y > 0) normal = -normal;
+        float tilt = Mathf.Min(80f, Mathf.Asin(Mathf.Clamp01(-normal.y)) * Mathf.Rad2Deg);
+        float heading = tilt >= 80f ? cameraPivotTransform.eulerAngles.y :
+            Mathf.Atan2(normal.x, normal.z) * Mathf.Rad2Deg;
+        cameraPivotTransform.rotation = Quaternion.Euler(tilt, heading, 0);
     }
 
     /// <summary>

@@ -23,6 +23,9 @@ struct Varyings
 {
     float4 positionCS : SV_POSITION;
     noperspective float edgePixels : TEXCOORD0;
+#if defined(DASHED_RING)
+    float ringPhase : TEXCOORD1;
+#endif
 };
 
 Varyings vert(uint vertexID : SV_VertexID)
@@ -69,6 +72,10 @@ Varyings vert(uint vertexID : SV_VertexID)
     center.xy += float2(-direction.y,direction.x) * edge * (2.0 / _ScaledScreenParams.xy) * center.w;
     output.positionCS = center;
     output.edgePixels = edge;
+#if defined(DASHED_RING)
+    // Anchor each dash to the ring even as the subdivision count changes.
+    output.ringPhase = 64.0 * pointIndex / ((_PointCount - 1) * _Subdivisions);
+#endif
     return output;
 }
 
@@ -77,5 +84,8 @@ half4 frag(Varyings input) : SV_Target
     float feather = clamp(fwidth(input.edgePixels), 1.0, 1.5);
     float halfWidth = 0.5 * _LinePixelWidth;
     float coverage = saturate((halfWidth - abs(input.edgePixels)) / feather + 0.5);
+#if defined(DASHED_RING)
+    clip(0.60 - frac(input.ringPhase));
+#endif
     return half4(_Color.rgb, _Color.a * coverage);
 }

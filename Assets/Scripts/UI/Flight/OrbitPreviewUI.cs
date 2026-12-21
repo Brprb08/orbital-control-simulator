@@ -15,7 +15,7 @@ public class OrbitPreviewUI : MonoBehaviour
 
     private void Awake() => Clear();
 
-    public void Show(OrbitalParameters before, OrbitalParameters after, float radius)
+    public void Show(OrbitalParameters before, OrbitalParameters after, float radius, double? fuelLimitSeconds = null)
     {
         if (!after.isValid)
         {
@@ -26,7 +26,9 @@ public class OrbitPreviewUI : MonoBehaviour
         bool bound = after.orbitalPeriod > 0;
         bool wasBound = before.isValid && before.orbitalPeriod > 0;
         if (previewHeading != null)
-            previewHeading.text = "<b><color=#FFD166>AFTER BURN</color><pos=272>CHANGE</b>";
+            previewHeading.text = fuelLimitSeconds.HasValue
+                ? $"<b><color=#FF916E>FUEL EMPTY AT {fuelLimitSeconds.Value:0.00} s</color><pos=272>CHANGE</b>"
+                : "<b><color=#FFD166>AFTER BURN</color><pos=272>CHANGE</b>";
 
         Altitude(previewPeriapsisLabel, "Perigee", after.perigeeRadius, before.perigeeRadius, before.isValid);
         if (bound)

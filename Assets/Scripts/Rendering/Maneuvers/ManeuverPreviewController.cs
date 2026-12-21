@@ -168,10 +168,10 @@ public class ManeuverPreviewController : MonoBehaviour
 
         node.deltaV = prediction.NetVelocityChange;
         node.predictedPropulsiveDeltaVMetersPerSecond = prediction.PropulsiveDeltaVWorld * SimulationUnits.MetersPerUnit;
-        node.predictedFuelUsedKg = (node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms) - prediction.FuelKg;
+        double availableFuel = node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms;
+        node.predictedFuelUsedKg = availableFuel - prediction.FuelKg;
         node.insufficientPropellant = !body.UnlimitedPropellant &&
-            body.FuelFlowKilogramsPerSecond * burnDuration >
-            (node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms) + 1e-9;
+            body.FuelFlowKilogramsPerSecond * burnDuration > availableFuel + 1e-9;
 
         previewOrbitParams = OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, prediction.Position, prediction.Velocity);
@@ -181,7 +181,8 @@ public class ManeuverPreviewController : MonoBehaviour
             // Compare at ignition so coasting and earlier queued burns aren't attributed to this node.
             var before = OrbitalCalculations.CalculateOrbitalParameters(
                 central.TotalMassKilograms, central.state.position, prediction.StartPosition, prediction.StartVelocity);
-            orbitPreviewUI.Show(before, previewOrbitParams, central.radius);
+            orbitPreviewUI.Show(before, previewOrbitParams, central.radius,
+                node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null);
             orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(node));
         }
 

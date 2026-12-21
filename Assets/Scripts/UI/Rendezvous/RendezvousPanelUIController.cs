@@ -82,6 +82,9 @@ public sealed class RendezvousPanelUIController : IDisposable
     public void Initialize()
     {
         planPanel.Initialize();
+        UIHelpers.UseLiteralNames(refs.rendezvousTargetDropdown);
+        if (refs.rendezvousSelectionText) refs.rendezvousSelectionText.richText = false;
+        if (refs.rendezvousTargetMarkerText) refs.rendezvousTargetMarkerText.richText = false;
         controlledPassLabel = InitializeEncounterMarker(refs.rendezvousControlledEncounterMarker);
         targetPassLabel = InitializeEncounterMarker(refs.rendezvousTargetEncounterMarker);
         buttons.Bind(refs.rendezvousViewTargetButton, ViewTarget);
@@ -306,22 +309,29 @@ public sealed class RendezvousPanelUIController : IDisposable
             optionsDirty = true;
             ClearTarget("Target is no longer available. Select another satellite.");
         }
-        else
-        {
-            cameraMovement?.ClearRendezvousFocus();
-            if (target != null)
-            {
-                target.IsRendezvousRenderTarget = false;
-                target.FlightConfigurationChanged -= OnEncounterConfigurationChanged;
-            }
-            InvalidateEncounter();
-            target = candidate;
-            target.IsRendezvousRenderTarget = true;
-            target.FlightConfigurationChanged += OnEncounterConfigurationChanged;
-            nextMarkerTextTime = 0f;
-
-        }
+        else BindTarget(candidate);
         RefreshSelection();
+    }
+
+    internal void SetMissionTarget(NBody candidate)
+    {
+        RefreshSelection();
+        BindTarget(candidate);
+    }
+
+    private void BindTarget(NBody candidate)
+    {
+        cameraMovement?.ClearRendezvousFocus();
+        if (target != null)
+        {
+            target.IsRendezvousRenderTarget = false;
+            target.FlightConfigurationChanged -= OnEncounterConfigurationChanged;
+        }
+        InvalidateEncounter();
+        target = candidate;
+        target.IsRendezvousRenderTarget = true;
+        target.FlightConfigurationChanged += OnEncounterConfigurationChanged;
+        nextMarkerTextTime = 0f;
     }
 
     private void ClearTarget(string message, bool completedPlan = false)

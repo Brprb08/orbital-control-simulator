@@ -1,0 +1,106 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+/// <summary>Only one scene simulates at a time. Keep the actual sandbox objects for the return trip.</summary>
+internal sealed class MissionSession
+{
+    private static MissionSession current;
+    private readonly MissionConsole sandbox;
+    private readonly Scene home;
+    private readonly HashSet<GameObject> roots;
+    private readonly List<GameObject> active = new();
+    private readonly float fixedStep;
+    private MissionDefinition mission;
+    private MissionConsole flight;
+
+    private MissionSession(MissionConsole source, MissionDefinition definition)
+    {
+        sandbox = source;
+        mission = definition;
+        home = source.gameObject.scene;
+        roots = new HashSet<GameObject>(home.GetRootGameObjects());
+        fixedStep = Time.fixedDeltaTime;
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void Reset() => current = null;
+
+    public static bool Suspended(Scene scene) => current != null && current.home == scene;
+
+    public static void Start(MissionConsole source, MissionDefinition definition)
+    {
+        if (current != null) return;
+        current = new MissionSession(source, definition);
+        foreach (var root in current.roots)
+        {
+            if (!root.activeSelf) continue;
+            current.active.Add(root);
+            root.SetActive(false);
+        }
+        current.Load();
+    }
+
+    // Called by the additive scene's bootstrap before BodyService discovers its bodies.
+    public static bool Prepare(Scene scene)
+    {
+        if (current == null || scene == current.home || scene.path != current.home.path) return false;
+        foreach (var body in Object.FindObjectsByType<NBody>(FindObjectsSortMode.None))
+            if (body.gameObject.scene == scene && !body.isCentralBody) body.gameObject.SetActive(false);
+        return true;
+    }
+
+    public static void Bind(MissionConsole console) => current.flight = console;
+
+    private void Load()
+    {
+        SceneManager.sceneLoaded += Loaded;
+        SceneManager.LoadSceneAsync(home.buildIndex, LoadSceneMode.Additive);
+    }
+
+    private void Loaded(Scene scene, LoadSceneMode mode)
+    {
+        if (scene == home || scene.path != home.path) return;
+        SceneManager.sceneLoaded -= Loaded;
+        SceneManager.SetActiveScene(scene);
+        // Objects created by Awake before activation belong to the old active scene.
+        foreach (var root in home.GetRootGameObjects())
+            if (!roots.Contains(root)) SceneManager.MoveGameObjectToScene(root, scene);
+        try
+        {
+            flight.Begin(mission);
+        }
+        catch (System.Exception error)
+        {
+            Debug.LogException(error);
+            Unload(scene, null);
+        }
+    }
+
+    public static void Leave(MissionDefinition next)
+    {
+        if (current?.flight == null) return;
+        current.Unload(current.flight.gameObject.scene, next);
+    }
+
+    private void Unload(Scene scene, MissionDefinition next)
+    {
+        flight = null;
+        Time.timeScale = 0;
+        SceneManager.SetActiveScene(home);
+        SceneManager.UnloadSceneAsync(scene).completed += _ =>
+        {
+            if (next != null)
+            {
+                mission = next;
+                Load();
+                return;
+            }
+            Time.fixedDeltaTime = fixedStep;
+            Time.timeScale = 0;
+            foreach (var root in active) if (root) root.SetActive(true);
+            current = null;
+            sandbox.Close();
+        };
+    }
+}

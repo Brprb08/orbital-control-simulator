@@ -30,6 +30,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     [SerializeField, Min(128)] private int minNodeOrbitSamples = 1024;
     [SerializeField, Min(256)] private int maxNodeOrbitSamples = 6000;
 
+    private SimContext context;
     private BodyService bodyService;
     private TutorialController tutorialController;
     private UIRoot uiRoot;
@@ -49,6 +50,8 @@ public partial class ManeuverNodeManager : MonoBehaviour
     {
         if (node != CurrentNode)
             return;
+        if (trajectoryRenderer && node != null)
+            trajectoryRenderer.NotifyNodeFinished(node.targetBody);
         if (HasRendezvousPlan)
         {
             AdvanceRendezvousPlan();
@@ -77,6 +80,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
         _initialized = true;
 
+        context = ctx;
         bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         if (bodyRuntimeCoordinator != null) bodyRuntimeCoordinator.SatellitesCollided += OnSatelliteCollision;
         trajectoryRenderer = ctx.TrajectoryRenderer;

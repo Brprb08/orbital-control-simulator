@@ -91,6 +91,9 @@ public class ToggleButton : MonoBehaviour
     private void UpdateButtonColor()
     {
         if (!button) return;
+        if (lineType == LineVisibilityController.LineType.Prediction &&
+            button.GetComponentInChildren<TMPro.TMP_Text>(true) is { } label)
+            label.text = isOn ? "Hide Trajectory" : "Show Trajectory";
         var colors = button.colors;
         colors.normalColor = isOn ? activeColor : inactiveColor;
         colors.highlightedColor = colors.normalColor;

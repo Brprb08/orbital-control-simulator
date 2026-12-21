@@ -24,6 +24,7 @@ Shader "Custom/ProceduralScreenSpaceLine"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local _ DASHED_RING
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
@@ -74,6 +75,9 @@ Shader "Custom/ProceduralScreenSpaceLine"
 
             half4 frag(Varyings input) : SV_Target
             {
+                #if defined(DASHED_RING)
+                clip(0.60 - frac(input.uv.y * 64.0));
+                #endif
                 return _Color;
             }
             ENDHLSL

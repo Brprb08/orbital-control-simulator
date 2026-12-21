@@ -4,6 +4,8 @@ using UnityEngine.UI;
 
 public sealed class UIReferences : MonoBehaviour
 {
+    [SerializeField] private MissionConsole missions;
+    public MissionConsole Missions => missions;
     public Navigation navigation = new();
     public Flight flight = new();
     public Engine engine = new();

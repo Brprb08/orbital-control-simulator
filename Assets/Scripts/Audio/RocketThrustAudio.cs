@@ -66,7 +66,7 @@ public class RocketThrustAudio : MonoBehaviour
         float t = 0f;
         while (t < fadeDuration)
         {
-            t += Time.deltaTime;
+            t += Time.unscaledDeltaTime;
             thrustSource.volume = Mathf.Lerp(0f, maxVolume, t / fadeDuration);
             yield return null;
         }
@@ -79,7 +79,8 @@ public class RocketThrustAudio : MonoBehaviour
         float t = 0f;
         while (t < fadeDuration)
         {
-            t += Time.deltaTime;
+            // A report or pause can stop the simulation on the very frame of burnout.
+            t += Time.unscaledDeltaTime;
             thrustSource.volume = Mathf.Lerp(startVolume, 0f, t / fadeDuration);
             yield return null;
         }

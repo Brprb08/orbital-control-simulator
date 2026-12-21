@@ -61,6 +61,9 @@ public class CameraInfoUIController : MonoBehaviour
         if (altitudeText != null)
             altitudeText.text = $"Altitude: {(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km";
         if (trackingObjectNameText != null)
+        {
+            trackingObjectNameText.richText = false;
             trackingObjectNameText.text = body.name;
+        }
     }
 }

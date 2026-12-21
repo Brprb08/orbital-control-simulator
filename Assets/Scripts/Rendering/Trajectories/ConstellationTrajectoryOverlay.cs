@@ -331,6 +331,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
 
             var line = go.AddComponent<ProceduralLineRenderer>();
             line.SetLineWidth(lineWidth);
+            line.SetScreenSpaceLineWidth(1.75f);
             planeLines.Add(line);
         }
     }

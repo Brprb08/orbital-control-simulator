@@ -39,12 +39,12 @@ public class UIRoot : MonoBehaviour
     {
         public readonly bool Free, Manual, Gameplay, Navigation, Flight, Placement, BurnActive;
 
-        public Visibility(CameraMode mode, bool manual, bool gameplay, bool rendezvous, bool burnActive)
+        public Visibility(CameraMode mode, bool manual, bool gameplay, bool rendezvous, bool burnActive, bool review = false)
         {
             Free = mode == CameraMode.Free;
             Manual = Free && manual;
             Gameplay = gameplay;
-            Navigation = gameplay && !rendezvous;
+            Navigation = gameplay && !rendezvous && !review;
             Flight = Navigation && !Free;
             Placement = Navigation && Free;
             BurnActive = burnActive;
@@ -164,7 +164,7 @@ public class UIRoot : MonoBehaviour
     private Visibility CurrentView() => new Visibility(cameraTracker.Mode,
         ctx.PendingVelocityPlacementController != null && ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive,
         gameplayVisible, flightUI.Rendezvous.IsModeActive,
-        ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive);
+        ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive, ctx.IsMissionReview);
 
     private void RefreshAll()
     {
@@ -188,6 +188,13 @@ public class UIRoot : MonoBehaviour
     private void ApplyFlightControls(Visibility view)
     {
         flightUI.Apply(view);
+        if (ctx.IsMission)
+        {
+            UIHelpers.SetActive(refs.navigation.cameraControls, false);
+            UIHelpers.SetActive(refs.navigation.removeSatellite?.gameObject, false);
+            UIHelpers.SetActive(refs.navigation.trackedSatellites?.gameObject, false);
+            UIHelpers.SetActive(refs.rendezvous.rendezvousPanelButton?.gameObject, false);
+        }
         UIHelpers.SetInteractable(refs.navigation.freeCamButton, view.Flight && !view.BurnActive);
         UIHelpers.SetInteractable(refs.navigation.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
         timeUI.SetPauseButtonInteractable(!view.BurnActive && ctx.TimeController?.IsPlanningHeld != true);

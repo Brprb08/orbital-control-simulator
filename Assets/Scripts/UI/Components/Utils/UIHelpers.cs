@@ -11,6 +11,21 @@ using UnityEngine.UI;
 /// </summary>
 public static class UIHelpers
 {
+    public static Vector2 IndicatorPosition(Rect cameraPixels, Vector2 viewport, float padding)
+    {
+        Vector2 pixel = Rect.NormalizedToPoint(cameraPixels, viewport);
+        return new Vector2(
+            Mathf.Clamp(pixel.x, cameraPixels.xMin + padding, cameraPixels.xMax - padding),
+            Mathf.Clamp(pixel.y, cameraPixels.yMin + padding, cameraPixels.yMax - padding));
+    }
+
+    public static void UseLiteralNames(TMP_Dropdown dropdown)
+    {
+        if (!dropdown) return;
+        if (dropdown.captionText) dropdown.captionText.richText = false;
+        if (dropdown.itemText) dropdown.itemText.richText = false;
+    }
+
     public static string FormatCountdown(double seconds)
     {
         var duration = TimeSpan.FromSeconds(Math.Max(0, seconds));

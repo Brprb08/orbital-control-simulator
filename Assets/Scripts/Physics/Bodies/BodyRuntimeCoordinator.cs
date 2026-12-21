@@ -104,10 +104,13 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         GUI.Box(new Rect((Screen.width - 320f) * 0.5f, 32f, 320f, 56f), "Impact confirmed", impactMessageStyle);
     }
 
+    internal event System.Action SimulationAdvanced;
+
     public void AdvanceSimulation(float deltaTime)
     {
         simulationStep++;
         accumulatedSimulationTime += Mathf.Max(0f, deltaTime);
+        SimulationAdvanced?.Invoke();
     }
 
     /// <summary>

@@ -13,7 +13,9 @@ public class AmbientManager : MonoBehaviour
     [Range(0f, 1f)]
     public float masterVolume = 1f;
 
-    void Start()
+    private float resumeAt;
+
+    private void Awake()
     {
         if (ambientClips == null || ambientClips.Count == 0)
         {
@@ -29,8 +31,19 @@ public class AmbientManager : MonoBehaviour
 
         // Shuffle the clip order
         ShuffleClips();
+    }
 
-        StartCoroutine(PlayAmbientLoop());
+    private void OnEnable()
+    {
+        if (audioSource) StartCoroutine(PlayAmbientLoop());
+    }
+
+    private void OnDisable()
+    {
+        if (!audioSource) return;
+        StopAllCoroutines();
+        resumeAt = audioSource.time;
+        audioSource.Stop();
     }
 
     private IEnumerator PlayAmbientLoop()
@@ -39,13 +52,15 @@ public class AmbientManager : MonoBehaviour
         {
             AudioClip clip = ambientClips[currentClipIndex];
             audioSource.clip = clip;
+            audioSource.time = resumeAt;
+            resumeAt = 0f;
             audioSource.Play();
 
             // Fade in
             yield return StartCoroutine(FadeVolume(0f, 1f, fadeDuration));
 
             // Wait until just before the clip ends
-            yield return new WaitForSecondsRealtime(clip.length - fadeDuration);
+            yield return new WaitForSecondsRealtime(Mathf.Max(0f, clip.length - audioSource.time - fadeDuration));
 
             // Fade out
             yield return StartCoroutine(FadeVolume(1f, 0f, fadeDuration));

@@ -174,5 +174,292 @@ public class FlightExecution_EditModeTests
         Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(plan.DeltaV).Within(.01));
         Assert.That(400 - body.FuelMassKilograms, Is.EqualTo(plan.FuelKg).Within(.01));
     }
+
+    [TestCase(MissionDefinition.Difficulty.Easy, 0, .02f)]
+    [TestCase(MissionDefinition.Difficulty.Normal, 0, 1.5f)]
+    [TestCase(MissionDefinition.Difficulty.Hard, 0, 5f)]
+    [TestCase(MissionDefinition.Difficulty.Hard, -30, .6f)]
+    [TestCase(MissionDefinition.Difficulty.Hard, 30, 1.5f)]
+    [TestCase(MissionDefinition.Difficulty.Hard, 0, 5f, true)]
+    public void Apogee_mission_reference_flight(MissionDefinition.Difficulty level, int offset, float tick,
+        bool wasteFuelAtApogee = false)
+    {
+        var mission = new MissionDefinition(level);
+        rig.Earth.radius = 637.81f;
+        rig.Earth.trueMass = 5.972168e24;
+        double mu = PhysicsConstants.GDouble * rig.Earth.trueMass;
+        body.dragCoefficient = 2.2f;
+        Assert.IsTrue(body.TrySetMassesKilograms(MissionDefinition.DryMass, mission.Fuel));
+        Assert.IsTrue(body.TrySetUnlimitedPropellant(!mission.Finite));
+        mission.InitialState(rig.Earth.radius, mu, out var p, out var v);
+        body.state.position = p.ToVector3().ToDouble3();
+        body.state.velocity = v.ToVector3().ToDouble3();
+        var initial = OrbitalCalculations.TryParams(body, rig.BodyService);
+        double Km(float r) => (r - rig.Earth.radius) * SimulationUnits.KilometersPerUnit;
+        Assert.That(Km(initial.apogeeRadius), Is.EqualTo(mission.Apogee).Within(.02));
+        Assert.That(Km(initial.perigeeRadius), Is.EqualTo(mission.Perigee).Within(.02));
+
+        double rp = rig.Earth.radius + mission.Perigee / 10d;
+        double Speed(double altitude) => Math.Sqrt(mu * (2 / rp - 2 / (rp + rig.Earth.radius + altitude / 10)));
+        double dv = (Speed(MissionDefinition.Goal) - Speed(mission.Apogee)) * SimulationUnits.MetersPerUnit;
+        double exhaust = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+        double duration = body.TotalMassKilograms / MissionDefinition.Thrust *
+            (mission.Finite ? exhaust * (1 - Math.Exp(-dv / exhaust)) : dv);
+        var node = new ManeuverNode
+        {
+            targetBody = body, isFinalized = true, burnType = BurnType.Prograde,
+            burnTime = wasteFuelAtApogee || !mission.Finite ? 1 : initial.timeToPerigee + offset - duration / 2,
+            duration = wasteFuelAtApogee ? 12 : duration
+        };
+        typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
+        Assert.That(node.burnTime, Is.InRange(0d, 3100d));
+        for (double t = 0; t < node.burnTime + node.duration + 2; t += tick) step(tick);
+        var final = OrbitalCalculations.TryParams(body, rig.BodyService);
+        TestContext.WriteLine($"Apogee {Km(final.apogeeRadius):F2} km, fuel left {body.FuelMassKilograms:F3} kg");
+        Assert.AreEqual(!wasteFuelAtApogee, mission.MeetsGoal(Km(final.apogeeRadius), Km(final.perigeeRadius)));
+        if (mission.Finite) Assert.AreEqual(wasteFuelAtApogee, body.FuelMassKilograms == 0);
+    }
+
+    [Test]
+    public void Mission_review_rejects_manual_thrust_and_new_nodes()
+    {
+        nodes.Initialize(rig.Ctx);
+        typeof(SimContext).GetProperty("IsMissionReview").SetValue(rig.Ctx, true);
+        rig.Ctx.ThrustController.ApplyThrust(body, UnityEngine.Vector3.forward);
+        nodes.OnAddManeuverNode();
+        Assert.IsFalse(nodes.HasNode);
+        Assert.AreEqual(UnityEngine.Vector3.zero, body.state.force);
+        step(1);
+        Assert.AreEqual(0, body.DeliveredDeltaVMetersPerSecond);
+        Assert.AreEqual(1, rig.Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Preview_explains_fuel_cutoff_and_clears_it_for_shorter_burns(bool queued)
+    {
+        Assert.IsTrue(body.TrySetFuelMassKilograms(queued ? 100 : 24));
+        Assert.IsTrue(body.TrySetUnlimitedPropellant(false));
+        var preview = rig.Root.AddComponent<ManeuverPreviewController>();
+        var readout = rig.Root.AddComponent<OrbitPreviewUI>();
+        var label = new UnityEngine.GameObject("Heading", typeof(UnityEngine.RectTransform));
+        label.transform.SetParent(rig.Root.transform);
+        readout.previewHeading = label.AddComponent<TMPro.TextMeshProUGUI>();
+        typeof(ManeuverPreviewController).GetField("orbitPreviewUI", BindingFlags.NonPublic | BindingFlags.Instance)
+            .SetValue(preview, readout);
+        preview.Initialize(rig.BodyService, rig.Ctx.BodyRuntimeCoordinator, rig.Root.AddComponent<TrajectoryRenderer>());
+        var node = new ManeuverNode
+        {
+            targetBody = body, burnTime = 20, duration = 20, burnType = BurnType.Prograde,
+            hasPredictionSeed = queued, predictionSeedFuelKg = 24, predictionSeedMassKg = 624,
+            predictionSeedPosition = body.state.position, predictionSeedVelocity = body.state.velocity
+        };
+        preview.RequestReadoutRefresh(node, true);
+        Assert.IsTrue(node.insufficientPropellant);
+        StringAssert.Contains($"FUEL EMPTY AT {24 / body.FuelFlowKilogramsPerSecond:0.00} s", readout.previewHeading.text);
+        node.duration = 4;
+        preview.RequestReadoutRefresh(node, true);
+        Assert.IsFalse(node.insufficientPropellant);
+        StringAssert.Contains("AFTER BURN", readout.previewHeading.text);
+    }
+
+
+    [Test]
+    public void Navigation_and_transfer_reference_flights(
+        [Values(MissionDefinition.Objective.Period, MissionDefinition.Objective.Tilt,
+            MissionDefinition.Objective.TimedOrbit, MissionDefinition.Objective.Realign,
+            MissionDefinition.Objective.Shape, MissionDefinition.Objective.Transfer,
+            MissionDefinition.Objective.Switchback, MissionDefinition.Objective.Phase,
+            MissionDefinition.Objective.Pursuit, MissionDefinition.Objective.DropIn, MissionDefinition.Objective.Crossing)] MissionDefinition.Objective task,
+        [Values] MissionDefinition.Difficulty level)
+    {
+        var mission = new MissionDefinition(level, task);
+        rig.Earth.radius = 637.81f;
+        rig.Earth.trueMass = 5.972168e24;
+        double mu = PhysicsConstants.GDouble * rig.Earth.trueMass;
+        Assert.IsTrue(body.TrySetMassesKilograms(MissionDefinition.DryMass, mission.Fuel));
+        Assert.IsTrue(body.TrySetUnlimitedPropellant(!mission.Finite));
+        mission.InitialState(rig.Earth.radius, mu, out var p, out var v);
+        body.radius = SatelliteSizing.DefaultPhysicalRadiusMeters / SimulationUnits.MetersPerUnit;
+        body.dragCoefficient = 2.2f;
+        body.state.position = p.ToVector3().ToDouble3();
+        body.state.velocity = v.ToVector3().ToDouble3();
+        var initial = OrbitalCalculations.TryParams(body, rig.BodyService);
+        Assert.IsFalse(mission.MeetsGoal(mission.Apogee, mission.Perigee, initial));
+
+        double Radius(double km) => rig.Earth.radius + km / SimulationUnits.KilometersPerUnit;
+        double Speed(double r, double other) => Math.Sqrt(mu * (2 / r - 2 / (r + other)));
+        double HalfLap(double r, double other) => Math.PI * Math.Sqrt(Math.Pow((r + other) / 2, 3) / mu);
+        double Axis(double period) => Math.Pow(mu * Math.Pow(period / (2 * Math.PI), 2), 1d / 3);
+        double mass = body.TotalMassKilograms;
+        double end = 0;
+        var queue = (Queue<ManeuverNode>)typeof(ManeuverNodeManager)
+            .GetField("manualQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nodes);
+
+        void Burn(double center, double change, bool plane = false)
+        {
+            double dv = Math.Abs(change) * SimulationUnits.MetersPerUnit;
+            double exhaust = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+            double burned = mass * (1 - Math.Exp(-dv / exhaust));
+            double duration = (mission.Finite ? burned * exhaust : mass * dv) / MissionDefinition.Thrust;
+            // Use only durations available on the maneuver controls.
+            duration = Math.Round(duration / .02) * .02;
+            if (mission.Finite) mass -= duration * MissionDefinition.Thrust / exhaust;
+            var node = new ManeuverNode
+            {
+                targetBody = body, isFinalized = true, burnType = plane ? BurnType.Normal :
+                    change < 0 ? BurnType.Retrograde : BurnType.Prograde,
+                burnTime = center - duration / 2, duration = duration
+            };
+            typeof(ManeuverNodeManager).GetMethod("BuildNodeFixedStepSchedule", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(nodes, new object[] { node });
+            Assert.Greater(node.burnTime, end);
+            if (end == 0) typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
+            else queue.Enqueue(node);
+            end = center + duration / 2;
+        }
+
+        double low = Radius(mission.Perigee), high = Radius(mission.Apogee);
+        double outer = Radius(mission.Target), inner = Radius(mission.LowTarget);
+        double atLow = low == high ? 60 : initial.timeToPerigee;
+        double atHigh = low == high ? 60 : initial.timeToApogee;
+        NBody relay = null;
+        RendezvousHold hold = null;
+        switch (task)
+        {
+            case MissionDefinition.Objective.TimedOrbit:
+                double circular = Axis(5700);
+                Burn(atHigh, Speed(high, circular) - Speed(high, low));
+                Burn(atHigh + HalfLap(high, circular), Speed(circular, circular) - Speed(circular, high));
+                break;
+            case MissionDefinition.Objective.Realign:
+                Burn(atHigh, Speed(high, low) * mission.InitialTilt * Math.PI / 180, true);
+                Burn(atHigh + 25, Speed(high, inner) - Speed(high, low));
+                Burn(atHigh + HalfLap(high, inner), Speed(inner, outer) - Speed(inner, high));
+                break;
+            case MissionDefinition.Objective.Switchback:
+            case MissionDefinition.Objective.Transfer:
+                Burn(atLow, Speed(low, outer) - Speed(low, high));
+                double arrival = atLow + HalfLap(low, outer);
+                if (mission.HasPlaneGoal)
+                {
+                    Burn(arrival, Speed(outer, low) * mission.TargetTilt * Math.PI / 180, true);
+                    arrival += 28;
+                }
+                Burn(arrival, Speed(outer, inner) - Speed(outer, low));
+                break;
+            case MissionDefinition.Objective.Pursuit:
+            case MissionDefinition.Objective.DropIn:
+            case MissionDefinition.Objective.Crossing:
+            case MissionDefinition.Objective.Phase:
+                relay = new UnityEngine.GameObject("Relay").AddComponent<NBody>();
+                relay.transform.SetParent(rig.Root.transform);
+                relay.radius = body.radius;
+                relay.dragCoefficient = body.dragCoefficient;
+                rig.BodyService.Register(relay);
+                relay.trueMass = 600;
+                mission.TargetState(rig.Earth.radius, mu, out p, out v);
+                relay.state.position = p.ToVector3().ToDouble3();
+                relay.state.velocity = v.ToVector3().ToDouble3();
+                hold = new RendezvousHold(mission);
+                if (task != MissionDefinition.Objective.Phase)
+                {
+                    double departure;
+                    if (task == MissionDefinition.Objective.Crossing)
+                    {
+                        Burn(HalfLap(low, low), Speed(low, low) * mission.InitialTilt * Math.PI / 180, true);
+                        departure = HalfLap(low, low) + 25;
+                    }
+                    else
+                    {
+                        int index = (int)level;
+                        departure = task == MissionDefinition.Objective.Pursuit
+                            ? new[] { 180, 450, 900 }[index] : new[] { 240, 600, 1200 }[index];
+                    }
+                    Burn(departure, Speed(low, outer) - Speed(low, low));
+                    Burn(departure + HalfLap(low, outer), Speed(outer, outer) - Speed(outer, low));
+                    break;
+                }
+                int laps = level == MissionDefinition.Difficulty.Hard ? 2 : 1;
+                // Finish on the side of Relay that avoids crossing through it during braking.
+                double gap = mission.PhaseDegrees / 360;
+                double period = 2 * HalfLap(low, low) * (1 - gap / laps);
+                double change = Speed(low, 2 * Axis(period) - low) - Speed(low, low);
+                if (level != MissionDefinition.Difficulty.Hard)
+                    change += Math.Sign(change) * .3 / SimulationUnits.MetersPerUnit;
+                Burn(atLow, change);
+                double duration = nodes.CurrentNode.duration;
+                double ve = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+                double delivered = mission.Finite ? ve * Math.Log(body.TotalMassKilograms / mass)
+                    : duration * MissionDefinition.Thrust / mass;
+                double speed = Speed(low, low) + Math.Sign(change) * delivered / SimulationUnits.MetersPerUnit;
+                double a = 1 / (2 / low - speed * speed / mu);
+                period = 2 * Math.PI * Math.Sqrt(a * a * a / mu);
+                Burn(atLow + period * laps, -Math.Sign(change) * delivered / SimulationUnits.MetersPerUnit);
+                break;
+            case MissionDefinition.Objective.Tilt:
+                Burn(atHigh, Speed(high, low) * Math.PI / 60, true);
+                break;
+            default:
+                double axis = task == MissionDefinition.Objective.Shape ? low / (1 - .05) : Axis(6000);
+                Burn(atLow, Speed(low, 2 * axis - low) - Speed(low, high));
+                break;
+        }
+
+        double finish = end + 2 + (hold != null ? MissionDefinition.HoldSeconds : 0);
+        for (double t = 0; t < finish; t += .6f)
+        {
+            step(.6f);
+            if (hold != null)
+                hold.Sample(t, relay.state.position - body.state.position, relay.state.velocity - body.state.velocity, t > end);
+        }
+        var final = OrbitalCalculations.TryParams(body, rig.BodyService);
+        double Km(float radius) => (radius - rig.Earth.radius) * SimulationUnits.KilometersPerUnit;
+        double ap = Km(final.apogeeRadius), pe = Km(final.perigeeRadius);
+        TestContext.WriteLine($"{task} {level} Pe {pe:F3}, Ap {ap:F3}, i {final.inclination:F4}, e {final.eccentricity:F6}, T {final.orbitalPeriod:F3}, fuel {body.FuelMassKilograms:F3}");
+        if (hold != null)
+        {
+            TestContext.WriteLine($"Gap {hold.RangeKm:F3} km, relative speed {hold.Speed:F3} m/s");
+            Assert.IsTrue(hold.Complete);
+            Assert.Greater(hold.RangeKm, .1);
+            return;
+        }
+        Assert.IsTrue(mission.MeetsGoal(ap, pe, final));
+        Assert.IsFalse(mission.MeetsGoal(ap, 249, final));
+        if (mission.HasPlaneGoal) final.inclination = (float)mission.InitialTilt;
+        else if (task == MissionDefinition.Objective.TimedOrbit) final.eccentricity = .05f;
+        else return;
+        Assert.IsFalse(mission.MeetsGoal(ap, pe, final));
+    }
+
+    [TestCase(1.28f, 64)]
+    [TestCase(2.54f, 127)]
+    [TestCase(3.98f, 199)]
+    [TestCase(3.981f, 200)]
+    public void Duration_alignment_preserves_whole_steps_and_rounds_partial_steps_up(float seconds, int steps)
+    {
+        Assert.AreEqual(steps, ManeuverNodeTiming.DurationSteps(seconds));
+        Assert.AreEqual(steps, ManeuverNodeTiming.DurationSteps((float)(steps * BodyRuntimeCoordinator.BaseSimulationStep)));
+    }
+
+    [Test]
+    public void Rendezvous_requires_continuous_slow_coast()
+    {
+        var mission = new MissionDefinition(MissionDefinition.Difficulty.Hard, MissionDefinition.Objective.Phase);
+        var hold = new RendezvousHold(mission);
+        var gap = new double3(.1, 0, 0);
+        hold.Sample(0, gap, double3.zero, true);
+        hold.Sample(29, gap, new double3(0, .001, 0), true);
+        Assert.IsFalse(hold.Holding, "A sideways flyby has zero range rate but too much relative speed.");
+        hold.Sample(30, gap, double3.zero, true);
+        hold.Sample(59, gap, double3.zero, false);
+        hold.Sample(60, gap, double3.zero, true);
+        hold.Sample(89, gap, double3.zero, true);
+        Assert.IsFalse(hold.Complete);
+        hold.Sample(90, gap, double3.zero, true);
+        Assert.IsTrue(hold.Complete);
+        hold.Sample(91, gap * 10, double3.zero, true);
+        Assert.IsFalse(hold.Holding);
+    }
 }
 

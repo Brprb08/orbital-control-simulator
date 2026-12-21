@@ -95,6 +95,7 @@ public class BodyDropdownManager : MonoBehaviour
         if (bodyService == null)
             Debug.LogError("[BodyDropdown] BodyService missing from context.");
 
+        UIHelpers.UseLiteralNames(bodyDropdown);
         BindRegistryListener();
         RebuildOptionsAndSelection();
     }

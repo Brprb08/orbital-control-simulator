@@ -385,8 +385,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     private static float QuantizeBurnDuration(float seconds)
     {
-        float step = Mathf.Max(1e-5f, BodyRuntimeCoordinator.BaseSimulationStep);
-        return Mathf.Ceil(seconds / step) * step;
+        const float step = BodyRuntimeCoordinator.BaseSimulationStep;
+        return (float)(ManeuverNodeTiming.DurationSteps(seconds) * step);
     }
 
     private static float QuantizeThrustScale(float scale)
@@ -531,8 +531,9 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     {
         baseFeedback = message ?? string.Empty;
         if (maneuverFeedbackText != null)
-            maneuverFeedbackText.text = baseFeedback + (insufficientFuel
-                ? "\nInsufficient fuel for the full burn. Preview includes early thrust cutoff." : "");
+            maneuverFeedbackText.text = insufficientFuel
+                ? "<color=#FF916E>Insufficient fuel. Extra burn time adds no thrust.</color>\n" + baseFeedback
+                : baseFeedback;
     }
 
 }

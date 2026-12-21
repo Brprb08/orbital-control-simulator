@@ -283,7 +283,7 @@ public class TrajectoryRenderer_EditModeTests
         Assert.IsTrue(tr.burnLine.HasPoints);
 
         SetPrivateField(tr, "isThrusting", false);
-        InvokePrivateMethod(tr, "HandleThrustStopped", true);
+        InvokePrivateMethod(tr, "HandleThrustStopped");
         tr.transform.position = Vector3.right * 200;
         trace.Update(false, tr.transform, 20);
         Assert.AreEqual(!removeDuringBurn, tr.burnLine.HasPoints);

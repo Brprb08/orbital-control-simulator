@@ -177,6 +177,7 @@ public sealed class TrajectoryLineSet
 
         line.SetLineColor("#" + hex);
         line.SetLineWidth(0.1f);
+        line.SetScreenSpaceLineWidth(2.25f);
 
         return line;
     }

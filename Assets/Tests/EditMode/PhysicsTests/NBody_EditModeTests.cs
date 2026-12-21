@@ -81,6 +81,10 @@ public class NBody_EditModeTests
     {
         rig = SimTestBootstrap.CreateBasic(1);
         var body = rig.Satellites[0];
+        float original = body.EngineThrustNewtons;
+        Assert.IsFalse(body.TryConfigurePropulsion(1e30f, 300));
+        Assert.IsFalse(body.TryConfigurePropulsion(NBody.MaxThrustNewtons, 300, 2));
+        Assert.AreEqual(original, body.EngineThrustNewtons);
         Assert.IsFalse(body.TryConfigurePropulsion(float.NaN, 300));
         Assert.IsFalse(body.TryConfigurePropulsion(10000, 0));
         Assert.IsFalse(body.TryConfigurePropulsion(float.MaxValue, 300, 2));

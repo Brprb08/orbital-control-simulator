@@ -139,9 +139,9 @@ public class ObjectPlacementManager : MonoBehaviour
 
         SetFeedback(
             "Setting Satellite Velocity:\n\n" +
-            "â€¢ Choose prograde/retrograde and orbit shaping.\n" +
-            "â€¢ Adjust speed scale or enter an exact vector.\n" +
-            "â€¢ Click Set Velocity when the preview looks right."
+            "\u2022 Choose prograde/retrograde and orbit shaping.\n" +
+            "\u2022 Adjust speed scale or enter an exact vector.\n" +
+            "\u2022 Click Set Velocity when the preview looks right."
         );
 
         UIHelpers.ClearSelection();

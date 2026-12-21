@@ -55,6 +55,18 @@ public class PlacementFieldsUI
         this.uiRoot = uiRoot;
         this.tutorialController = tutorialController;
         this.mainCamera = mainCamera;
+        if (refs.feedbackText) refs.feedbackText.richText = false;
+        UseLiteralName(refs.nameInputField);
+        UseLiteralName(refs.kepNameInputField);
+        UseLiteralName(refs.tleNameInputField);
+        UseLiteralName(refs.constellationNamePrefixInputField);
+    }
+
+    private static void UseLiteralName(TMP_InputField field)
+    {
+        if (!field) return;
+        field.richText = false;
+        if (field.textComponent) field.textComponent.richText = false;
     }
 
     public void BindTutorialHooks()

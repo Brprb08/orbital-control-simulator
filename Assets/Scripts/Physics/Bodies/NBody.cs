@@ -101,6 +101,8 @@ public class NBody : MonoBehaviour
     [SerializeField, HideInInspector] private float specificImpulseSeconds = 300f;
     [SerializeField, HideInInspector] private float thrustScale = 1f;
 
+    // Bound both input and scaled force before either reaches prediction or native integration.
+    public const float MaxThrustNewtons = 100_000_000f;
     public float EngineThrustNewtons => engineThrustNewtons;
     public float SpecificImpulseSeconds => specificImpulseSeconds;
     public float ThrustScale => thrustScale;
@@ -120,6 +122,7 @@ public class NBody : MonoBehaviour
     public double DeliveredDeltaVMetersPerSecond => cumulativeDeltaVUsed * SimulationUnits.MetersPerKilometer;
     public event Action<NBody> FlightConfigurationChanged;
 
+    internal bool MissionEngineLocked => _ctx?.IsMission == true;
     public bool CanEditFlightConfiguration
     {
         get
@@ -182,9 +185,9 @@ public class NBody : MonoBehaviour
     public bool TryConfigurePropulsion(float thrustNewtons, float ispSeconds, float scale = 1f)
     {
         if (isCentralBody || !CanEditFlightConfiguration ||
-            !float.IsFinite(thrustNewtons) || thrustNewtons < 0f ||
+            !float.IsFinite(thrustNewtons) || thrustNewtons < 0f || thrustNewtons > MaxThrustNewtons ||
             !float.IsFinite(ispSeconds) || ispSeconds <= 0f ||
-            !float.IsFinite(scale) || scale < 0f || !float.IsFinite(thrustNewtons * scale))
+            !float.IsFinite(scale) || scale < 0f || thrustNewtons * scale > MaxThrustNewtons)
             return false;
         bool changed = engineThrustNewtons != thrustNewtons || specificImpulseSeconds != ispSeconds || thrustScale != scale;
         engineThrustNewtons = thrustNewtons;

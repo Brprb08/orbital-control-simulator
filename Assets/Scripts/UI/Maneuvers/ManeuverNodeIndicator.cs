@@ -102,11 +102,7 @@ public class ManeuverNodeIndicator : MonoBehaviour
             return;
         }
 
-        Vector3 screenPos = _mainCamera.WorldToScreenPoint(targetPos);
-
-        float padding = _screenEdgePadding;
-        screenPos.x = Mathf.Clamp(screenPos.x, padding, Screen.width - padding);
-        screenPos.y = Mathf.Clamp(screenPos.y, padding, Screen.height - padding);
+        Vector2 screenPos = UIHelpers.IndicatorPosition(_mainCamera.pixelRect, viewportPos, _screenEdgePadding);
 
         RectTransform canvasRect = _canvas.transform as RectTransform;
         Camera uiCam = _canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _mainCamera;

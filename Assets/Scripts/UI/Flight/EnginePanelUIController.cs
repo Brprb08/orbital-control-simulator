@@ -51,7 +51,7 @@ public sealed class EnginePanelUIController : IDisposable
             refs.enginePresetDropdown.AddOptions(options);
             refs.enginePresetDropdown.onValueChanged.AddListener(SelectPreset);
         }
-        BindInput(refs.engineThrustInputField, ApplyThrust, "Enter a nonnegative thrust.");
+        BindInput(refs.engineThrustInputField, ApplyThrust, $"Thrust must be 0 to {NBody.MaxThrustNewtons:N0} N including scale.");
         BindInput(refs.engineIspInputField, ApplyIsp, "Enter a positive specific impulse.");
         BindInput(refs.engineMassInputField, ApplyMass, "Enter a valid, positive dry mass.");
         BindInput(refs.engineFuelMassInputField, ApplyFuel, "Enter a valid, nonnegative fuel mass.");
@@ -146,7 +146,7 @@ public sealed class EnginePanelUIController : IDisposable
     }
 
     private bool CanEdit() => !refreshing && open && gameplayVisible && body != null &&
-        body == SelectedSatellite() && body.CanEditFlightConfiguration;
+        body == SelectedSatellite() && !body.MissionEngineLocked && body.CanEditFlightConfiguration;
 
     private void BindInput(TMP_InputField field, Func<double, bool> apply, string error)
     {
@@ -177,7 +177,7 @@ public sealed class EnginePanelUIController : IDisposable
         });
     }
 
-    private bool ApplyThrust(double value) => value <= float.MaxValue &&
+    private bool ApplyThrust(double value) => value >= 0 && value <= NBody.MaxThrustNewtons &&
         body.TryConfigurePropulsion((float)value, body.SpecificImpulseSeconds, body.ThrustScale);
     private bool ApplyIsp(double value) => value <= float.MaxValue &&
         body.TryConfigurePropulsion(body.EngineThrustNewtons, (float)value, body.ThrustScale);
@@ -238,7 +238,7 @@ public sealed class EnginePanelUIController : IDisposable
     private void RefreshReadouts()
     {
         if (body == null) return;
-        bool editable = body.CanEditFlightConfiguration;
+        bool editable = !body.MissionEngineLocked && body.CanEditFlightConfiguration;
         UIHelpers.SetInteractable(refs.enginePresetDropdown, editable);
         UIHelpers.SetInteractable(refs.engineThrustInputField, editable);
         UIHelpers.SetInteractable(refs.engineIspInputField, editable);
@@ -271,7 +271,8 @@ public sealed class EnginePanelUIController : IDisposable
             string warning = !body.UnlimitedPropellant && body.FuelMassKilograms <= 0
                 ? "Fuel empty. Thrust unavailable."
                 : node != null && node.insufficientPropellant ? "Low fuel. Burn will cut off early." : "";
-            string message = !editable ? "Stop thrust and clear queued burns to edit."
+            string message = body.MissionEngineLocked ? "Engine and propellant are fixed for this mission."
+                : !editable ? "Stop thrust and clear queued burns to edit."
                 : validationMessage.Length > 0 ? validationMessage
                 : warning.Length > 0 ? ""
                 : body.UnlimitedPropellant ? "Fuel adds mass but is never consumed."

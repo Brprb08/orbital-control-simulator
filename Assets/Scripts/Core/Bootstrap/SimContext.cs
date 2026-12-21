@@ -2,6 +2,8 @@ using System;
 
 public class SimContext
 {
+    public bool IsMission { get; internal set; }
+    public bool IsMissionReview { get; internal set; }
     public BodyService BodyService { get; set; }
     public BodyRuntimeCoordinator BodyRuntimeCoordinator { get; set; }
     public CameraController CameraController { get; set; }

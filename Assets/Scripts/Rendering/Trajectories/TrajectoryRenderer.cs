@@ -81,8 +81,8 @@ public class TrajectoryRenderer : MonoBehaviour
     private bool savedOriginalOrbit;
     private bool fullPassRequested;
     private bool wasThrusting;
-    private bool wasNodeBurn;
-    private bool manualBallisticOrbitDisplayPreferred;
+    private bool nodeFinished;
+    private bool ballisticOrbitDisplayPreferred;
 
     private bool showPredictionUser = true;
     private bool showOriginUser = true;
@@ -517,6 +517,7 @@ public class TrajectoryRenderer : MonoBehaviour
                     go.layer = gameObject.layer;
                     go.transform.SetParent(transform, false);
                     rendezvousOrbitLine = go.AddComponent<ProceduralLineRenderer>();
+                    rendezvousOrbitLine.SetScreenSpaceLineWidth(2.25f);
                     rendezvousOrbitLine.SetLineColor("#" + ColorUtility.ToHtmlStringRGB(rendezvousOrbitColor));
                 }
                 var clipper = new TrajectoryCentralBodyCache(central);
@@ -546,8 +547,8 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         isThrusting = false;
         wasThrusting = false;
-        wasNodeBurn = false;
-        manualBallisticOrbitDisplayPreferred = false;
+        nodeFinished = false;
+        ballisticOrbitDisplayPreferred = false;
         savedOriginalOrbit = false;
         fullPassRequested = false;
         trackedPredictionOwnershipActive = false;
@@ -733,8 +734,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
         if (nowThrusting && !savedOriginalOrbit)
         {
-            wasNodeBurn = thrustController.IsNodeBurnActive;
-            manualBallisticOrbitDisplayPreferred = false;
+            ballisticOrbitDisplayPreferred = false;
             CapturePreManeuverFromLatest();
             savedOriginalOrbit = true;
         }
@@ -745,13 +745,20 @@ public class TrajectoryRenderer : MonoBehaviour
 
         isThrusting = nowThrusting;
 
-        if (wasThrusting && !isThrusting)
-            HandleThrustStopped(wasNodeBurn);
+        if ((wasThrusting || nodeFinished) && !isThrusting)
+            HandleThrustStopped();
 
         wasThrusting = isThrusting;
     }
 
-    private void HandleThrustStopped(bool nodeBurn)
+    // Physics can execute an entire short node between two rendered frames.
+    public void NotifyNodeFinished(NBody body)
+    {
+        if (body == trackedBody)
+            nodeFinished = true;
+    }
+
+    private void HandleThrustStopped()
     {
         // Only retain a completed trace alongside its removable reference orbit.
         if (!HasPreManeuverSnapshot)
@@ -760,18 +767,15 @@ public class TrajectoryRenderer : MonoBehaviour
         InvalidatePredictionWork();
         ResetContinuousRefreshState();
 
-        // Direct thrust has no maneuver-preview renderer. Draw its bound,
-        // ballistic orbit immediately so a short pulse at high time scale does
-        // not leave the player staring at a stale fast-preview arc while the
-        // GPU works through the long numerical pass.
-        manualBallisticOrbitDisplayPreferred = !nodeBurn && RenderManualBallisticOrbit();
+        // Start the visible orbit at the actual post-burn state while the full pass runs.
+        ballisticOrbitDisplayPreferred = RenderBallisticOrbit();
 
         RequestFullOrbitPass();
         MarkOrbitDirty();
-        wasNodeBurn = false;
+        nodeFinished = false;
     }
 
-    private bool RenderManualBallisticOrbit()
+    private bool RenderBallisticOrbit()
     {
         if (trackedBody == null || bodyService == null || bodyService.CentralBody == null)
             return false;
@@ -992,7 +996,7 @@ public class TrajectoryRenderer : MonoBehaviour
         latestPredictionDeltaTime = 0f; // Nonuniform geometry, never a timed snapshot.
         predictionLine?.UpdateLine(orbit, smoothClosedLoop: true);
         CachePredictionSourceState(body, request);
-        manualBallisticOrbitDisplayPreferred = false;
+        ballisticOrbitDisplayPreferred = false;
         orbitIsDirty = false;
         return true;
     }
@@ -1024,17 +1028,17 @@ public class TrajectoryRenderer : MonoBehaviour
         Vector3[] rawPoints = resultArray ?? Array.Empty<Vector3>();
         Vector3[] clippedPoints = ClipTrackedPrediction(rawPoints);
 
-        // Keep the immediate manual-thrust ellipse if the capped numerical
+        // Keep the immediate post-burn ellipse if the capped numerical
         // result has not made a complete revolution yet. A completed numerical
         // path still wins, preserving the predictor's drag/third-body model.
         bool numericalPathClosed = clippedPoints.Length < rawPoints.Length;
-        if (manualBallisticOrbitDisplayPreferred && !numericalPathClosed)
-            RenderManualBallisticOrbit();
+        if (ballisticOrbitDisplayPreferred && !numericalPathClosed)
+            RenderBallisticOrbit();
         else
         {
             predictionLine?.UpdateLine(clippedPoints, smoothClosedLoop: true);
             if (numericalPathClosed)
-                manualBallisticOrbitDisplayPreferred = false;
+                ballisticOrbitDisplayPreferred = false;
         }
 
         CachePredictionSourceState(body, request);

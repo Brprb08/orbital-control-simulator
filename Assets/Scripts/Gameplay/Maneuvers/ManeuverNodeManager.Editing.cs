@@ -5,7 +5,7 @@ public partial class ManeuverNodeManager
 {
     public void OnAddManeuverNode()
     {
-        if (HasRendezvousPlan)
+        if (HasRendezvousPlan || context?.IsMissionReview == true)
             return;
         if (ManualNodeCount >= MaxManualNodes)
         {
@@ -118,7 +118,7 @@ public partial class ManeuverNodeManager
 
     public void FinalizeManeuver()
     {
-        if (HasRendezvousPlan)
+        if (HasRendezvousPlan || context?.IsMissionReview == true)
             return;
         if (EditingNode == null)
             return;
@@ -178,7 +178,7 @@ public partial class ManeuverNodeManager
             System.Math.Ceiling((double)currentTime / scheduleDt),
             System.Math.Ceiling((double)node.burnTime / scheduleDt)
         );
-        double burnSteps = System.Math.Max(1, System.Math.Ceiling((double)node.duration / scheduleDt));
+        double burnSteps = ManeuverNodeTiming.DurationSteps(node.duration);
 
         // Legacy debug mirrors cannot represent long-running absolute schedules.
         node.burnStartStep = (int)System.Math.Clamp(startStep, 0, int.MaxValue);

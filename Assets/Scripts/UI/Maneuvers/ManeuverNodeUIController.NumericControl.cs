@@ -226,8 +226,7 @@ public partial class ManeuverNodeUIController
 
         private void SetValueFromParsedInput(float parsedInputValue, bool preserveTypedText)
         {
-            float inputValue = quantize != null ? quantize(parsedInputValue) : parsedInputValue;
-            float sliderValue = inputToSlider != null ? inputToSlider(inputValue) : inputValue;
+            float sliderValue = inputToSlider != null ? inputToSlider(parsedInputValue) : parsedInputValue;
 
             if (slider != null)
                 sliderValue = Mathf.Clamp(sliderValue, slider.minValue, slider.maxValue);
@@ -237,6 +236,7 @@ public partial class ManeuverNodeUIController
 
         private void SetCurrentValue(float sliderValue, bool preserveTypedText, bool notify)
         {
+            if (quantize != null) sliderValue = quantize(sliderValue);
             if (slider != null)
             {
                 suppressSync = true;

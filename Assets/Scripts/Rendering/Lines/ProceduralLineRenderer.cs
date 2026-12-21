@@ -243,6 +243,12 @@ public class ProceduralLineRenderer : MonoBehaviour
         meshDirty = true;
     }
 
+    public void EnableDashedRing()
+    {
+        if (ownedMaterial) ownedMaterial.EnableKeyword("DASHED_RING");
+        if (gpuMaterial) gpuMaterial.EnableKeyword("DASHED_RING");
+    }
+
     public void SetScreenSpaceLineWidth(float widthPixels)
     {
         screenSpaceLineWidthPixels = Mathf.Max(0.1f, widthPixels);
@@ -474,6 +480,7 @@ public class ProceduralLineRenderer : MonoBehaviour
             return false;
         }
         gpuMaterial = new Material(shader);
+        if (ownedMaterial.IsKeywordEnabled("DASHED_RING")) gpuMaterial.EnableKeyword("DASHED_RING");
         return true;
     }
 
@@ -599,7 +606,10 @@ public class ProceduralLineRenderer : MonoBehaviour
         gpuActive = false;
     }
 
-    private void OnDisable() => ReleasePoints();
+    private void OnDisable()
+    {
+        if (!MissionSession.Suspended(gameObject.scene)) ReleasePoints();
+    }
 
     private void OnDestroy()
     {
