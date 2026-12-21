@@ -1116,23 +1116,8 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private Vector3[] ClipTrackedPrediction(Vector3[] points)
     {
-        // Keep the normal trajectory and its visibility rules. Only shorten its
-        // displayed future when a scheduled intercept has a known arrival time.
-        if (points != null && points.Length > 1 && latestPredictionBody == trackedBody &&
-            latestPredictionDeltaTime > 0 && ctx?.ManeuverNodeManager != null &&
-            ctx.ManeuverNodeManager.TryGetActiveInterceptPath(trackedBody, out _, out double start, out double end))
-        {
-            double untilImpact = bodyRuntimeCoordinator.SimulationTimeSeconds + end - start - latestPredictionStartTime;
-            double sampleIndex = untilImpact / latestPredictionDeltaTime;
-            if (sampleIndex > 0 && sampleIndex < points.Length - 1)
-            {
-                int last = (int)System.Math.Floor(sampleIndex);
-                var clipped = new Vector3[last + 2];
-                Array.Copy(points, clipped, last + 1);
-                clipped[last + 1] = Vector3.Lerp(points[last], points[last + 1], (float)(sampleIndex - last));
-                points = clipped;
-            }
-        }
+        // The live orbit and pre-burn snapshot describe unpowered flight.
+        // Only ShowRendezvousPlan ends at the predicted intercept time.
         points = ClipTrajectorySphere(points);
 
         if (clipToSingleOrbit && centralBodyCache != null)

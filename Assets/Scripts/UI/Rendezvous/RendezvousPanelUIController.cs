@@ -256,7 +256,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         {
             refs.rendezvousPanelButton.interactable = refs.rendezvousPanel != null;
             TMP_Text label = refs.rendezvousPanelButton.GetComponentInChildren<TMP_Text>(true);
-            if (label != null) label.text = available && open ? "Normal Mode" : "Rendezvous Mode";
+            if (label != null) label.text = available && open ? "Exit Rendezvous" : "Rendezvous Mode";
         }
     }
 
@@ -371,7 +371,7 @@ public sealed class RendezvousPanelUIController : IDisposable
                 ? "Return to Satellite" : "View Target";
         }
         if (refs.rendezvousSelectionText != null)
-            refs.rendezvousSelectionText.text = $"Controlled: {(controlled != null ? controlled.name : "None")}\nTarget: {(target != null ? target.name : "None")}";
+            refs.rendezvousSelectionText.text = $"Controlled:   {(controlled != null ? controlled.name : "None")}";
         if (refs.rendezvousCancelTargetButton != null) refs.rendezvousCancelTargetButton.interactable = target != null;
         if (refs.rendezvousReadoutText != null) refs.rendezvousReadoutText.text = CurrentReadout();
     }

@@ -17,6 +17,8 @@ public class UIRoot : MonoBehaviour
     private VectorOverlayUIController vectorUI;
     private TutorialUIController tutorialUI;
     private PlacementUIController placementUI;
+    private UnityEngine.UI.Button displayButton;
+    private bool displayExpanded = true;
     private FlightUIController flightUI;
     private CameraModeUIController cameraModeUI;
 
@@ -81,6 +83,22 @@ public class UIRoot : MonoBehaviour
         flightUI = new FlightUIController(refs, ctx, RefreshAll);
         flightUI.Initialize();
 
+        var attitude = FlightHud.ApplyLayout(refs);
+        flightUI.SetAttitudeButton(attitude);
+        displayButton = FlightHud.DisplayButton(refs);
+        buttons.Bind(displayButton, () =>
+        {
+            displayExpanded = !displayExpanded;
+            ApplyDisplayControls(CurrentView());
+            EventSystem.current?.SetSelectedGameObject(null);
+        });
+        buttons.Bind(attitude, () =>
+        {
+            flightUI.SelectPanel(FlightUIController.ThrustUiMode.FreeThrust);
+            RefreshFlightUi();
+            EventSystem.current?.SetSelectedGameObject(null);
+        });
+        buttons.Bind(refs.engine.enginePanelButton, RefreshFlightUi);
         cameraModeUI = new CameraModeUIController(refs);
 
         BindButtons();
@@ -175,8 +193,19 @@ public class UIRoot : MonoBehaviour
         placementUI.Apply(view);
         ctx.ManualVelocityPlacementUIController?.SetVelocityControlsVisible(view.Placement && view.Manual);
         tutorialUI.Apply();
-        vectorUI.Apply(cameraTracker.Mode);
+        vectorUI.RefreshLabel();
+        ApplyDisplayControls(view);
         ApplyFlightControls(view);
+    }
+
+    private void ApplyDisplayControls(Visibility view)
+    {
+        bool available = view.Gameplay && !view.Free;
+        displayButton.gameObject.SetActive(available);
+        var label = displayButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        if (label) label.text = displayExpanded ? "Hide display tools" : "Show display tools";
+        UIHelpers.SetActive(refs.trajectory.toggleOptionsPanel, available && displayExpanded);
+        UIHelpers.SetActive(refs.trajectory.vectorToggleButton?.gameObject, available && displayExpanded);
     }
 
     public void RefreshFlightUi()
@@ -257,7 +286,7 @@ public class UIRoot : MonoBehaviour
 
     private void OnBurnModePressed()
     {
-        flightUI?.ToggleBurnMode();
+        flightUI?.SelectPanel(FlightUIController.ThrustUiMode.ManeuverNodes);
         RefreshFlightUi();
         EventSystem.current?.SetSelectedGameObject(null);
     }

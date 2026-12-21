@@ -47,50 +47,57 @@ public class FlightUIController
         rendezvousPanel.Tick();
     }
 
-    public void ToggleBurnMode()
+    private UnityEngine.UI.Button attitudeButton;
+    private bool expanded = true;
+
+    public void SetAttitudeButton(UnityEngine.UI.Button button) => attitudeButton = button;
+
+    public void ToggleBurnMode() => SelectPanel(thrustUiMode == ThrustUiMode.FreeThrust
+        ? ThrustUiMode.ManeuverNodes : ThrustUiMode.FreeThrust);
+
+    public void SelectPanel(ThrustUiMode mode)
     {
-        if (ShouldLockBurnMode())
-        {
-            RefreshButtonLabel();
-            return;
-        }
-
-        thrustUiMode = thrustUiMode == ThrustUiMode.FreeThrust
-            ? ThrustUiMode.ManeuverNodes
-            : ThrustUiMode.FreeThrust;
-
-        // Leaving node editing cancels its draft and both prediction visuals.
-        // Use the manager's lifecycle so pending preview callbacks are invalidated too.
-        if (thrustUiMode == ThrustUiMode.FreeThrust)
+        if (mode == ThrustUiMode.FreeThrust && ShouldLockBurnMode()) return;
+        bool sameMode = mode == thrustUiMode;
+        expanded = !sameMode || enginePanel.IsOpen || !expanded;
+        enginePanel.Close();
+        thrustUiMode = mode;
+        // Only a deliberate switch to free thrust cancels a draft.
+        if (!sameMode && mode == ThrustUiMode.FreeThrust)
             maneuverNodeManager?.ClearNode();
     }
 
     public void Apply(UIRoot.Visibility view)
     {
         enginePanel.Apply(view);
-        if (ShouldForceManeuverMode())
+        if (ShouldForceManeuverMode() && thrustUiMode != ThrustUiMode.ManeuverNodes)
+        {
             thrustUiMode = ThrustUiMode.ManeuverNodes;
+            expanded = true;
+        }
 
         bool freeThrust = thrustUiMode == ThrustUiMode.FreeThrust;
-        UIHelpers.SetInteractable(refs.burnControlButton, !ShouldLockBurnMode());
+        bool visible = view.Flight && expanded && !enginePanel.IsOpen;
+        UIHelpers.SetInteractable(attitudeButton, !ShouldLockBurnMode());
         UIHelpers.SetActive(refs.burnControlsPanel, view.Flight);
-        UIHelpers.SetActive(refs.thrustButtons, view.Flight && freeThrust);
-        UIHelpers.SetActive(refs.attitudeControlPanel, view.Flight && freeThrust);
-        UIHelpers.SetActive(refs.maneuverNodePanel, view.Flight && !freeThrust);
+        UIHelpers.SetActive(refs.thrustButtons, visible && freeThrust);
+        UIHelpers.SetActive(refs.attitudeControlPanel, visible && freeThrust);
+        UIHelpers.SetActive(refs.maneuverNodePanel, visible && !freeThrust);
         RefreshButtonLabel();
     }
 
     public void RefreshButtonLabel()
     {
-        TMP_Text txt = refs.burnControlButton != null
-            ? refs.burnControlButton.GetComponentInChildren<TMP_Text>(true)
-            : null;
+        bool shown = expanded && !enginePanel.IsOpen;
+        SetLabel(attitudeButton, "Attitude", shown && thrustUiMode == ThrustUiMode.FreeThrust);
+        SetLabel(refs.burnControlButton, "Maneuvers", shown && thrustUiMode == ThrustUiMode.ManeuverNodes);
+    }
 
-        if (txt == null) return;
-
-        txt.text = thrustUiMode == ThrustUiMode.FreeThrust
-            ? "Use Maneuver Nodes"
-            : "Use Free Thrust";
+    private static void SetLabel(UnityEngine.UI.Button button, string title, bool active)
+    {
+        if (!button) return;
+        var label = button.GetComponentInChildren<TMP_Text>(true);
+        if (label) label.text = active ? title + "  -" : title;
     }
 
     private bool ShouldForceManeuverMode()

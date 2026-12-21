@@ -56,10 +56,24 @@ public sealed class RendezvousPlanUIController : IDisposable
         this.showProposal = showProposal; this.clearProposal = clearProposal;
     }
 
+    private UnityEngine.UI.Button settings;
+    private TMP_Text settingsLabel;
+    private bool editingSettings;
+    private string completedMessage;
+
     public void Initialize()
     {
         if (nodes != null) nodes.RendezvousEnded += OnRendezvousEnded;
         InitializeArrivalControls();
+        var build = refs.rendezvousBuildPlanButton;
+        if (build && refs.rendezvousBurnCountDropdown && refs.rendezvousTimingPreferenceDropdown)
+        {
+            settings = UnityEngine.Object.Instantiate(build, build.transform.parent);
+            settings.name = "Btn_PlanSettings";
+            FlightHud.Fit(settings, 460, 38, -688, 22);
+            settingsLabel = settings.GetComponentInChildren<TMP_Text>(true);
+            buttons.Bind(settings, () => { editingSettings = !editingSettings; Refresh(); });
+        }
         if (refs.rendezvousBurnCountDropdown != null)
         {
             refs.rendezvousBurnCountDropdown.ClearOptions();
@@ -112,7 +126,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (waypointDistanceInput != null)
         {
             if (waypointDistanceInput.placeholder is TMP_Text placeholder)
-                placeholder.text = "Distance from center (m)";
+                placeholder.text = "Meters";
             waypointDistanceInput.onEndEdit.AddListener(ChangeWaypointDistance);
         }
         UpdateArrivalControlVisibility();
@@ -127,7 +141,7 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     private void UpdateArrivalControlVisibility()
     {
-        bool waypoint = SelectedArrivalMode == RendezvousPlanner.ArrivalMode.Waypoint;
+        bool waypoint = target != null && SelectedArrivalMode == RendezvousPlanner.ArrivalMode.Waypoint;
         if (waypointDirectionDropdown != null) waypointDirectionDropdown.gameObject.SetActive(waypoint);
         if (waypointDistanceInput != null) waypointDistanceInput.gameObject.SetActive(waypoint);
     }
@@ -143,19 +157,19 @@ public sealed class RendezvousPlanUIController : IDisposable
                 : new System.Collections.Generic.List<string> { "Auto (2–4 burns)", "2 burns", "3 burns", "4 burns" });
             refs.rendezvousBurnCountDropdown.SetValueWithoutNotify(0);
         }
-        CancelDraft("Arrival mode changed; build a new proposal.");
+        CancelDraft("Select Build Plan to preview the approach.");
         Refresh();
     }
 
     private void ChangeWaypointDirection(int _)
     {
-        CancelDraft("Waypoint direction changed; build a new proposal.");
+        CancelDraft("Select Build Plan to preview this waypoint.");
         Refresh();
     }
 
     private void ChangeWaypointDistance(string _)
     {
-        CancelDraft("Waypoint distance changed; build a new proposal.");
+        CancelDraft("Select Build Plan to preview this waypoint.");
         Refresh();
     }
 
@@ -183,6 +197,10 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (this.controlled != controlled || this.target != target)
         {
             CancelAll(); this.controlled = controlled; this.target = target;
+            editingSettings = false;
+            if (target != null) completedMessage = null;
+            if (target != null) message = "Choose an arrival, then select Build Plan to preview the burns.";
+            nextReadoutTime = 0;
         }
         this.visible = visible;
         bool scheduled = nodes != null && nodes.HasRendezvousPlan;
@@ -502,16 +520,90 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     public void FinishCompletedPlan(string reason)
     {
+        completedMessage = reason;
         CancelDraft(reason);
         activePlan = null;
         activeBurnReadouts = null;
         Refresh();
     }
 
+    private static void MoveRow(Component field, float y)
+    {
+        if (!field || !(field.transform is RectTransform rect)) return;
+        rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, y);
+    }
+
+    // Grow upward from the fixed plan action row. Hidden rows consume no space.
+    private void LayoutRows(bool selected, bool edit, bool waypoint, bool alternatives)
+    {
+        float y = -430;
+        if (selected)
+        {
+            if (alternatives)
+            {
+                MoveRow(refs.rendezvousPlanChoiceDropdown, y);
+                y += 52;
+            }
+            if (edit)
+            {
+                MoveRow(refs.rendezvousBurnCountDropdown, y);
+                MoveRow(refs.rendezvousTimingPreferenceDropdown, y);
+                y += 76;
+            }
+            if (settings)
+            {
+                MoveRow(settings, y);
+                y += 52;
+            }
+            if (waypoint)
+            {
+                MoveRow(waypointDirectionDropdown, y);
+                MoveRow(waypointDistanceInput, y);
+                y += 78;
+            }
+            MoveRow(arrivalModeDropdown, y);
+            y += 76;
+            MoveRow(refs.rendezvousViewTargetButton, y);
+            MoveRow(refs.rendezvousCancelTargetButton, y);
+            y += 52;
+        }
+        MoveRow(refs.rendezvousTargetDropdown, y);
+        MoveRow(refs.rendezvousSelectionText, y + 52);
+        if (refs.rendezvousPlanText)
+        {
+            const float top = 365;
+            float bottom = y + 86;
+            var rect = refs.rendezvousPlanText.rectTransform;
+            rect.sizeDelta = new Vector2(484, top - bottom);
+            rect.anchoredPosition = new Vector2(-676, (top + bottom) / 2);
+        }
+    }
+
     private void Refresh()
     {
         bool scheduled = nodes != null && nodes.HasRendezvousPlan;
         bool alreadyRendezvoused = AlreadyRendezvoused();
+        bool selected = target != null;
+        UpdateArrivalControlVisibility();
+        UIHelpers.SetActive(arrivalModeDropdown?.gameObject, selected);
+        if (IsCalculating) editingSettings = false;
+        bool edit = selected && (!settings || editingSettings);
+        UIHelpers.SetActive(refs.rendezvousBurnCountDropdown?.gameObject, edit);
+        UIHelpers.SetActive(refs.rendezvousTimingPreferenceDropdown?.gameObject, edit);
+        bool waypoint = SelectedArrivalMode == RendezvousPlanner.ArrivalMode.Waypoint;
+        if (settings)
+        {
+            UIHelpers.SetActive(settings.gameObject, selected);
+            settings.interactable = !IsCalculating;
+            if (settingsLabel && selected)
+            {
+                var burns = refs.rendezvousBurnCountDropdown;
+                var timing = refs.rendezvousTimingPreferenceDropdown;
+                settingsLabel.text = edit ? "Done editing settings" :
+                    $"Settings   /   {burns.options[burns.value].text}   /   {timing.options[timing.value].text}";
+            }
+        }
+        LayoutRows(selected, edit, waypoint, proposal != null && choices?.Length > 1);
         bool validGoal = controlled != null && target != null && TryArrivalGoal(out _);
         if (arrivalModeDropdown != null) arrivalModeDropdown.interactable = !IsCalculating;
         if (waypointDirectionDropdown != null) waypointDirectionDropdown.interactable = !IsCalculating;
@@ -522,7 +614,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (refs.rendezvousPlanChoiceDropdown != null)
         {
             refs.rendezvousPlanChoiceDropdown.interactable = proposal != null && choices?.Length > 1;
-            refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(proposal != null);
+            refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(proposal != null && choices?.Length > 1);
         }
         bool canReplaceScheduledPlan = scheduled && runtime != null && !runtime.IsNodeBurnInProgress;
         if (refs.rendezvousBuildPlanButton != null) refs.rendezvousBuildPlanButton.interactable = visible && validGoal && task == null && nodes != null && (!nodes.HasNode || canReplaceScheduledPlan) && !controlled.isThrusting && !target.isThrusting && !alreadyRendezvoused;
@@ -530,6 +622,11 @@ public sealed class RendezvousPlanUIController : IDisposable
             (!scheduled || runtime != null && !runtime.IsNodeBurnInProgress) && !alreadyRendezvoused;
         if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || task != null || scheduled;
         if (refs.rendezvousPlanText == null) return;
+        if (!selected && !scheduled)
+        {
+            refs.rendezvousPlanText.text = completedMessage ?? "";
+            return;
+        }
         if (task != null && jobGeneration == generation)
         {
             bool replacement = scheduled;
@@ -566,7 +663,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (proposal == null)
         {
             refs.rendezvousPlanText.text = !validGoal && controlled != null && target != null
-                ? "Waypoint distance must be at least 1 m beyond the combined satellite radii (maximum 100 km)."
+                ? $"Enter a distance from target center between {Math.Ceiling((Math.Max(0d, controlled.radius) + Math.Max(0d, target.radius)) * SimulationUnits.MetersPerUnit + 1):N0} and 100,000 m."
                 : alreadyRendezvoused && !scheduled
                 ? "Already within rendezvous distance and relative-speed limits. No new plan is needed."
                 : nodes != null && nodes.HasNode && !scheduled
@@ -625,8 +722,8 @@ public sealed class RendezvousPlanUIController : IDisposable
         sb.AppendLine("Relative speed: " + proposal.RelativeSpeed.ToString("F2", Numbers) +
             " m/s | fuel: " + proposal.FuelKg.ToString("F2", Numbers) + " kg");
         sb.Append(proposal.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept
-            ? "Intercept attempts physical contact; Schedule Plan to execute."
-            : "Approach only; Schedule Plan to execute.");
+            ? "Intercept attempts physical contact; select Start Plan to execute."
+            : "Approach only; select Start Plan to execute.");
         refs.rendezvousPlanText.text = sb.ToString();
     }
 

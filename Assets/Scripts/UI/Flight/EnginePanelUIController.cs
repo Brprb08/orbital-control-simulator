@@ -27,6 +27,15 @@ public sealed class EnginePanelUIController : IDisposable
     private readonly List<Action> unbind = new();
     private NBody body;
     private bool open;
+    public bool IsOpen => open;
+
+    public void Close()
+    {
+        if (!open) return;
+        open = false;
+        ApplyVisibility();
+    }
+
     private bool gameplayVisible;
     private bool refreshing;
     private float nextReadoutTime;
@@ -103,7 +112,7 @@ public sealed class EnginePanelUIController : IDisposable
 
     public void Apply(UIRoot.Visibility view)
     {
-        if (!view.Gameplay) open = false;
+        if (!view.Flight) open = false;
         if (gameplayVisible == view.Flight && SelectedSatellite() == body) return;
         gameplayVisible = view.Flight;
         RefreshSelection();
@@ -140,8 +149,8 @@ public sealed class EnginePanelUIController : IDisposable
             TMP_Text label = refs.enginePanelButton.GetComponentInChildren<TMP_Text>(true);
             if (label != null)
                 label.text = available && open && refs.enginePanel != null
-                    ? "Close Engine Info"
-                    : "Open Engine Info";
+                    ? "Engine Info  -"
+                    : "Engine Info";
         }
     }
 
