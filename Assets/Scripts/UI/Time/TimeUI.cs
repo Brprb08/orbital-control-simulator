@@ -68,6 +68,12 @@ public class TimeUI
             refs.timeSlider.maxValue = maxScale;
     }
 
+    public void SetThrustLimitVisible(bool visible)
+    {
+        if (refs.timeScaleTitle)
+            refs.timeScaleTitle.text = visible ? "Thrust limit" : "Time Scale";
+    }
+
     public void SetTimeScaleText(float scale)
     {
         if (refs.timeScaleText != null)

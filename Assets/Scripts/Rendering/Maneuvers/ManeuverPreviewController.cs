@@ -45,7 +45,7 @@ public class ManeuverPreviewController : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (pendingPreviewNode != null && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
+        if (pendingPreviewNode != null && !pendingPreviewNode.isFinalized && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
             orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(pendingPreviewNode));
 
         if (previewDirty && Time.unscaledTime >= previewDirtyUntil)
@@ -182,8 +182,8 @@ public class ManeuverPreviewController : MonoBehaviour
             var before = OrbitalCalculations.CalculateOrbitalParameters(
                 central.TotalMassKilograms, central.state.position, prediction.StartPosition, prediction.StartVelocity);
             orbitPreviewUI.Show(before, previewOrbitParams, central.radius,
-                node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null);
-            orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(node));
+                node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null, node.isFinalized);
+            if (!node.isFinalized) orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(node));
         }
 
         int previewSteps;

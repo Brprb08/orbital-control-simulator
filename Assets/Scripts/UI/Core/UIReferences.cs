@@ -186,6 +186,7 @@ public sealed class UIReferences : MonoBehaviour
     {
         public GameObject timeControlsPanel;
         public Slider timeSlider;
+        public TextMeshProUGUI timeScaleTitle;
         public TextMeshProUGUI timeScaleText;
         public Button pauseButton;
         public TextMeshProUGUI pauseButtonText;

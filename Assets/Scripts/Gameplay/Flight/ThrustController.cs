@@ -268,7 +268,7 @@ public class ThrustController : MonoBehaviour
         bool changed = !nodeBurnActive || activeBurnBody != node.targetBody ||
             activeBurnType != node.burnType || activeBurnUsesVector != node.usesVectorDirection ||
             activeBurnVectorWorld != node.vectorDirectionWorld;
-        EnsureThrustTimeScaleLimit(showNodeFeedback: true);
+        EnsureThrustTimeScaleLimit();
         SetActiveBurnBody(node.targetBody);
         activeBurnType = node.burnType;
         activeBurnUsesVector = node.usesVectorDirection;
@@ -335,7 +335,7 @@ public class ThrustController : MonoBehaviour
 
         NBody ship = ResolveActiveShip();
         if (ship == null || !ship.HasUsableThrust) return;
-        EnsureThrustTimeScaleLimit(showNodeFeedback: false);
+        EnsureThrustTimeScaleLimit();
         SetActiveBurnBody(ship);
         isForwardThrustActive = true;
         ctx?.RocketThrustAudio?.SetThrustActive(true);
@@ -352,18 +352,13 @@ public class ThrustController : MonoBehaviour
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
-    public void EnsureThrustTimeScaleLimit(bool showNodeFeedback)
+    private void EnsureThrustTimeScaleLimit()
     {
         if (thrustTimeScaleLimitHeld)
             return;
 
-        bool reduced = timeController != null &&
-                       timeController.BeginTemporaryMaxTimeScale(maxThrustTimeScale);
-
+        timeController?.BeginTemporaryMaxTimeScale(maxThrustTimeScale);
         thrustTimeScaleLimitHeld = true;
-
-        if (reduced)
-            ShowThrustTimeScaleLimitFeedback(showNodeFeedback);
     }
 
     private void ReleaseThrustTimeScaleLimit()
@@ -373,28 +368,6 @@ public class ThrustController : MonoBehaviour
 
         thrustTimeScaleLimitHeld = false;
         timeController?.EndTemporaryMaxTimeScale();
-    }
-
-    private void ShowThrustTimeScaleLimitFeedback(bool showNodeFeedback)
-    {
-        string message = $"Time warp reduced to {FormatTimeScale(maxThrustTimeScale)}x for thrust.";
-
-        if (showNodeFeedback)
-            ctx?.ManeuverNodeManager?.uiController?.ShowThrustTimeScaleLimitFeedback(message);
-
-        var feedbackText = ctx?.UIRoot?.References?.placement.feedbackText;
-        if (feedbackText != null)
-        {
-            feedbackText.text = message;
-            feedbackText.gameObject.SetActive(true);
-        }
-    }
-
-    private static string FormatTimeScale(float value)
-    {
-        return Mathf.Approximately(value, Mathf.Round(value))
-            ? Mathf.RoundToInt(value).ToString()
-            : value.ToString("0.##");
     }
 
     // Called once immediately before integration, after manual force has been queued.

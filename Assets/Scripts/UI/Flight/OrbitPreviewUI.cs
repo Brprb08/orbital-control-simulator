@@ -15,7 +15,7 @@ public class OrbitPreviewUI : MonoBehaviour
 
     private void Awake() => Clear();
 
-    public void Show(OrbitalParameters before, OrbitalParameters after, float radius, double? fuelLimitSeconds = null)
+    public void Show(OrbitalParameters before, OrbitalParameters after, float radius, double? fuelLimitSeconds = null, bool queued = false)
     {
         if (!after.isValid)
         {
@@ -23,11 +23,18 @@ public class OrbitPreviewUI : MonoBehaviour
             return;
         }
 
+        if (queued && previewCountdown)
+        {
+            previewCountdown.text = string.Empty;
+            lastSecond = -1;
+        }
+
         bool bound = after.orbitalPeriod > 0;
         bool wasBound = before.isValid && before.orbitalPeriod > 0;
         if (previewHeading != null)
             previewHeading.text = fuelLimitSeconds.HasValue
                 ? $"<b><color=#FF916E>FUEL EMPTY AT {fuelLimitSeconds.Value:0.00} s</color><pos=272>CHANGE</b>"
+                : queued ? "<b><color=#74DFFF>FINAL ORBIT</color><pos=272>LAST BURN Δ</b>"
                 : "<b><color=#FFD166>AFTER BURN</color><pos=272>CHANGE</b>";
 
         Altitude(previewPeriapsisLabel, "Perigee", after.perigeeRadius, before.perigeeRadius, before.isValid);
@@ -81,9 +88,7 @@ public class OrbitPreviewUI : MonoBehaviour
         int remaining = Mathf.Max(0, Mathf.CeilToInt(seconds));
         if (remaining == lastSecond) return;
         lastSecond = remaining;
-        previewCountdown.text = remaining > 0
-            ? $"<color=#74DFFF>Burn in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}"
-            : "<color=#74DFFF>Burn started</color>";
+        previewCountdown.text = $"<color=#74DFFF>Draft in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}";
     }
 
     public void Clear()

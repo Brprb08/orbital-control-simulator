@@ -120,18 +120,6 @@ public sealed class ManualVelocityIntent
         SpeedSelection = ManualOrbitSpeedIntentSelection.Circularize;
     }
 
-    public string BuildSummary()
-    {
-        string baseText = BaseDirection == ManualOrbitBaseDirection.Retrograde ? "retrograde" : "prograde";
-        string radialText = FormatSignedShape("radial", RadialShapeAmount, "out", "in");
-        string tiltText = FormatSignedDegrees("tilt", TiltDegrees, "-", "+");
-        string trimText = Mathf.Abs(SpeedTrimScale - 1f) <= 0.001f
-            ? "center trim"
-            : $"{SpeedTrimScale:0.##}x trim";
-
-        return $"{baseText}, {radialText}, {tiltText}, {SpeedScale:0.##}x speed ({trimText})";
-    }
-
     private void SetBaseSpeedScale(float scale)
     {
         BaseSpeedScale = Mathf.Max(0.01f, scale);
@@ -142,23 +130,5 @@ public sealed class ManualVelocityIntent
     private void RefreshSpeedScale()
     {
         SpeedScale = Mathf.Max(0.01f, BaseSpeedScale * SpeedTrimScale);
-    }
-
-    private static string FormatSignedShape(string label, float amount, string positiveName, string negativeName)
-    {
-        if (Mathf.Abs(amount) <= 0.0001f)
-            return $"no {label}";
-
-        string direction = amount > 0f ? positiveName : negativeName;
-        return $"{label} {direction} {Mathf.Abs(amount):P0}";
-    }
-
-    private static string FormatSignedDegrees(string label, float degrees, string positiveName, string negativeName)
-    {
-        if (Mathf.Abs(degrees) <= 0.0001f)
-            return $"no {label}";
-
-        string direction = degrees > 0f ? positiveName : negativeName;
-        return $"{label} {direction} {Mathf.Abs(degrees):0.#} deg";
     }
 }

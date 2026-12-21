@@ -9,6 +9,28 @@ public class ManeuverNodeUIController_EditModeTests
     private GameObject root;
     private ManeuverNodeUIController controller;
 
+    [Test]
+    public void Discarding_a_draft_preserves_the_queue_until_explicitly_cleared()
+    {
+        root = new GameObject("Queue");
+        var manager = root.AddComponent<ManeuverNodeManager>();
+        var first = new ManeuverNode { isFinalized = true };
+        var second = new ManeuverNode { isFinalized = true };
+        typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, first);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var queue = typeof(ManeuverNodeManager).GetField("manualQueue", flags).GetValue(manager);
+        ((System.Collections.Generic.Queue<ManeuverNode>)queue).Enqueue(second);
+        typeof(ManeuverNodeManager).GetField("draftNode", flags).SetValue(manager, new ManeuverNode());
+
+        manager.RemoveFromEditor();
+        Assert.AreSame(first, manager.EditingNode);
+        Assert.AreEqual(2, manager.ManualNodeCount);
+        manager.CompleteNode(first);
+        Assert.AreSame(second, manager.CurrentNode);
+        manager.RemoveFromEditor();
+        Assert.IsFalse(manager.HasNode);
+    }
+
     [TestCase(0f)]
     [TestCase(2.25f)]
     [TestCase(4f)]
@@ -169,6 +191,54 @@ public class ManeuverNodeUIController_EditModeTests
         {
             UnityEngine.Object.DestroyImmediate(root);
         }
+    }
+
+    [Test]
+    public void Timeline_shows_propulsive_delta_v_and_advances_on_simulation_time()
+    {
+        BuildController();
+        var label = CreateText(controller.nodeTimeSlider.transform, "BurnTimeline");
+        SetPrivateField(controller, "burnTimeline", label);
+        var first = new ManeuverNode { burnTime = 80, duration = 5.25, burnType = BurnType.RadialIn };
+        var next = new ManeuverNode { isFinalized = true, burnTime = 100, burnType = BurnType.Retrograde };
+        var queue = new System.Collections.Generic.Queue<ManeuverNode>();
+        controller.UpdateTimeline(first, queue, 60, false);
+        Assert.IsTrue(string.IsNullOrEmpty(label.text));
+
+        first.isFinalized = true;
+        first.hasPredictedPostBurnState = true;
+        first.predictedPropulsiveDeltaVMetersPerSecond = 123.4;
+        queue.Enqueue(next);
+        controller.UpdateTimeline(first, queue, 60.25, false);
+        StringAssert.Contains("1  Radial In", label.text);
+        StringAssert.Contains("00:00:20", label.text);
+        StringAssert.Contains("5.25", label.text);
+        StringAssert.Contains("123.4", label.text);
+        StringAssert.Contains("2  Retrograde", label.text);
+        controller.UpdateTimeline(first, queue, 81, true);
+        StringAssert.Contains("FIRING", label.text);
+        StringAssert.Contains("00:00:19", label.text);
+        controller.UpdateTimeline(queue.Dequeue(), queue, 86, false);
+        StringAssert.Contains("1  Retrograde", label.text);
+        StringAssert.DoesNotContain("Radial In", label.text);
+        controller.UpdateTimeline(null, queue, 110, false);
+        Assert.IsEmpty(label.text);
+    }
+
+    [Test]
+    public void Final_orbit_uses_the_timeline_instead_of_a_second_countdown()
+    {
+        BuildController();
+        var preview = root.AddComponent<OrbitPreviewUI>();
+        preview.previewHeading = CreateText(root.transform, "Heading");
+        preview.previewCountdown = CreateText(root.transform, "Countdown");
+        preview.UpdateCountdown(30);
+        StringAssert.Contains("00:00:30", preview.previewCountdown.text);
+        preview.Show(default, new OrbitalParameters(true), 0, queued: true);
+        StringAssert.Contains("FINAL ORBIT", preview.previewHeading.text);
+        Assert.IsEmpty(preview.previewCountdown.text);
+        preview.UpdateCountdown(30);
+        StringAssert.Contains("00:00:30", preview.previewCountdown.text);
     }
 
     private void BuildController()

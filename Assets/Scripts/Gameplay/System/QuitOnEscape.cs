@@ -1,19 +1,39 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
+using TMPro;
 
-/// <summary>
-/// Quits the application when the Escape key is pressed (also stops play mode in the editor).
-/// </summary>
 public class QuitOnEscape : MonoBehaviour
 {
-    void Update()
-    {
-        if (Input.GetKeyDown(KeyCode.Escape))
-        {
-            Application.Quit();
+    private float quitUntil;
 
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#endif
+    private void Update()
+    {
+        if (!Input.GetKeyDown(KeyCode.Escape)) return;
+        var selected = EventSystem.current?.currentSelectedGameObject;
+        if (selected && (selected.GetComponentInParent<TMP_InputField>() ||
+                         selected.GetComponentInParent<TMP_Dropdown>()))
+        {
+            quitUntil = 0;
+            return;
         }
+
+        if (Time.unscaledTime >= quitUntil)
+        {
+            quitUntil = Time.unscaledTime + 2f;
+            return;
+        }
+
+        Application.Quit();
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#endif
+    }
+
+    private void OnDisable() => quitUntil = 0;
+
+    private void OnGUI()
+    {
+        if (Time.unscaledTime < quitUntil)
+            GUI.Box(new Rect((Screen.width - 300) / 2f, 12, 300, 26), "Press Esc again to quit. Unsaved flight will be lost.");
     }
 }

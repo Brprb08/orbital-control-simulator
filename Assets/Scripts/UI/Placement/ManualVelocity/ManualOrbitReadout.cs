@@ -55,52 +55,44 @@ public sealed class ManualOrbitReadout
         float? timeToApogeeSeconds = orbit.timeToApogee > 0f ? orbit.timeToApogee : null;
 
         SetOrbitText(refs.PerigeeText, "Perigee", perigeeKm, "km", "F1");
-        SetOrbitText(refs.ApogeeText, "Apogee", apogeeKm, "km", "F1", nullText: "Apogee: Escape");
-        SetOrbitText(refs.InclinationText, "Inclination", orbit.inclination, "deg", "F1");
+        SetOrbitText(refs.ApogeeText, "Apogee", apogeeKm, "km", "F1");
+        SetOrbitText(refs.InclinationText, "Inclination", orbit.inclination, "\u00b0", "F1");
         SetOrbitText(refs.EccentricityText, "Ecc", orbit.eccentricity, string.Empty, "F4");
-        SetOrbitText(refs.SemiMajorAxisText, "Semi-major", semiMajorKm, "km", "F1", nullText: "Semi-major: Escape");
-        SetOrbitText(refs.OrbitalPeriodText, "Period", periodSeconds, "s", "F1", nullText: "Period: Escape");
-        SetOrbitText(refs.RaanText, "RAAN", orbit.RAAN, "deg", "F1");
-        SetOrbitText(refs.TrueAnomalyText, "True anomaly", orbit.trueAnomaly, "deg", "F1");
-        SetOrbitText(refs.TimeToPerigeeText, "T to perigee", orbit.timeToPerigee, "s", "F1");
-        SetOrbitText(refs.TimeToApogeeText, "T to apogee", timeToApogeeSeconds, "s", "F1", nullText: "T to apogee: Escape");
+        SetOrbitText(refs.SemiMajorAxisText, "Semi-major axis", semiMajorKm, "km", "F1");
+        SetOrbitText(refs.OrbitalPeriodText, "Period", periodSeconds, "s", "F1");
+        SetOrbitText(refs.RaanText, "RAAN", orbit.RAAN, "\u00b0", "F1");
+        SetOrbitText(refs.TrueAnomalyText, "True anomaly", orbit.trueAnomaly, "\u00b0", "F1");
+        SetOrbitText(refs.TimeToPerigeeText, "Time to perigee", orbit.timeToPerigee, "s", "F1");
+        SetOrbitText(refs.TimeToApogeeText, "Time to apogee", timeToApogeeSeconds, "s", "F1");
         return currentVelocity.sqrMagnitude > SimulationLimits.MinPlacementSpeedSquared
-            ? BuildLaunchPreviewText(orbit, perigeeKm, apogeeKm)
+            ? BuildLaunchPreviewText(orbit, perigeeKm)
             : null;
     }
 
-    private static string BuildLaunchPreviewText(OrbitalParameters orbit, float perigeeKm, float? apogeeKm)
+    private static string BuildLaunchPreviewText(OrbitalParameters orbit, float perigeeKm)
     {
-        if (orbit.apogeeRadius < 0f)
-        {
-            return perigeeKm <= 0f
-                ? "Launch preview: escape path intersects the planet."
-                : $"Launch preview: escape trajectory, perigee {perigeeKm:F1} km.";
-        }
-
         if (perigeeKm <= 0f)
-            return $"Launch preview: impact likely, perigee {perigeeKm:F1} km.";
-
-        if (orbit.eccentricity < 0.05f)
-            return $"Launch preview: stable near-circular orbit, perigee {perigeeKm:F1} km.";
-
-        return $"Launch preview: stable elliptical orbit, perigee {perigeeKm:F1} km, apogee {apogeeKm:F1} km.";
+            return "<color=#FF916E>Path intersects Earth</color>\nCheck your speed and direction.";
+        if (orbit.apogeeRadius < 0f)
+            return "<color=#FFD166>Escape trajectory</color>\nNo apogee or orbital period.";
+        string shape = orbit.eccentricity < 0.05f ? "Near-circular orbit" : "Elliptical orbit";
+        return $"<color=#60E8CD>{shape}</color>\nSet Velocity to launch and track.";
     }
 
     public void Clear()
     {
         lastInputs = null;
         orbit = default;
-        SetTextDirect(refs.ApogeeText, $"Apogee: {UnavailableText}");
-        SetTextDirect(refs.PerigeeText, $"Perigee: {UnavailableText}");
-        SetTextDirect(refs.InclinationText, $"Inclination: {UnavailableText}");
-        SetTextDirect(refs.EccentricityText, $"Ecc: {UnavailableText}");
-        SetTextDirect(refs.SemiMajorAxisText, $"Semi-major: {UnavailableText}");
-        SetTextDirect(refs.OrbitalPeriodText, $"Period: {UnavailableText}");
-        SetTextDirect(refs.RaanText, $"RAAN: {UnavailableText}");
-        SetTextDirect(refs.TrueAnomalyText, $"True anomaly: {UnavailableText}");
-        SetTextDirect(refs.TimeToPerigeeText, $"T to perigee: {UnavailableText}");
-        SetTextDirect(refs.TimeToApogeeText, $"T to apogee: {UnavailableText}");
+        SetTextDirect(refs.ApogeeText, $"Apogee:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.PerigeeText, $"Perigee:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.InclinationText, $"Inclination:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.EccentricityText, $"Ecc:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.SemiMajorAxisText, $"Semi-major axis:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.OrbitalPeriodText, $"Period:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.RaanText, $"RAAN:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.TrueAnomalyText, $"True anomaly:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.TimeToPerigeeText, $"Time to perigee:<pos=210>{UnavailableText}");
+        SetTextDirect(refs.TimeToApogeeText, $"Time to apogee:<pos=210>{UnavailableText}");
     }
 
     private static void SetOrbitText(
@@ -108,20 +100,22 @@ public sealed class ManualOrbitReadout
         string label,
         float? value,
         string unit,
-        string format,
-        string nullText = null)
+        string format)
     {
         if (text == null)
             return;
 
         if (!value.HasValue || !float.IsFinite(value.Value))
         {
-            text.text = nullText ?? $"{label}: {UnavailableText}";
+            text.text = $"{label}:<pos=210>{UnavailableText}";
             return;
         }
 
-        string suffix = string.IsNullOrWhiteSpace(unit) ? string.Empty : $" {unit}";
-        text.text = $"{label}: {value.Value.ToString(format)}{suffix}";
+        string suffix = unit == "km" ? " km" : unit;
+        string display = unit == "s"
+            ? value.Value >= 864000 ? $"{value.Value / 86400:0.##} days" : UIHelpers.FormatCountdown(Math.Ceiling(value.Value))
+            : value.Value.ToString(format) + suffix;
+        text.text = $"{label}:<pos=210>{display}";
     }
 
     private static void SetTextDirect(TextMeshProUGUI text, string value)

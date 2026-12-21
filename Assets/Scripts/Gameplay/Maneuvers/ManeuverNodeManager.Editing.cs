@@ -38,8 +38,7 @@ public partial class ManeuverNodeManager
         ManeuverNode precedingNode = null;
         if (addingToSequence)
         {
-            precedingNode = CurrentNode;
-            foreach (var queued in manualQueue) precedingNode = queued;
+            precedingNode = LastManualNode();
             previewController?.RequestReadoutRefresh(precedingNode, immediate: true);
             if (!precedingNode.hasPredictedPostBurnState)
             {
@@ -158,7 +157,7 @@ public partial class ManeuverNodeManager
         previewController?.RequestReadoutRefresh(node, immediate: true);
 
         RefreshSetupNodeButtonState();
-        uiController?.ShowFinalizedManeuverFeedback(ManualNodeCount);
+        uiController?.ClearManeuverFeedback();
         uiRoot?.RefreshFlightUi();
     }
 

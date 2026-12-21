@@ -212,8 +212,13 @@ public class UIRoot : MonoBehaviour
             return;
         }
 
-        if (ctx != null && ctx.ManeuverNodeManager != null && ctx.ManeuverNodeManager.HasNode)
-            ctx.ManeuverNodeManager.ClearNode();
+        var nodes = ctx?.ManeuverNodeManager;
+        if (nodes != null && nodes.HasNode)
+        {
+            nodes.uiController?.ShowTrackingLockedFeedback();
+            EventSystem.current?.SetSelectedGameObject(null);
+            return;
+        }
 
         cameraTracker?.BreakToFreeCam();
         EventSystem.current?.SetSelectedGameObject(null);

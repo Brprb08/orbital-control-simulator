@@ -37,6 +37,7 @@ public class ManeuverNodeIndicator : MonoBehaviour
     [SerializeField] private Color _finalizedColor = new(1f, 0.2f, 0.18f, 1f);
 
     private RectTransform _labelRect;
+    private (BurnType type, bool vector, bool queued, int count, double seconds)? lastLabel;
 
     private void Awake()
     {
@@ -113,10 +114,11 @@ public class ManeuverNodeIndicator : MonoBehaviour
             _iconRect.anchoredPosition = localPoint;
 
             if (_labelRect != null)
-                _labelRect.anchoredPosition = _labelOffset;
+                _labelRect.anchoredPosition = viewportPos.y > .84f
+                    ? new Vector2(_labelOffset.x, -_labelOffset.y) : _labelOffset;
 
             if (_label != null)
-                _label.text = BuildLabel(node);
+                RefreshLabel(node);
 
             ApplyNodeColor(node);
             SetIndicatorVisible(true);
@@ -135,18 +137,25 @@ public class ManeuverNodeIndicator : MonoBehaviour
         return _nodeManager.EditingNode;
     }
 
-    private string BuildLabel(ManeuverNode node)
+    private void RefreshLabel(ManeuverNode node)
     {
-        if (node == null || _nodeManager.bodyRuntimeCoordinator == null)
-            return "Node";
+        if (_nodeManager.bodyRuntimeCoordinator == null)
+        {
+            lastLabel = null;
+            _label.text = "Node";
+            return;
+        }
 
-        double tMinus = node.burnTime - _nodeManager.bodyRuntimeCoordinator.SimulationTimeSeconds;
-        string burnName = node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName();
-        string sign = tMinus >= 0f ? "T+" : "T–";
+        double elapsed = System.Math.Floor(_nodeManager.bodyRuntimeCoordinator.SimulationTimeSeconds - node.burnTime);
         int count = _nodeManager.ManualNodeCount;
+        var key = (node.burnType, node.usesVectorDirection, node.isFinalized, count, elapsed);
+        if (lastLabel == key) return;
+        lastLabel = key;
+        string burnName = node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName();
+        string sign = elapsed < 0 ? "T-" : "T+";
         int selected = !node.isFinalized ? count : 1;
         string sequence = count > 1 ? $" [{selected}/{count}]" : string.Empty;
-        return $"{burnName}{sequence} ({sign}{System.Math.Abs(tMinus):0}s)";
+        _label.text = $"{burnName}{sequence} ({sign}{System.Math.Abs(elapsed):0}s)";
     }
 
     private void ApplyNodeColor(ManeuverNode node)

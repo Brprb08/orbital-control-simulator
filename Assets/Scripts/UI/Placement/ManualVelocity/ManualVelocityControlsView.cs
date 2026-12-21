@@ -3,19 +3,16 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Owns manual velocity input, slider, visibility, and feedback text plumbing.
+/// Owns manual velocity input, slider and control visibility.
 /// </summary>
 public sealed class ManualVelocityControlsView
 {
     private readonly TMP_InputField velocityInputField;
     private readonly Slider speedSlider;
     private readonly Button setVelocityButton;
-    private readonly TextMeshProUGUI feedbackText;
-    private readonly GameObject orbitIntentControlsRoot;
     private readonly float intentSpeedTrimRange;
     private readonly System.Action<float> speedChanged;
     private readonly System.Action<string> velocityTextChanged;
-    private readonly System.Func<string> launchPreviewProvider;
 
     private bool capturedSpeedSliderBounds;
     private float defaultSpeedSliderMin;
@@ -26,22 +23,16 @@ public sealed class ManualVelocityControlsView
         TMP_InputField velocityInputField,
         Slider speedSlider,
         Button setVelocityButton,
-        TextMeshProUGUI feedbackText,
-        GameObject orbitIntentControlsRoot,
         float intentSpeedTrimRange,
         System.Action<float> speedChanged,
-        System.Action<string> velocityTextChanged,
-        System.Func<string> launchPreviewProvider)
+        System.Action<string> velocityTextChanged)
     {
         this.velocityInputField = velocityInputField;
         this.speedSlider = speedSlider;
         this.setVelocityButton = setVelocityButton;
-        this.feedbackText = feedbackText;
-        this.orbitIntentControlsRoot = orbitIntentControlsRoot;
         this.intentSpeedTrimRange = intentSpeedTrimRange;
         this.speedChanged = speedChanged;
         this.velocityTextChanged = velocityTextChanged;
-        this.launchPreviewProvider = launchPreviewProvider;
     }
 
     public void Initialize()
@@ -134,28 +125,6 @@ public sealed class ManualVelocityControlsView
             setVelocityButton.interactable = canApply;
     }
 
-    public void SetVelocityControlsVisible(bool visible)
-    {
-        UIHelpers.SetActive(velocityInputField != null ? velocityInputField.gameObject : null, visible);
-        UIHelpers.SetActive(setVelocityButton != null ? setVelocityButton.gameObject : null, visible);
-        UIHelpers.SetActive(orbitIntentControlsRoot, visible);
-
-        GameObject sliderRoot = null;
-        if (speedSlider != null)
-        {
-            Transform sliderTransform = speedSlider.transform;
-            sliderRoot = sliderTransform.parent != null && sliderTransform.parent.name == "Slider_Velocity"
-                ? sliderTransform.parent.gameObject
-                : sliderTransform.gameObject;
-        }
-
-        UIHelpers.SetActive(sliderRoot, visible);
-
-        Transform panelRoot = velocityInputField != null ? velocityInputField.transform.parent : null;
-        UIHelpers.SetChildActive(panelRoot, "Txt_Velocity", visible);
-        UIHelpers.SetChildActive(panelRoot, "VelocityLabel", visible);
-    }
-
     public void ResetVelocityControls()
     {
         UIHelpers.ClearInput(velocityInputField, clearSelection: false);
@@ -170,15 +139,10 @@ public sealed class ManualVelocityControlsView
         UIHelpers.SetInteractable(setVelocityButton, false);
     }
 
-    public void SetFeedback(string message, bool appendLaunchPreview = true)
-    {
-        if (feedbackText != null)
-            feedbackText.text = BuildVelocityFeedback(message, appendLaunchPreview);
-    }
-
     public static string FormatVelocityForUI(Vector3 velocity)
     {
-        return System.FormattableString.Invariant($"{(velocity.x * SimulationUnits.KilometersPerUnit):F2}, {(velocity.z * SimulationUnits.KilometersPerUnit):F2}, {(velocity.y * SimulationUnits.KilometersPerUnit):F2}");
+        Vector3 km = velocity * SimulationUnits.KilometersPerUnit;
+        return System.FormattableString.Invariant($"{km.x:0.00#}, {km.z:0.00#}, {km.y:0.00#}");
     }
 
     public static bool TryParseVelocityFromUI(string inputText, out Vector3 velocity)
@@ -237,21 +201,5 @@ public sealed class ManualVelocityControlsView
 
         speedSlider.minValue = defaultSpeedSliderMin;
         speedSlider.maxValue = defaultSpeedSliderMax;
-    }
-
-    private string BuildVelocityFeedback(string message, bool appendLaunchPreview)
-    {
-        string baseMessage = message ?? string.Empty;
-
-        if (!appendLaunchPreview)
-            return baseMessage;
-
-        string preview = launchPreviewProvider?.Invoke();
-        if (string.IsNullOrWhiteSpace(preview))
-            return baseMessage;
-
-        return string.IsNullOrWhiteSpace(baseMessage)
-            ? preview
-            : $"{baseMessage}\n{preview}";
     }
 }

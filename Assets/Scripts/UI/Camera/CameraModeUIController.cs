@@ -6,9 +6,13 @@ public class CameraModeUIController
 {
     private readonly UIReferences refs;
 
+    private readonly Vector2 earthButtonPosition;
+
     public CameraModeUIController(UIReferences refs)
     {
         this.refs = refs;
+        if (refs.navigation.earthView)
+            earthButtonPosition = ((RectTransform)refs.navigation.earthView.transform).anchoredPosition;
         SetButtonColor(refs.navigation.freeCamButton);
         SetButtonColor(refs.navigation.trackCamButton);
     }
@@ -32,6 +36,9 @@ public class CameraModeUIController
         // Earth Cam shares a parent with the satellite picker but remains usable in rendezvous.
         SetActive(refs.navigation.dropdown, earthButton);
         SetContainerChromeVisible(refs.navigation.dropdown, !view.Manual);
+        if (refs.navigation.earthView)
+            ((RectTransform)refs.navigation.earthView.transform).anchoredPosition =
+                view.Manual ? earthButtonPosition + Vector2.up * 250f : earthButtonPosition;
         SetActive(refs.navigation.earthView?.gameObject, earthButton);
         SetActive(refs.navigation.trackedSatellites?.gameObject, view.Flight);
         SetActive(refs.navigation.removeSatellite?.gameObject, view.Flight);

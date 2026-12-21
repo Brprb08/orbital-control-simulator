@@ -166,7 +166,10 @@ public class TimeController : MonoBehaviour
         }
 
         if (reducedTimeScale)
+        {
             SetTimeScale(maxScale);
+            timeUI?.SetThrustLimitVisible(true);
+        }
 
         timeUI?.SetMaxTimeScale(EffectiveMaxTimeScale);
 
@@ -188,6 +191,7 @@ public class TimeController : MonoBehaviour
 
         timeUI?.SetMaxTimeScale(EffectiveMaxTimeScale);
 
+        timeUI?.SetThrustLimitVisible(false);
         if (shouldRestore)
             SetTimeScale(restoreValue);
     }

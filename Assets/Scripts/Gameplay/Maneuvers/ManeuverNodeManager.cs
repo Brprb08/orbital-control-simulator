@@ -45,6 +45,13 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public int ManualNodeCount => HasRendezvousPlan ? 0 : manualQueue.Count +
         (CurrentNode != null && CurrentNode.isFinalized ? 1 : 0) + (draftNode != null ? 1 : 0);
 
+    private ManeuverNode LastManualNode()
+    {
+        var last = CurrentNode;
+        foreach (var queued in manualQueue) last = queued;
+        return last;
+    }
+
     // Completion advances the queue; explicit removal/cancellation always clears the whole plan.
     public void CompleteNode(ManeuverNode node)
     {
@@ -59,11 +66,19 @@ public partial class ManeuverNodeManager : MonoBehaviour
         }
         visualController?.DestroyVisual(CurrentNode);
         CurrentNode = manualQueue.Count > 0 ? manualQueue.Dequeue() : null;
+        if (CurrentNode == null && draftNode != null)
+        {
+            CurrentNode = draftNode;
+            draftNode = null;
+            uiController?.SetEditingEnabled(true);
+        }
         if (CurrentNode == null && draftNode == null)
             ClearNode();
         else
         {
             RefreshSetupNodeButtonState();
+            if (!EditingNode.isFinalized)
+                uiController?.ShowPreviewManeuverFeedback(draftNode != null);
             uiRoot?.RefreshFlightUi();
         }
     }
@@ -122,6 +137,9 @@ public partial class ManeuverNodeManager : MonoBehaviour
     private void LateUpdate()
     {
         uiController?.SetInsufficientFuelWarning(EditingNode != null && EditingNode.insufficientPropellant);
+        if (uiController && bodyRuntimeCoordinator)
+            uiController.UpdateTimeline(HasRendezvousPlan ? null : CurrentNode, manualQueue,
+                bodyRuntimeCoordinator.SimulationTimeSeconds, bodyRuntimeCoordinator.IsNodeBurnInProgress);
         UpdatePinnedNodeVisuals();
     }
 
@@ -176,6 +194,22 @@ public partial class ManeuverNodeManager : MonoBehaviour
                       !EditingNode.isFinalized;
 
         uiController?.SetNodeTimeSliderInteractable(active);
+    }
+
+    public void RemoveFromEditor()
+    {
+        if (draftNode == null)
+        {
+            ClearNode();
+            return;
+        }
+
+        nodeSnapshotGeneration++;
+        RemoveDraftNode();
+        uiController?.SetEditingEnabled(false);
+        uiController?.ClearManeuverFeedback();
+        previewController?.RequestReadoutRefresh(LastManualNode(), immediate: true);
+        uiRoot?.RefreshFlightUi();
     }
 
     public void ClearNode()
@@ -242,9 +276,16 @@ public partial class ManeuverNodeManager : MonoBehaviour
         nodeSnapshotGeneration++;
         if (manualQueue.Count == 0 && draftNode == null && !CurrentNode.hasPredictionSeed)
             return;
+        bool removed = manualQueue.Count > 0 || draftNode != null;
         foreach (var queued in manualQueue) visualController?.DestroyVisual(queued);
         manualQueue.Clear();
         RemoveDraftNode();
+        if (removed)
+        {
+            uiController?.SetEditingEnabled(false);
+            uiController?.ShowPlanChangedFeedback();
+            trajectoryRenderer?.ClearPlannedManeuver();
+        }
         CurrentNode.hasPredictedPostBurnState = false;
         // The surviving node must now predict from live state rather than an obsolete predecessor.
         CurrentNode.hasPredictionSeed = false;
@@ -255,7 +296,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     public void SetSetupNodeButtonInteractable(bool interactable)
     {
-        bool blockedByExistingNode = HasRendezvousPlan || ManualNodeCount >= MaxManualNodes;
+        bool blockedByExistingNode = HasRendezvousPlan || draftNode != null || ManualNodeCount >= MaxManualNodes;
         uiController?.SetSetupNodeButtonState(
             interactable && !blockedByExistingNode,
             blockedByExistingNode

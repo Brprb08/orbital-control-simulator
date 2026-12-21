@@ -13,6 +13,9 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     [SerializeField] private Slider _speedSlider;
     [SerializeField] private Button _setVelocityButton;
     [SerializeField] private TextMeshProUGUI _feedbackText;
+    [SerializeField] private TMP_Text _radialLabel;
+    [SerializeField] private TMP_Text _tiltLabel;
+    [SerializeField] private TMP_Text _speedLabel;
     [SerializeField] private GameObject _orbitIntentControlsRoot;
     [SerializeField, Range(0.05f, 1f)] private float _intentSpeedTrimRange = 0.5f;
 
@@ -60,7 +63,6 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     private ManualOrbitReadout _manualOrbitReadout;
     private ManualVelocityControlsView _controlsView;
     private ManualVelocityButtonBinder _buttonBinder;
-    private Func<string> _launchPreviewProvider;
 
     public void Initialize(SimContext ctx)
     {
@@ -71,12 +73,9 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
             _velocityInputField,
             _speedSlider,
             _setVelocityButton,
-            _feedbackText,
-            _orbitIntentControlsRoot,
             _intentSpeedTrimRange,
             value => SpeedSliderChanged?.Invoke(value),
-            text => VelocityTextChanged?.Invoke(text),
-            () => _launchPreviewProvider?.Invoke()
+            text => VelocityTextChanged?.Invoke(text)
         );
         _controlsView.Initialize();
 
@@ -114,11 +113,6 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
         _controlsView?.Dispose();
     }
 
-    public void SetLaunchPreviewProvider(Func<string> provider)
-    {
-        _launchPreviewProvider = provider;
-    }
-
     public void SetPendingInteractable(bool pending)
     {
         _controlsView?.SetPendingInteractable(pending);
@@ -146,7 +140,7 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
 
     public void SetVelocityControlsVisible(bool visible)
     {
-        _controlsView?.SetVelocityControlsVisible(visible);
+        UIHelpers.SetActive(_orbitIntentControlsRoot, visible);
         _manualOrbitReadout?.SetVisible(visible);
     }
 
@@ -155,9 +149,9 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
         _controlsView?.ResetVelocityControls();
     }
 
-    public void SetFeedback(string message, bool appendLaunchPreview = true)
+    public void SetFeedback(string message)
     {
-        _controlsView?.SetFeedback(message, appendLaunchPreview);
+        if (_feedbackText) _feedbackText.text = message ?? string.Empty;
     }
 
     public void RefreshSpeedIntent(ManualOrbitSpeedIntentSelection selection)
@@ -170,13 +164,17 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
         _buttonBinder?.RefreshBaseDirection(hasPendingPlacement, direction);
     }
 
-    public string RefreshManualOrbitReadout(
-        GameObject pendingBody,
-        Vector3 velocity,
-        NBody centralBody,
-        float kilometersPerUnit)
+    public void RefreshManualOrbitReadout(GameObject pendingBody, Vector3 velocity, NBody centralBody,
+        float kilometersPerUnit, ManualVelocityIntent intent)
     {
-        return _manualOrbitReadout?.Refresh(pendingBody, velocity, centralBody, kilometersPerUnit);
+        if (_speedLabel)
+            _speedLabel.text = velocity == Vector3.zero ? "Speed   --" : $"Speed   {velocity.magnitude * kilometersPerUnit:0.000} km/s";
+        if (_radialLabel)
+            _radialLabel.text = intent == null ? "Radial" : $"Radial   {intent.RadialShapeAmount:+0%;-0%;0%}";
+        if (_tiltLabel)
+            _tiltLabel.text = intent == null ? "Tilt" : $"Tilt   {-intent.TiltDegrees:+0.#;-0.#;0}°";
+
+        SetFeedback(_manualOrbitReadout?.Refresh(pendingBody, velocity, centralBody, kilometersPerUnit));
     }
 
     public void ClearManualOrbitReadout()

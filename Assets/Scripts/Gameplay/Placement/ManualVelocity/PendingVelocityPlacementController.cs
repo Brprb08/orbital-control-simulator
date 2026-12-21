@@ -145,11 +145,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         {
             _suppressTutorialVelocityCredit = false;
         }
-        SetVelocityFeedback(
-            pendingPlanet != null
-                ? "Circular orbit staged. Adjust it or click Set Velocity."
-                : string.Empty
-        );
         RefreshPlacementUi();
     }
 
@@ -157,88 +152,88 @@ public class PendingVelocityPlacementController : MonoBehaviour
     {
         _orbitIntent.StageCircular(DefaultVelocityScale);
         RefreshOrbitIntentButtonStates();
-        RestageOrbitIntent("Circular orbit staged. Click Set Velocity or choose another intent.");
+        RestageOrbitIntent();
     }
 
     public void StageRetrogradeCircularVelocity()
     {
         _orbitIntent.StageRetrogradeCircular(DefaultVelocityScale);
         RefreshOrbitIntentButtonStates();
-        RestageOrbitIntent("Retrograde circular-speed velocity staged.");
+        RestageOrbitIntent();
     }
 
     public void StageRaiseApogeeVelocity()
     {
         _orbitIntent.StageRaiseApogee(raiseApogeeSpeedScale);
         RefreshSpeedIntentButtonStates();
-        RestageOrbitIntent("Raise-apogee velocity staged.");
+        RestageOrbitIntent();
     }
 
     public void StageLowerPerigeeVelocity()
     {
         _orbitIntent.StageLowerPerigee(lowerPerigeeSpeedScale);
         RefreshSpeedIntentButtonStates();
-        RestageOrbitIntent("Lower-perigee velocity staged.");
+        RestageOrbitIntent();
     }
 
     public void SelectProgradeBase()
     {
         _orbitIntent.SelectPrograde();
         RefreshBaseDirectionButtonState();
-        RestageOrbitIntent("Prograde base selected.");
+        RestageOrbitIntent();
     }
 
     public void SelectRetrogradeBase()
     {
         _orbitIntent.SelectRetrograde();
         RefreshBaseDirectionButtonState();
-        RestageOrbitIntent("Retrograde base selected.");
+        RestageOrbitIntent();
     }
 
     public void SelectRadialOutModifier()
     {
         _orbitIntent.StepRadial(1f, radialClickStep, maxRadialAmount);
-        RestageOrbitIntent("Radial-out shaping applied.");
+        RestageOrbitIntent();
     }
 
     public void SelectRadialInModifier()
     {
         _orbitIntent.StepRadial(-1f, radialClickStep, maxRadialAmount);
-        RestageOrbitIntent("Radial-in shaping applied.");
+        RestageOrbitIntent();
     }
 
     public void ClearRadialModifier()
     {
         _orbitIntent.ClearRadial();
-        RestageOrbitIntent("Radial shaping cleared.");
+        RestageOrbitIntent();
     }
 
     public void SelectTiltPositiveModifier()
     {
         _orbitIntent.StepTilt(-1f, tiltClickDegrees, maxTiltDegrees);
-        RestageOrbitIntent("Tilt-plus shaping applied.");
+        RestageOrbitIntent();
     }
 
     public void SelectTiltNegativeModifier()
     {
         _orbitIntent.StepTilt(1f, tiltClickDegrees, maxTiltDegrees);
-        RestageOrbitIntent("Tilt-minus shaping applied.");
+        RestageOrbitIntent();
     }
 
     public void ClearTiltModifier()
     {
         _orbitIntent.ClearTilt();
-        RestageOrbitIntent("Tilt shaping cleared.");
+        RestageOrbitIntent();
     }
 
     public void ClearOrbitShapeModifiers()
     {
         _orbitIntent.ClearShapeModifiers(DefaultVelocityScale);
         RefreshOrbitIntentButtonStates();
-        RestageOrbitIntent("Orbit shaping cleared.");
+        RestageOrbitIntent();
     }
 
-    private void RestageOrbitIntent(string feedback, bool syncSpeedSlider = true)
+    private void RestageOrbitIntent(bool syncSpeedSlider = true)
     {
         if (!HasPendingPlacement())
             return;
@@ -253,13 +248,11 @@ public class PendingVelocityPlacementController : MonoBehaviour
                 out string error))
         {
             OnVelocityInputChanged(string.Empty);
-            SetVelocityFeedback(error, appendLaunchPreview: false);
+            SetVelocityFeedback(error);
             return;
         }
 
         StageOrbitVelocity(resolved.Velocity, syncSpeedSlider);
-        if (CanApplyCurrentVelocity())
-            SetVelocityFeedback($"{feedback}\n{GetOrbitIntentSummary()}");
     }
 
     private void RefreshSpeedIntentButtonStates()
@@ -281,11 +274,12 @@ public class PendingVelocityPlacementController : MonoBehaviour
     private void StageOrbitVelocity(Vector3 velocity, bool syncSpeedSlider)
     {
         _previewController?.CancelLongPreview();
+        if (!_usingOrbitIntentControls) RefreshBaseDirectionButtonState();
         _usingOrbitIntentControls = true;
         if (!PlacementSafety.TryValidateVelocity(velocity, out string velocityError))
         {
             OnVelocityInputChanged(string.Empty);
-            SetVelocityFeedback(velocityError, appendLaunchPreview: false);
+            SetVelocityFeedback(velocityError);
             return;
         }
         _currentVelocity = velocity;
@@ -317,11 +311,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _orbitIntent.Reset(defaultIntentSpeedScale);
         _usingOrbitIntentControls = false;
         RefreshOrbitIntentButtonStates();
-    }
-
-    private string GetOrbitIntentSummary()
-    {
-        return _orbitIntent.BuildSummary();
     }
 
     private NBody GetCentralBody()
@@ -361,7 +350,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
             _orbitIntent.SelectSpeedIntent(ManualOrbitSpeedIntentSelection.None);
             _orbitIntent.SetTrimScale(value);
             RefreshSpeedIntentButtonStates();
-            RestageOrbitIntent("Velocity trim adjusted.", syncSpeedSlider: false);
+            RestageOrbitIntent(syncSpeedSlider: false);
         }
         else
         {
@@ -393,12 +382,12 @@ public class PendingVelocityPlacementController : MonoBehaviour
         if (!HasPendingPlacement())
             return;
 
-
+        _usingOrbitIntentControls = false;
+        _manualVelocityUi?.RefreshBaseDirection(false, _orbitIntent.BaseDirection);
+        _orbitIntent.SelectSpeedIntent(ManualOrbitSpeedIntentSelection.None);
+        RefreshSpeedIntentButtonStates();
         if (ManualVelocityPlacementUIController.TryParseVelocityFromUI(inputText, out var newVelocity))
         {
-            _usingOrbitIntentControls = false;
-            _orbitIntent.SelectSpeedIntent(ManualOrbitSpeedIntentSelection.None);
-            RefreshSpeedIntentButtonStates();
             _currentVelocity = newVelocity;
             if (_currentVelocity.sqrMagnitude > MinVelocityToApplySqr)
                 _stagedDirection = _currentVelocity.normalized;
@@ -410,11 +399,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
             UpdateArrowFromCurrent();
             RefreshManualOrbitReadout();
             RefreshVelocityPreview();
-            SetVelocityFeedback(
-                CanApplyCurrentVelocity()
-                    ? "Velocity staged. Click Set Velocity to launch and track this satellite."
-                    : "Set a non-zero velocity before launching this satellite."
-            );
         }
         else
         {
@@ -425,7 +409,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
             RefreshManualOrbitReadout();
             UpdateArrowFromCurrent();
             RefreshSetVelocityButtonState();
-            SetVelocityFeedback($"Enter a finite, non-zero velocity up to {SimulationLimits.MaxPlacementSpeedKmPerSecond:0.###} km/s, using x,y,z (for example 0,7.6,0).", appendLaunchPreview: false);
+            SetVelocityFeedback($"Enter X, Y, Z in km/s (e.g. 0, 7.6, 0). Speed must be above 0 and at most {SimulationLimits.MaxPlacementSpeedKmPerSecond:0.###} km/s.");
         }
     }
 
@@ -555,15 +539,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _manualVelocityUi?.RefreshSetVelocityButton(CanApplyCurrentVelocity());
     }
 
-    private void SetVelocityFeedback(string message, bool appendLaunchPreview = true)
-    {
-        _manualVelocityUi?.SetFeedback(message, appendLaunchPreview);
-    }
-
-    private string BuildLaunchPreviewText()
-    {
-        return HasPendingPlacement() ? RefreshManualOrbitReadout() : null;
-    }
+    private void SetVelocityFeedback(string message) => _manualVelocityUi?.SetFeedback(message);
 
     /// <summary>
     /// Shows the arrow only when its endpoints have actually changed.
@@ -655,13 +631,14 @@ public class PendingVelocityPlacementController : MonoBehaviour
         return SimulationUnits.KilometersPerUnit;
     }
 
-    private string RefreshManualOrbitReadout()
+    private void RefreshManualOrbitReadout()
     {
-        return _manualVelocityUi?.RefreshManualOrbitReadout(
+        _manualVelocityUi?.RefreshManualOrbitReadout(
             planet,
             _currentVelocity,
             GetCentralBody(),
-            GetKilometersPerUnit()
+            GetKilometersPerUnit(),
+            _usingOrbitIntentControls ? _orbitIntent : null
         );
     }
 
@@ -675,7 +652,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         if (_manualVelocityUi == null)
             return;
 
-        _manualVelocityUi.SetLaunchPreviewProvider(BuildLaunchPreviewText);
         _manualVelocityUi.CircularizeRequested += StageCircularOrbitVelocity;
         _manualVelocityUi.RetrogradeCircularizeRequested += StageRetrogradeCircularVelocity;
         _manualVelocityUi.RaiseApogeeRequested += StageRaiseApogeeVelocity;
@@ -719,6 +695,5 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _manualVelocityUi.ResetVelocityRequested -= ResetVelocityManager;
         _manualVelocityUi.SpeedSliderChanged -= OnSpeedSliderChanged;
         _manualVelocityUi.VelocityTextChanged -= OnVelocityInputChanged;
-        _manualVelocityUi.SetLaunchPreviewProvider(null);
     }
 }

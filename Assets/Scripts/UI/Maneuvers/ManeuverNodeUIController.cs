@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
@@ -29,6 +30,59 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public TMP_Text burnDurationLabel;
     public TMP_Text thrustScaleLabel;
     [SerializeField] private TMP_Text maneuverFeedbackText;
+    [SerializeField] private TMP_Text burnTimeline;
+
+    private readonly (BurnType direction, double seconds, double duration, double dv, bool limited)[] timelineRows =
+        new (BurnType, double, double, double, bool)[ManeuverNodeManager.MaxManualNodes];
+    private readonly StringBuilder timelineText = new(640);
+    private int visibleBurns;
+    private bool showingActiveBurn;
+
+    public void UpdateTimeline(ManeuverNode first, Queue<ManeuverNode> remaining, double now, bool firing)
+    {
+        if (!burnTimeline) return;
+        if (first == null || !first.isFinalized)
+        {
+            if (visibleBurns > 0) burnTimeline.text = string.Empty;
+            visibleBurns = 0;
+            return;
+        }
+
+        int count = 0;
+        bool changed = showingActiveBurn != firing;
+        Read(first);
+        foreach (var node in remaining) Read(node);
+        if (!changed && visibleBurns == count) return;
+        visibleBurns = count;
+        showingActiveBurn = firing;
+
+        timelineText.Clear().Append("<b><color=#74DFFF>BURN PLAN<pos=158>START IN<pos=271>SEC<pos=350>Δv m/s</color></b>");
+        for (int i = 0; i < count; i++)
+        {
+            var row = timelineRows[i];
+            bool active = i == 0 && firing;
+            timelineText.Append('\n').Append(i == 0 ? "<color=#60E8CD>" : "<color=#D6E5F0>")
+                .Append(i + 1).Append("  ").Append(row.direction.ToDisplayName())
+                .Append("<pos=158>").Append(active ? "FIRING" : UIHelpers.FormatCountdown(row.seconds))
+                .Append("<pos=271>").Append(row.duration.ToString("0.##", CultureInfo.InvariantCulture))
+                .Append("<pos=350>");
+            if (row.limited) timelineText.Append("<color=#FF916E>");
+            timelineText.Append(row.dv < 0 ? "—" : row.dv.ToString("0.0", CultureInfo.InvariantCulture));
+            if (row.limited) timelineText.Append("</color>");
+            timelineText.Append("</color>");
+        }
+        burnTimeline.SetText(timelineText);
+
+        // Compare display values before formatting. Warp can cross several countdown ticks per frame.
+        void Read(ManeuverNode node)
+        {
+            var next = (node.burnType, Math.Max(0, Math.Ceiling(node.burnTime - now)), node.duration,
+                node.hasPredictedPostBurnState ? node.predictedPropulsiveDeltaVMetersPerSecond : -1,
+                node.insufficientPropellant);
+            changed |= timelineRows[count] != next;
+            timelineRows[count++] = next;
+        }
+    }
 
     [Header("Exact Input UI (Optional)")]
     [SerializeField] private TMP_InputField nodeTimeInputField;
@@ -59,7 +113,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     [SerializeField] private float stepButtonFastRepeatInterval = 0.04f;
     [SerializeField] private float stepButtonAccelerationDelay = 0.8f;
     [SerializeField] private string setupNodePreviewMessage = "Adjust the burn, then select Place Node.";
-    [SerializeField] private string setupNodeFinalizedMessage = "Node queued. Add another burn or remove this node.";
+
     [SerializeField] private string previewHorizonLimitMessage = "Preview is approximate beyond 48 hours.";
     [SerializeField] private string noTrackedBodyMessage = "Track a satellite before setting up a maneuver.";
     [SerializeField] private string burnInProgressMessage = "Burn in progress. Maneuver controls are locked.";
@@ -273,20 +327,22 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     public void SetManualSequenceState(int count, bool editingDraft)
     {
+        // Thrust scale belongs to the satellite. Changing it invalidates every later burn.
+        if (editingDraft) thrustScaleControl?.SetInteractable(false);
         Button setup = ResolveSetupNodeButton();
         TMP_Text setupLabel = setup != null ? setup.GetComponentInChildren<TMP_Text>() : null;
         TMP_Text removeLabel = removeNodeButton != null ? removeNodeButton.GetComponentInChildren<TMP_Text>() : null;
         if (setupLabel != null)
         {
             originalSetupLabel ??= setupLabel.text;
-            setupLabel.text = count >= ManeuverNodeManager.MaxManualNodes
-                ? editingDraft ? "4th Node Draft" : "4 Nodes Queued"
-                : count > 0 && !editingDraft ? "Add Next Node" : originalSetupLabel;
+            setupLabel.text = editingDraft ? $"Draft {count} of {ManeuverNodeManager.MaxManualNodes}"
+                : count >= ManeuverNodeManager.MaxManualNodes ? $"{count} Nodes Queued"
+                : count > 0 ? "Add Next Node" : originalSetupLabel;
         }
         if (removeLabel != null)
         {
             originalRemoveLabel ??= removeLabel.text;
-            removeLabel.text = count > 1 ? "Clear Plan" : originalRemoveLabel;
+            removeLabel.text = editingDraft ? "Discard Draft" : count > 1 ? "Clear Plan" : originalRemoveLabel;
         }
     }
 
@@ -479,18 +535,15 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public void ShowPreviewManeuverFeedback(bool laterNode = false)
     {
         SetManeuverFeedback(laterNode
-            ? "Previewing the next burn after the queued nodes."
+            ? "Node time starts at the end of the previous burn."
             : setupNodePreviewMessage);
     }
 
-    public void ShowFinalizedManeuverFeedback(int count = 1)
-    {
-        SetManeuverFeedback(count >= ManeuverNodeManager.MaxManualNodes
-            ? "All four nodes queued. Clear Plan removes them all."
-            : count > 1
-            ? $"{count} nodes queued. Clear Plan removes them all."
-            : setupNodeFinalizedMessage);
-    }
+    public void ShowPlanChangedFeedback() =>
+        SetManeuverFeedback("Flight settings changed. First burn kept, later nodes removed.");
+
+    public void ShowTrackingLockedFeedback() =>
+        SetManeuverFeedback("Finish or remove your maneuvers before leaving this satellite.");
 
     public void ShowManualNodeLimitFeedback(int maxNodes)
     {
@@ -515,11 +568,6 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public void ShowNodeSnapshotUnavailableFeedback()
     {
         SetManeuverFeedback(nodeSnapshotUnavailableMessage);
-    }
-
-    public void ShowThrustTimeScaleLimitFeedback(string message)
-    {
-        SetManeuverFeedback(message);
     }
 
     public void ClearManeuverFeedback()

@@ -137,13 +137,7 @@ public class ObjectPlacementManager : MonoBehaviour
         if (_tutorialController != null)
             _tutorialController.hasSatelliteBeenPlaced = true;
 
-        SetFeedback(
-            "Setting Satellite Velocity:\n\n" +
-            "\u2022 Choose prograde/retrograde and orbit shaping.\n" +
-            "\u2022 Adjust speed scale or enter an exact vector.\n" +
-            "\u2022 Click Set Velocity when the preview looks right."
-        );
-
+        SetFeedback(string.Empty);
         UIHelpers.ClearSelection();
     }
 

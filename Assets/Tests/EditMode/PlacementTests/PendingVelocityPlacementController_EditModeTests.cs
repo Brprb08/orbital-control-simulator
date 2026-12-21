@@ -258,6 +258,28 @@ public class PendingVelocityPlacementController_EditModeTests
     }
 
     [Test]
+    public void Velocity_preview_replaces_invalid_input_with_escape_then_circular_status()
+    {
+        BuildManager();
+        var body = new GameObject("Preview");
+        body.transform.SetParent(rig.Root.transform, false);
+        body.transform.position = new Vector3(700f, 0f, 0f);
+        mgr.ConfigurePendingPlacement(body, 1000f, TestRadiusMeters);
+        var input = GetPrivateField<TMP_InputField>(ui, "_velocityInputField");
+        var status = GetPrivateField<TextMeshProUGUI>(ui, "_feedbackText");
+        var apply = GetPrivateField<Button>(ui, "_setVelocityButton");
+        input.text = "invalid";
+        StringAssert.Contains("km/s", status.text);
+        Assert.IsFalse(apply.interactable);
+        input.text = "0,12,0";
+        StringAssert.Contains("Escape", status.text);
+        Assert.IsTrue(apply.interactable);
+        mgr.StageCircularOrbitVelocity();
+        StringAssert.Contains("Near-circular", status.text);
+        StringAssert.DoesNotContain("Escape", status.text);
+    }
+
+    [Test]
     public void ConfigurePendingPlacement_shows_manual_orbit_panel_until_velocity_is_applied()
     {
         BuildManager();

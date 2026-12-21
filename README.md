@@ -8,8 +8,8 @@ Maneuver nodes fire the engine for a set amount of time while gravity keeps acti
 
 [Watch the demo video on YouTube](https://youtu.be/w0mEL8PJFN0?si=0LpU4MF2ve1I8Ath)
 
-![Track Cam](./Assets/Images/4-29Track.png)
-_Track camera with live orbit readouts._
+![Six orbital planes around Earth in the Atlas constellation](./docs/screenshots/atlas-constellation.png)
+_The Atlas constellation has 48 satellites in six orbital planes. The selected plane is shown in blue._
 
 ---
 
@@ -130,14 +130,11 @@ This project gave me something I could use to answer those questions. It began a
 <details>
 <summary><strong>More screenshots</strong></summary>
 
-![Track Cam with Nodes](./Assets/Images/4-29Nodes.png)
-_Maneuver node preview and planned-burn visualization._
+![Initial velocity controls and a gold orbit preview over Africa](./docs/screenshots/velocity-preview.png)
+_The gold line previews a 29° inclined orbit before launch. Adjusting the velocity updates the perigee and apogee on the left._
 
-![Elliptical Orbit](./Assets/Images/4-29SatelliteUpClose.png)
-_Close view of a satellite on an elliptical orbit._
-
-![Free Cam](./Assets/Images/12-5Free.png)
-_Free camera view used for placement and inspection._
+![Two queued burns with the current orbit in blue and the planned orbit in gold](./docs/screenshots/burn-plan.png)
+_A five-second prograde burn raises apogee. A second burn adjusts the orbital plane. The readout shows the predicted orbit after both burns._
 
 </details>
 

@@ -43,6 +43,7 @@ public class ButtonSelectionGroup : MonoBehaviour
 
     public void Clear()
     {
+        if (selectedIndex == -1) return;
         selectedIndex = -1;
         RefreshColors();
         ClearSelectionFocus();
@@ -98,7 +99,15 @@ public class ButtonSelectionGroup : MonoBehaviour
 
     private void ClearSelectionFocus()
     {
-        if (clearEventSelection && EventSystem.current != null)
+        // A preset can also be cleared by typing a custom value in another control.
+        if (!clearEventSelection || buttons == null || !EventSystem.current) return;
+        var selected = EventSystem.current.currentSelectedGameObject;
+        if (!selected) return;
+        foreach (var button in buttons)
+        {
+            if (!button || button.gameObject != selected) continue;
             EventSystem.current.SetSelectedGameObject(null);
+            return;
+        }
     }
 }
