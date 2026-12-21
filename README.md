@@ -4,7 +4,7 @@ This is a real-time orbital mechanics simulator built in Unity, with the actual 
 
 You can add satellites, change attitude, and apply thrust while the simulation runs, and the orbit updates right away. Real satellite TLEs can be loaded too, or you can place satellites manually or from orbital elements.
 
-Maneuver nodes are not instant delta-v teleports either, planned burns are simulated as finite-duration thrust under gravity. There is also a rendezvous system in progress for planning approaches to another satellite.
+Maneuver nodes fire the engine for a set amount of time while gravity keeps acting. You can fly the burns yourself, queue them up, or use the rendezvous planner to meet another satellite.
 
 [Watch the demo video on YouTube](https://youtu.be/w0mEL8PJFN0?si=0LpU4MF2ve1I8Ath)
 
@@ -13,24 +13,35 @@ _Track camera with live orbit readouts._
 
 ---
 
+## Where to Start
+
+- **Open Tutorial** takes you to 19 short lessons across six topics. Start with camera controls or jump straight to a topic like maneuver nodes. You can skip a practice step or minimize the guide and pick up where you left off.
+- **Missions** gives you a specific orbit to aim for. Try **A Little Higher** on Easy, then **Round It Out**. The first teaches you to raise apogee. The second teaches you what to do when you get there.
+- **Free Cam** lets you create a satellite in the sandbox. For a quick circular orbit, choose **Cartesian** and enter position `700,0,0`, mass `500` and radius `2,2,2`. Click **Place Satellite**, **Circularize**, then **Set Velocity**.
+
+One Cartesian position unit is 10 km. That example starts 7,000 km from Earth's center, about 622 km above the surface. In the Kepler and constellation forms, the equivalent semi-major axis is `7000000` meters.
+
+## Missions
+
+All 18 missions are available from the start. Use the filter to browse by topic.
+
+| Topic | Missions | What you practice |
+| --- | ---: | --- |
+| Orbital Basics | 6 | Change altitude, period, eccentricity or inclination |
+| Multi-burn Maneuvers | 5 | Reshape an orbit with burns at different points |
+| Orbital Navigation | 3 | Meet several constraints at once, including altitude and orbital plane |
+| Rendezvous Basics | 4 | Time a transfer and match another satellite's velocity manually |
+
+Easy, Normal and Hard change the starting conditions, tolerances and fuel budget. Hints are always available. Retry resets the flight, and orbit review lets you inspect the result with thrust locked. The simulator tracks personal bests for delta-v, time and accuracy by mission and difficulty.
+
+The sandbox pauses while you fly a mission. Return to it to resume where you left off. If you're in Rendezvous Mode, switch back to **Normal Mode** before opening Missions.
+
 ## What It Can Do
-
-Most of the tools work while the simulation runs. Rendezvous planning temporarily holds simulation time while a proposal is being built and reviewed.
-
-The basic intended flow is roughly:
-
-1. Switch to Free Cam
-2. Create a satellite
-3. Stage an initial velocity with the launch preview tools
-4. Set velocity and start tracking it
-5. Change the orbit with thrust or a maneuver node
-
-There is also an in-game tutorial for this flow, because I have heard it is pretty easy to forget which panel is supposed to do what.
 
 ### Real-Time Orbital Control & Planning
 - **Interactive, real-time orbital simulation**
   - Orbits change continuously under gravity, thrust, and drag
-  - Thrust can be applied freely at any time without stopping the simulation
+  - Manual thrust works at 30x or below. Press **R** to return to 1x
   - Trajectories update immediately, even under time acceleration
 
 - **Free thrust with attitude-based control**
@@ -40,7 +51,7 @@ There is also an in-game tutorial for this flow, because I have heard it is pret
 
 - **Per-satellite engine and fuel configuration**
   - Configure thrust, specific impulse, dry mass, and fuel mass, with remaining delta-v readouts
-  - Unlimited fuel is the default; optional finite fuel is consumed during burns, with thrust cutting off when empty
+  - Sandbox satellites default to unlimited fuel. With finite fuel, mass decreases during a burn and thrust cuts off when the tank runs dry
 
 - **Interactive maneuver node planning**
   - Optional planning built on top of free thrust
@@ -54,11 +65,12 @@ There is also an in-game tutorial for this flow, because I have heard it is pret
   - Finalized nodes are pinned and locked to prevent accidental edits
   - Node burns execute automatically when simulation time reaches the planned burn window
 
-- **Satellite rendezvous (work in progress)**
+- **Satellite rendezvous**
   - Select a target satellite and monitor separation, closing speed, and predicted closest approach
   - Frame both satellites in one camera view and show the target orbit and encounter markers
-  - Preview and schedule multi-burn approaches with finite-duration thrust, including waypoint and intercept options
-  - You can pick Save fuel, Balanced, or Start sooner. Sometimes you get the same plan either way because leaving a little earlier would cost a ridiculous amount of fuel.
+  - **Safe rendezvous** aims to match motion alongside the target. **Waypoint** lets you specify an offset. **Intercept** aims for contact, which can destroy both satellites.
+  - Choose **Save fuel**, **Balanced** or **Start sooner**. With unlimited fuel, **What Budget?** favors fast transfers even when they cost a lot of delta-v.
+  - **Build Plan** holds the simulation clock while you review the proposed burns. Check the fuel cost and arrival speed before choosing **Start Plan** or **Cancel Plan**.
 
 ### Physics & Numerical Architecture
 - **Native C++ orbital integration using a batched Dormand-Prince 5th-order (DoPri5) solver**
@@ -165,7 +177,7 @@ The focus is on stability and responsiveness rather than full physical completen
 
 The project includes a set of Unity edit-mode tests for areas where mistakes become immediately visible or difficult to debug later.
 
-I have mostly focused testing on the parts that are easy to break and hard to notice immediately, especially orbital math, camera behavior, placement state, and trajectory preview logic.
+Run the **Edit Mode** suite in the Unity Test Runner. It covers orbital math, camera behavior, placement, GPU trajectory readback and flight execution. Mission tests fly reference burns through the physics simulation to check that the objectives are reachable.
 
 The goal is not full coverage. The goal is to catch regressions early and keep the core simulation behavior consistent as features are added.
 
@@ -243,6 +255,7 @@ OrbitalControlSimulator/
 |   |   |   |-- Constellations/
 |   |   |   |-- Flight/                    // Flight control and thrust interaction
 |   |   |   |-- Maneuvers/                 // Maneuver nodes, burn math, previews, gizmos, drag handles
+|   |   |   |-- Missions/                  // Mission conditions, progress and rendezvous holds
 |   |   |   |-- Placement/                 // Satellite spawning and initial-condition tools
 |   |   |   |-- Rendezvous/
 |   |   |   `-- System/                    // Small gameplay/system helpers
@@ -278,6 +291,7 @@ OrbitalControlSimulator/
 |   |       |-- Flight/                    // HUD, orbit preview, and spacecraft attitude UI
 |   |       |-- Instructions/
 |   |       |-- Maneuvers/                 // Maneuver-node UI controls
+|   |       |-- Missions/                  // Mission browser, hints, flight HUD and results
 |   |       |-- Placement/                 // Satellite placement UI
 |   |       |-- Rendezvous/
 |   |       |-- Time/
