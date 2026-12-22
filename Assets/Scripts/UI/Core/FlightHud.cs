@@ -84,6 +84,7 @@ internal static class FlightHud
         {
             var text = r.rendezvousPlanText;
             Place(text.rectTransform, -676, -268, 484, 364);
+            text.richText = true;
             text.alignment = TextAlignmentOptions.BottomLeft;
             text.margin = Vector4.zero;
             text.enableAutoSizing = true;

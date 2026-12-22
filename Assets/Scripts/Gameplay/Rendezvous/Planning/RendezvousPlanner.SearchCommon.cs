@@ -195,7 +195,11 @@ public static partial class RendezvousPlanner
         double reference = HohmannReference(a, b);
         // A transfer already near the circular orbit-change reference gains
         // little from another numerical optimization of every burn family.
-        if (cheapest != null && settings.Goal.Mode != ArrivalMode.Intercept && (!double.IsFinite(reference) || cheapest.Dv > reference + Math.Max(5, reference * .01)))
+        bool intercept = settings.Goal.Mode == ArrivalMode.Intercept;
+        bool refine = intercept
+            ? preference != TimingPreference.FastestArrival
+            : !double.IsFinite(reference) || cheapest != null && cheapest.Dv > reference + Math.Max(5, reference * .01);
+        if (cheapest != null && refine && settings.FuelIterations > 0)
         {
             progress?.SetStage("Refining fuel");
             Trial refined = RefineFuel(cheapest, cheapest.Burns.Length * (vector ? 3 : 1), evaluate, x => correct(x, null), settings.FuelIterations, settings);
@@ -247,6 +251,9 @@ public static partial class RendezvousPlanner
                 .OrderBy(t => RapidArrivalScore(t.End, t.Dv)).FirstOrDefault());
         foreach (var ordering in orderings)
             Add(ordering[0]);
+        // Keep the original converged transfer if a cheaper correction fails
+        // replay with the flight integrator.
+        if (intercept) Add(cheapest);
         // A cheap near miss can be repaired by flight-model recovery. Do not
         // discard it just because a much more expensive arc converged first.
         for (int family = settings.Goal.Mode == ArrivalMode.Intercept ? 1 : 2; family <= 4; family++)
@@ -341,7 +348,7 @@ public static partial class RendezvousPlanner
         return validated.Count == 0 ? null : RankPlans(validated.ToArray(), preference, settings);
     }
 
-    // Reduce dV along the directions left free by the six encounter constraints.
+    // Reduce dV along the directions left free by the active encounter constraints.
     // The corrector restores the nonlinear encounter after each proposed step;
     // a cheaper candidate is retained only if it still satisfies the constraints.
     private static Trial RefineFuel(
@@ -364,10 +371,15 @@ public static partial class RendezvousPlanner
             current = correct(initial.Parameters);
         if (current == null || !Accept(current, settings) || !HasMeaningfulBurns(current))
             return initial;
-        int dimension = burnParameters + initial.Burns.Length;
+        // Intercepts have an independent coast endpoint after the last burn.
+        // Only position is constrained; matching velocity would prevent contact
+        // trajectories from using the extra timing freedom.
+        bool intercept = settings.Goal.Mode == ArrivalMode.Intercept;
+        int dimension = burnParameters + initial.Burns.Length + (intercept ? 1 : 0);
+        int constraints = intercept ? 3 : 6;
         for (int iteration = 0; iteration < iterationLimit; iteration++)
         {
-            var jacobian = new double[6, dimension];
+            var jacobian = new double[constraints, dimension];
             var gradient = new double[dimension];
             var scales = new double[dimension];
             for (int j = 0; j < dimension; j++)
@@ -386,14 +398,14 @@ public static partial class RendezvousPlanner
 
                 if (perturbed == null)
                     return current;
-                for (int row = 0; row < 6; row++)
+                for (int row = 0; row < constraints; row++)
                     jacobian[row, j] = (perturbed.Residual[row] - current.Residual[row]) / h * scales[j];
                 gradient[j] = (perturbed.Dv - current.Dv) / h * scales[j];
             }
 
             // Normalize constraint rows so meters and velocity weighting do not
             // set the regularization strength or hide nearly coplanar directions.
-            for (int row = 0; row < 6; row++)
+            for (int row = 0; row < constraints; row++)
             {
                 double norm = 0;
                 for (int j = 0; j < dimension; j++)
@@ -403,15 +415,15 @@ public static partial class RendezvousPlanner
                     jacobian[row, j] /= norm;
             }
 
-            var system = new double[6, 7];
-            for (int row = 0; row < 6; row++)
+            var system = new double[constraints, constraints + 1];
+            for (int row = 0; row < constraints; row++)
             {
-                for (int col = 0; col < 6; col++)
+                for (int col = 0; col < constraints; col++)
                     for (int j = 0; j < dimension; j++)
                         system[row, col] += jacobian[row, j] * jacobian[col, j];
                 system[row, row] += 1e-8;
                 for (int j = 0; j < dimension; j++)
-                    system[row, 6] += jacobian[row, j] * gradient[j];
+                    system[row, constraints] += jacobian[row, j] * gradient[j];
             }
 
             if (!SolveLinear(system, out var multiplier))
@@ -419,7 +431,7 @@ public static partial class RendezvousPlanner
             double largest = 0;
             for (int j = 0; j < dimension; j++)
             {
-                for (int row = 0; row < 6; row++)
+                for (int row = 0; row < constraints; row++)
                     gradient[j] -= jacobian[row, j] * multiplier[row];
                 largest = Math.Max(largest, Math.Abs(gradient[j]));
             }

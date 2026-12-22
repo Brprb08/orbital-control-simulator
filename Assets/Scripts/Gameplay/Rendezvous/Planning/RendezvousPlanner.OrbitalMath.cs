@@ -4,6 +4,55 @@ using Timeline = TrajectoryMatchedPredictor.EncounterTimeline;
 
 public static partial class RendezvousPlanner
 {
+    // Locate minima of squared separation using the sign of its derivative.
+    // This inexpensive two-body scan only suggests times, never validates a pass.
+    private static System.Collections.Generic.IEnumerable<double> NaturalPassTimes(
+        TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
+        double period, double horizon, System.Threading.CancellationToken cancel)
+    {
+        double Sample(double time, out double separation)
+        {
+            separation = double.PositiveInfinity;
+            if (!KeplerPropagator.TryPropagateUniversal(a.StartPosition, a.StartVelocity, a.Mu, time,
+                    out var pa, out var va) ||
+                !KeplerPropagator.TryPropagateUniversal(b.StartPosition, b.StartVelocity, b.Mu, time,
+                    out var pb, out var vb)) return double.NaN;
+            separation = math.distance(pa, pb);
+            return math.dot(pa - pb, va - vb);
+        }
+
+        const double start = 720; // Earliest departure plus minimum Lambert flight.
+        double last = horizon - 61;
+        int steps = Math.Clamp((int)Math.Ceiling((last - start) * 48 / period), 48, 4096);
+        var passes = new System.Collections.Generic.List<(double distance, double time)>();
+        double previous = start;
+        double rate = Sample(previous, out _);
+        for (int i = 1; i <= steps; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            double time = start + (last - start) * i / steps;
+            double next = Sample(time, out _);
+            if (rate < 0 && next >= 0)
+            {
+                double lo = previous, hi = time;
+                while (hi - lo > .05)
+                {
+                    double mid = (lo + hi) * .5;
+                    if (Sample(mid, out _) < 0) lo = mid;
+                    else hi = mid;
+                }
+                double pass = (lo + hi) * .5;
+                Sample(pass, out double distance);
+                if (distance < .15 * Math.Min(math.length(a.StartPosition), math.length(b.StartPosition)))
+                    passes.Add((distance, pass));
+            }
+            previous = time;
+            rate = next;
+        }
+        passes.Sort();
+        for (int i = 0; i < Math.Min(6, passes.Count); i++) yield return passes[i].time;
+    }
+
     private static bool TrySolveLambert(
         double3 departurePosition,
         double3 arrivalPosition,
@@ -11,7 +60,7 @@ public static partial class RendezvousPlanner
         double flightTime,
         bool longWay,
         out double3 departureVelocity,
-        out double3 arrivalVelocity)
+        out double3 arrivalVelocity, int laps = 0, bool secondRoot = false)
     {
         departureVelocity = arrivalVelocity = default;
         double departureRadius = math.length(departurePosition);
@@ -36,20 +85,24 @@ public static partial class RendezvousPlanner
             return double.IsFinite(timeOfFlight);
         }
 
-        // Scan for a flightTime-of-flight bracket, then bisect within that bracket.
-        double lower = -4 * Math.PI * Math.PI;
-        double upper = 4 * Math.PI * Math.PI;
+        // Each interval between successive zeros of C(z) adds one revolution.
+        // Multi-revolution flight times have a minimum and two solution branches.
+        double turn = 4 * Math.PI * Math.PI;
+        double lower = laps == 0 ? -turn : turn * laps * laps;
+        double upper = turn * (laps + 1) * (laps + 1);
+        int divisions = laps == 0 ? 256 : 64;
         bool bracketed = false;
         double previousZ = lower;
         double previousTimeError = 0;
         bool havePrevious = false;
-        for (int i = 0; i <= 256; i++)
+        for (int i = 0; i <= divisions; i++)
         {
-            double z = lower + (upper - lower) * i / 256.0;
+            double z = lower + (upper - lower) * i / divisions;
             if (!TryTimeOfFlight(z, out double sampleTime, out _))
                 continue;
             double timeError = sampleTime - flightTime;
-            if (havePrevious && Math.Sign(timeError) != Math.Sign(previousTimeError))
+            if (havePrevious && Math.Sign(timeError) != Math.Sign(previousTimeError) &&
+                (laps == 0 || (timeError > 0) == secondRoot))
             {
                 lower = previousZ;
                 upper = z;
@@ -73,7 +126,7 @@ public static partial class RendezvousPlanner
                 continue;
             }
 
-            if (sampleTime > flightTime)
+            if ((sampleTime > flightTime) == (previousTimeError < 0))
                 upper = midpoint;
             else
                 lower = midpoint;

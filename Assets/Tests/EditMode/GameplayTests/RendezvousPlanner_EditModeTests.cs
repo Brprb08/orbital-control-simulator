@@ -224,14 +224,54 @@ public class RendezvousPlanner_EditModeTests
             settings.ValidationDistance, settings.ValidationSpeed));
     }
 
+    // Deliberately opt-in: these cases replay long transfers with flight physics.
+    [Test, Explicit("Runs 20 full intercept searches")]
+    public void SaveFuel_randomized_intercept_benchmark()
+    {
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Intercept,
+            default, 0, 20);
+        var settings = RendezvousPlanner.Settings.Default.WithGoal(goal);
+        var engine = new RendezvousPlanner.Propulsion(50000, 600, 400, 350, false);
+        var failures = new List<int>();
+        for (int i = 0; i < 20; i++)
+        {
+            var random = new System.Random(40878 + i);
+            double Next() => random.NextDouble();
+            int kind = i % 5;
+            double radius = 700 + 200 * Next();
+            double other = radius + (kind == 0 ? 0 : kind == 1 ? 100 * Next() : 20 * Next() - 10);
+            double inclination = kind switch
+            {
+                0 => 0,                         // coplanar
+                1 => .2 * Next(),               // eccentric
+                2 => Math.PI * .5,              // polar
+                3 => Math.PI * (.65 + .35 * Next()), // retrograde
+                _ => .4 + .7 * Next()           // inclined
+            };
+            var a = PeriapsisOrbit(radius, 6.28 * Next(), 0, kind == 1 ? .3 * Next() : 0);
+            var b = PeriapsisOrbit(other, 6.28 * Next(), inclination, kind == 1 ? .4 * Next() : 0);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var result = RendezvousPlanner.Solve(a, b, engine, default, burnCount: i < 5 ? 0 : 1,
+                timingPreference: RendezvousPlanner.TimingPreference.SaveFuel, settings: settings);
+            TestContext.WriteLine($"Case {i}: {result.DeltaV:F3} m/s, arrival {result.ArrivalSeconds:F0} s, " +
+                $"{clock.ElapsedMilliseconds} ms, {result.Message}");
+            if (!result.Success || !double.IsFinite(result.DeltaV) || !(result.SeparationMeters <= goal.ContactDistanceMeters))
+                failures.Add(i);
+        }
+        Assert.IsEmpty(failures, "Failed intercept cases");
+    }
+
     private static TrajectoryMatchedPredictionWorkItem CircularOrbit(double r, double angle, double inclination)
+        => PeriapsisOrbit(r, angle, inclination, 0);
+
+    private static TrajectoryMatchedPredictionWorkItem PeriapsisOrbit(double r, double angle, double inclination, double eccentricity)
     {
         const double mu = PhysicsConstants.EarthMuMeters / 1e12;
         double3 tangent = new double3(0, Math.Cos(inclination), Math.Sin(inclination));
         double3 radial = new double3(1, 0, 0);
         double c = Math.Cos(angle), s = Math.Sin(angle);
         return new TrajectoryMatchedPredictionWorkItem((radial * c + tangent * s) * r,
-            (tangent * c - radial * s) * Math.Sqrt(mu / r), 1000, 0, 0, mu, 1, .02f, 2);
+            (tangent * c - radial * s) * Math.Sqrt(mu * (1 + eccentricity) / r), 1000, 0, 0, mu, 1, .02f, 2);
     }
 
     private static RendezvousPlanner.Result Plan(double deltaV, double start) =>

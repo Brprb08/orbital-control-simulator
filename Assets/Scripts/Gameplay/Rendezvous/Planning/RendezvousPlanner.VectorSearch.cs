@@ -133,7 +133,7 @@ public static partial class RendezvousPlanner
             AddTime(Math.Max(pa, pb) * scale);
         // This stage uses analytic propagation only. Refine several different
         // low-cost windows before spending full-physics evaluations on them.
-        double[] TransferSeed(double departureTime, double flightTime, bool longWay)
+        double[] TransferSeed(double departureTime, double flightTime, bool longWay, int laps = 0, bool secondRoot = false)
         {
             if (departureTime < 120 || departureTime >= horizon - 600 || flightTime < 600 || departureTime + flightTime >= horizon - 60 || !KeplerPropagator.TryPropagateUniversal(a.StartPosition, a.StartVelocity, a.Mu, departureTime, out var departurePosition, out var departureVelocity) || !KeplerPropagator.TryPropagateUniversal(b.StartPosition, b.StartVelocity, b.Mu, departureTime + flightTime, out var targetPosition, out var targetVelocity))
                 return null;
@@ -152,7 +152,7 @@ public static partial class RendezvousPlanner
                 transferDeparture = tangent * Math.Sqrt(a.Mu * (2 / r1 - 1 / axis));
                 transferArrival = -tangent * Math.Sqrt(a.Mu * (2 / r2 - 1 / axis));
             }
-            else if (!TrySolveLambert(departurePosition, targetPosition + settings.Goal.Offset(targetPosition, targetVelocity), a.Mu, flightTime, longWay, out transferDeparture, out transferArrival))
+            else if (!TrySolveLambert(departurePosition, targetPosition + settings.Goal.Offset(targetPosition, targetVelocity), a.Mu, flightTime, longWay, out transferDeparture, out transferArrival, laps, secondRoot))
                 return null;
             double3 dv1 = (transferDeparture - departureVelocity) * 10000;
             double3 dv2 = settings.Goal.Mode == ArrivalMode.Intercept ? double3.zero : (targetVelocity + settings.Goal.OffsetVelocity(targetPosition, targetVelocity, b.Mu) - transferArrival) * 10000;
@@ -226,8 +226,78 @@ public static partial class RendezvousPlanner
         }
 
         var seeds = new List<double[]>();
-        foreach (var transfer in transferSeeds)
+        // A natural pass can fall between both the departure grid and the
+        // mutual nodes. Aim a small correction at the pass before considering
+        // longer phasing arcs. All seeds still require a full flight replay.
+        if (!fastest)
         {
+            foreach (double arrival in NaturalPassTimes(a, b, Math.Min(pa, pb), horizon, cancel))
+            {
+                foreach (double fraction in new[] { .15, .35, .65, .85 })
+                {
+                    double departure = Math.Max(120, arrival - fraction * pa);
+                    var seed = TransferSeed(departure, arrival - departure, fraction > .5);
+                    if (seed != null && seed[8] == 0) transferSeeds.Add(seed);
+                    if (departure == 120) break;
+                }
+            }
+        }
+
+        int directCount = transferSeeds.Count;
+        var phasingSeeds = new HashSet<double[]>();
+        // A direct Lambert arc cannot represent a small period change accumulated
+        // over several laps. Sample the target at both mutual nodes, where a
+        // contact trajectory can stay in the departure plane. For coplanar
+        // orbits the whole orbit is available, so use opposite reference rays.
+        if (!fastest && horizon > pa + 780)
+        {
+            double3 line = math.cross(normalA, normalB);
+            double3 ray = math.normalizesafe(line, math.normalize(b.StartPosition));
+            double3 h = math.cross(b.StartPosition, b.StartVelocity);
+            double3 eccentricity = math.cross(b.StartVelocity, h) / b.Mu - math.normalize(b.StartPosition);
+            double e = math.length(eccentricity);
+            double3 peri = e > 1e-9 ? eccentricity / e : math.normalize(b.StartPosition);
+            double3 transverse = math.cross(normalB, peri);
+            double MeanAnomaly(double3 direction)
+            {
+                double anomaly = Math.Atan2(Math.Sqrt(Math.Max(0, 1 - e * e)) * math.dot(direction, transverse),
+                    math.dot(direction, peri) + e);
+                return anomaly - e * Math.Sin(anomaly);
+            }
+
+            double startMean = MeanAnomaly(math.normalize(b.StartPosition));
+            foreach (var direction in new[] { ray, -ray })
+            {
+                double first = (MeanAnomaly(direction) - startMean) / nB;
+                first -= Math.Floor(first / pb) * pb;
+                int passes = (int)Math.Floor((horizon - 61 - first) / pb);
+                // Bound the extra analytic work even for a long planning horizon.
+                for (int pass = passes; pass >= 0; pass -= Math.Max(1, (passes + 11) / 12))
+                {
+                    double arrival = first + pass * pb;
+                    for (int phase = 0; phase < 6; phase++)
+                    {
+                        double departure = 120 + phase * pa / 6;
+                        double flight = arrival - departure;
+                        if (flight < pa || !KeplerPropagator.TryPropagateUniversal(a.StartPosition,
+                            a.StartVelocity, a.Mu, departure, out var position, out _)) continue;
+                        bool longWay = math.dot(normalA, math.cross(position, direction)) < 0;
+                        int turns = (int)Math.Floor(flight / pa);
+                        for (int laps = Math.Max(1, turns - 1); laps <= turns + 1; laps++)
+                            for (int root = 0; root < 2; root++)
+                            {
+                                var seed = TransferSeed(departure, flight, longWay, laps, root == 1);
+                                if (seed != null && seed[8] == 0) transferSeeds.Add(seed);
+                            }
+                    }
+                }
+            }
+        }
+
+        for (int transferIndex = 0; transferIndex < transferSeeds.Count; transferIndex++)
+        {
+            var transfer = transferSeeds[transferIndex];
+            bool phasing = transferIndex >= directCount;
             double departureTime = transfer[6], flightTime = transfer[7] - transfer[6];
             var dv1 = new double3(transfer[0], transfer[1], transfer[2]);
             var dv2 = new double3(transfer[3], transfer[4], transfer[5]);
@@ -257,6 +327,7 @@ public static partial class RendezvousPlanner
 
                     intercept[intercept.Length - 2] = departureTime + flightTime;
                     intercept[intercept.Length - 1] = transfer[8];
+                    if (phasing) phasingSeeds.Add(intercept);
                     seeds.Add(intercept);
                     continue;
                 }
@@ -287,9 +358,13 @@ public static partial class RendezvousPlanner
                 }
 
                 seed[seed.Length - 1] = transfer[8];
+                if (phasing) phasingSeeds.Add(seed);
                 seeds.Add(seed);
             }
         }
+
+        // Routed fallback builds direct legs, so retain its original windows.
+        transferSeeds.RemoveRange(directCount, transferSeeds.Count - directCount);
 
         // Scalar burns can stall because they only adjust tangential thrust.
         // Preserve their best transfer windows when moving to vector correction,
@@ -523,7 +598,21 @@ public static partial class RendezvousPlanner
             Trial closest = null;
             bool familyConverged = false;
             int candidateLimit = requestedBurnCount == 0 ? settings.VectorCandidates : settings.ExplicitVectorCandidates;
+            // Long coasts are expensive to correct. Preserve direct alternatives
+            // when many near-identical late phasing windows outrank them.
             var familySeeds = DiverseSeeds(seeds, family, candidateLimit, true);
+            int longLimit = Math.Max(1, Math.Min(2, candidateLimit / 2));
+            if (familySeeds.FindAll(phasingSeeds.Contains).Count > longLimit)
+            {
+                var direct = DiverseSeeds(seeds.FindAll(s => !phasingSeeds.Contains(s)),
+                    family, candidateLimit - longLimit, true);
+                int keep = Math.Max(longLimit, candidateLimit - direct.Count);
+                int seen = 0;
+                familySeeds.RemoveAll(s => phasingSeeds.Contains(s) && ++seen > keep);
+                foreach (var seed in direct)
+                    if (familySeeds.Count < candidateLimit && !familySeeds.Contains(seed))
+                        familySeeds.Add(seed);
+            }
             int warmCount = 0;
             foreach (var warm in warmSeeds)
                 if ((warm.Length - 1) / 4 == family)
