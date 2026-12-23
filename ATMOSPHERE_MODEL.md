@@ -1,6 +1,8 @@
 # Reference atmosphere
 
-The native integrator uses a fixed **U.S. Standard Atmosphere 1976** density profile. It is not a Jacchia-Roberts implementation and does not model solar activity, geomagnetic storms, latitude, or time-dependent density.
+[Home](README.md) · [Orbital mechanics](docs/Orbital-Mechanics.md) · [Validation](docs/Validation.md)
+
+The [native integrator](Assets/Plugins/Source/Dopri54Physics.cpp) looks up density using height above the WGS84 ellipsoid. At the same height the **U.S. Standard Atmosphere 1976** profile gives the same density at every latitude and time. Solar activity and geomagnetic storms are outside the model.
 
 ## Data and interpolation
 
@@ -15,7 +17,7 @@ The previous mixed profile and `JR_*` names have been replaced. The new 400-km r
 
 ## Physics and prediction
 
-`PhysicsConstants.AtmosphericDragCutoffAltitudeKm` matches the native 1100-km zero-density boundary. `AtmosphereReferenceTopAltitudeKm` describes the separate 1000-km reference limit. Native orbit prediction and accurate maneuver integration use the same density function as live physics.
+`PhysicsConstants.AtmosphericDragCutoffAltitudeKm` matches the native 1100-km zero-density boundary. The native table ends at 1,000 km. Native orbit prediction and accurate maneuver integration use the same density function as live physics.
 
 The existing 480/520-km hysteresis for continuous trajectory refresh is retained as a rendering-work policy, not a physical cutoff. Routine displayed paths outside that band can still use the existing gravity-only approximation. Extending the atmosphere does not make every high-altitude orbit continuously recompute an expensive drag-aware trajectory. Long-horizon preview approximations also remain in place.
 
@@ -23,9 +25,11 @@ The obsolete `NBody.atmosphericDensity0` Inspector control is hidden and no long
 
 ## Verification
 
-Standalone validation compared all 201 native knot values with independently parsed source rows, checked 110,000 samples for nonnegative decreasing density, and checked continuity at selected boundaries including 500, 1000, and 1100 km. Runtime and existing test assemblies are compilation-checked; no Unity tests are executed.
+Standalone validation compared all 201 native knot values with independently parsed source rows, checked 110,000 samples for nonnegative decreasing density, and checked continuity at selected boundaries including 500, 1000, and 1100 km. That standalone check predates the [Unity entry regression](Assets/Tests/EditMode/GameplayTests/FlightExecution_Geodesy.cs), which compares a 50-second step crossing the cutoff with 50 one-second steps.
 
-Representative native-only benchmarks (1000 bodies, 0.02-second simulation step, median of three 200-step runs):
+### Historical benchmark
+
+These numbers compare the density profiles at the time the table was introduced. The native-only test used 1,000 bodies, a 0.02-second simulation step and the median of three 200-step runs. For current accelerated flight see [Performance](docs/Performance.md).
 
 | Altitude | Previous DLL | New DLL |
 |---|---:|---:|
@@ -37,4 +41,4 @@ Representative native-only benchmarks (1000 bodies, 0.02-second simulation step,
 
 These timings exclude Unity rendering, interop overhead from C#, trajectory jobs, and other gameplay work. The formerly drag-free 500–1100-km region necessarily costs more; table size itself does not introduce a linear lookup cost.
 
-The 100 m/s² acceleration cap and impact-termination improvements remain separate work. This update does not claim to fix them or provide space-weather-driven orbit lifetime predictions.
+The solver caps drag acceleration at 100 m/s². The [physics stepper](Assets/Scripts/Physics/Integration/BodyPhysicsStepper.cs) checks for contact with the ellipsoid between tick endpoints. Neither feature models heating or breakup during reentry.
