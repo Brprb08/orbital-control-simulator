@@ -173,6 +173,7 @@ public sealed class UIReferences : MonoBehaviour
         public TMP_Dropdown rendezvousTimingPreferenceDropdown;
         [Tooltip("Optional. Choose among independently validated plans. Options are populated after Build Plan.")]
         public TMP_Dropdown rendezvousPlanChoiceDropdown;
+        public Button planSettingsButton;
         public Button rendezvousBuildPlanButton;
         public Button rendezvousSchedulePlanButton;
         public Button rendezvousCancelPlanButton;

@@ -90,6 +90,7 @@ public class TutorialController : MonoBehaviour
         inTutorialMode = true;
         if (!topics) BuildNavigation();
         tutorialPanel.SetActive(true);
+        tutorialPanel.GetComponent<TutorialDragPanel>()?.BringToFront();
         if (browsing) ShowTopics();
         else ShowPage(page);
     }

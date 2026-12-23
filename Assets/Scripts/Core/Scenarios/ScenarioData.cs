@@ -9,6 +9,12 @@ public sealed class ScenarioData
 {
     public int saveVersion;
     public ScenarioPlan plan;
+    public Workspace workspace;
+    public sealed class Workspace
+    {
+        public bool folded, overlays, trajectory, origin, apsides, vectors;
+        public int telemetry, panel;
+    }
     public string name, createdUtc, modifiedUtc, gameVersion, selectedId;
     public double simulationSeconds;
     public int step, cameraMode;

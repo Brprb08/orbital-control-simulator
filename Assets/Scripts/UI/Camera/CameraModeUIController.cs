@@ -38,15 +38,12 @@ public class CameraModeUIController
         SetContainerChromeVisible(refs.navigation.dropdown, !view.Manual);
         if (refs.navigation.earthView)
             ((RectTransform)refs.navigation.earthView.transform).anchoredPosition =
-                view.Manual ? earthButtonPosition + Vector2.up * 250f : earthButtonPosition;
+                view.Manual ? earthButtonPosition + Vector2.up * 110f : earthButtonPosition;
         SetActive(refs.navigation.earthView?.gameObject, earthButton);
         SetActive(refs.navigation.trackedSatellites?.gameObject, view.Flight);
         SetActive(refs.navigation.removeSatellite?.gameObject, view.Flight);
         if (!view.Flight) SetActive(refs.navigation.confirmRemoveSatPanel, false);
 
-        SetActive(refs.navigation.cameraControls, view.Navigation);
-        SetActive(refs.navigation.freeCamButton?.gameObject, view.Navigation);
-        SetActive(refs.navigation.trackCamButton?.gameObject, view.Navigation);
     }
 
     public void HandleTrackedBodyChanged(ICameraTracker tracker)

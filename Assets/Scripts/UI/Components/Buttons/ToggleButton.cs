@@ -76,6 +76,7 @@ public class ToggleButton : MonoBehaviour
     public void ToggleState()
     {
         isOn = !isOn;
+        ctx?.Scenarios?.Modified();
         if (controller != null)
             controller.SetLineVisibility(lineType, isOn);
 

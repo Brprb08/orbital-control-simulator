@@ -75,13 +75,6 @@ internal sealed partial class GroundTrackMap
         return slider;
     }
 
-    internal string ConeCaption => cones switch
-    {
-        ConeMode.Single => "Cones: Single  [C]",
-        ConeMode.Constellation => "Cones: Constellation  [C]",
-        _ => "Cones: Off  [C]"
-    };
-
     internal void CycleCones()
     {
         ctx.Scenarios?.Modified();
@@ -92,6 +85,47 @@ internal sealed partial class GroundTrackMap
             _ => ConeMode.Off
         };
         nextRefresh = 0;
+    }
+
+    internal TMP_Text GlobeDisplayLabel { get; private set; }
+    internal Action GlobeDisplayChanged;
+    private bool FlightCommunications => panel && panel.parent!=frame;
+    private float nextCommsRefresh;
+
+    internal void ToggleFlightCommunications()
+    {
+        if (FlightCommunications) { CloseFlightCommunications(); return; }
+        if (IsOpen || Editing) return;
+        panel.SetParent(root.parent,false);
+        panel.anchoredPosition=new Vector2(395,65);
+        panel.SetAsLastSibling();
+        panel.gameObject.SetActive(true);
+        nextCommsRefresh=0;
+        TickFlightCommunications(true);
+    }
+
+    internal void CloseFlightCommunications()
+    {
+        if (!FlightCommunications) return;
+        panel.gameObject.SetActive(false);
+        panel.SetParent(frame,false);
+        panel.anchoredPosition=new Vector2(-522,66);
+    }
+
+    internal void TickFlightCommunications(bool available)
+    {
+        if (!FlightCommunications) return;
+        var body=ctx.CameraTracker.CurrentBody;
+        var earth=ctx.BodyService.CentralBody;
+        if (!available || !body || !earth || body==earth)
+        {
+            CloseFlightCommunications();
+            return;
+        }
+        if (Time.unscaledTime<nextCommsRefresh) return;
+        nextCommsRefresh=Time.unscaledTime+.1f;
+        float distance=(body.RenderPosition-earth.RenderPosition).magnitude;
+        RefreshCommsLabels(distance,earth.radius,Mask.Beam(distance,earth.radius),Mask.Limit(distance,earth.radius));
     }
 
     private void BuildCommunications()
@@ -108,8 +142,8 @@ internal sealed partial class GroundTrackMap
             }
             nextRefresh = 0;
         });
-        panel = Box(frame, "Communications settings", -522, 66, 460, 604);
-        panel.gameObject.AddComponent<Image>().color = new Color32(5, 22, 38, 255);
+        panel = Box(frame, "Communications settings", -522, 66, 460, 674);
+        panel.gameObject.AddComponent<Image>().color = new Color32(5, 18, 28, 222);
         Text(panel, Cyan + "COMMUNICATIONS</color>    /    All satellites", 0, 254, 400, 23);
         beamValue = Text(panel, "", 0, 187, 400, 22);
         beam = Range("Beam width", 146, 1, 180, 180);
@@ -123,15 +157,21 @@ internal sealed partial class GroundTrackMap
             coverage = 1;
             nextRefresh = 0;
         }, panel);
-        Button("Reset", -105, -250, 190, () =>
+        GlobeDisplayLabel=Button("Globe display",0,-234,400,()=>GlobeDisplayChanged?.Invoke(),panel);
+        Button("Reset", -105, -300, 190, () =>
         {
+            ctx.Scenarios?.Modified();
             beam.value = 180;
             minimum.value = 0;
             cones = ConeMode.Off;
             plot.ShowBeam = false;
             nextRefresh = 0;
         }, panel);
-        Button("Done", 105, -250, 190, () => panel.gameObject.SetActive(false), panel);
+        Button("Done", 105, -300, 190, () =>
+        {
+            if (FlightCommunications) CloseFlightCommunications();
+            else panel.gameObject.SetActive(false);
+        }, panel);
         panel.gameObject.SetActive(false);
     }
 
@@ -139,18 +179,24 @@ internal sealed partial class GroundTrackMap
     {
         float distance = plot.Positions[plot.Selected].magnitude;
         plot.BeamLimit = Mask.Beam(distance, plot.Radius);
-        if (!panel.gameObject.activeSelf) return;
-        double Reach(float limit) => distance <= plot.Radius ? 0 :
-            Math.Acos(Math.Min(1, limit / (double)distance)) * plot.Radius * SimulationUnits.KilometersPerUnit;
+        if (panel.gameObject.activeSelf)
+            RefreshCommsLabels(distance,plot.Radius,plot.BeamLimit,plot.Limits[plot.Selected]);
+    }
+
+    private void RefreshCommsLabels(float distance,float radius,float beamLimit,float linkLimit)
+    {
+        double Reach(float limit) => distance <= radius ? 0 :
+            Math.Acos(Math.Min(1, limit / (double)distance)) * radius * SimulationUnits.KilometersPerUnit;
         beamValue.text = $"Antenna beamwidth    {Cyan}{beam.value:F0}\u00b0</color>   /   Full angle";
         minimumValue.text = $"Minimum station elevation    {Cyan}{minimum.value:F0}\u00b0</color>";
-        radiusLabel.text = $"Selected satellite   /   Ground radius\n{Cyan}Beam  {Reach(plot.BeamLimit):N0} km</color>     <color=#FFCD73>Link  {Reach(plot.Limits[plot.Selected]):N0} km</color>";
-        coneButton.text = cones switch
+        radiusLabel.text = $"Selected satellite   /   Ground radius\n{Cyan}Beam  {Reach(beamLimit):N0} km</color>     <color=#FFCD73>Link  {Reach(linkLimit):N0} km</color>";
+        string shortcut = FlightCommunications ? "   [C]" : "";
+        coneButton.text = (cones switch
         {
             ConeMode.Single => "3D cones   /   Single satellite",
             ConeMode.Constellation => "3D cones   /   Constellation",
             _ => "3D cones   /   Off"
-        };
-        outlineButton.text = plot.ShowBeam ? "Hide extra antenna beam outline" : "Show antenna beam beyond link range";
+        }) + shortcut;
+        outlineButton.text = plot.ShowBeam ? "Map   /   Hide beam outline" : "Map   /   Show beam outline";
     }
 }

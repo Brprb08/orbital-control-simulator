@@ -57,11 +57,8 @@ public sealed partial class ScenarioMenu
 
     private void Build()
     {
-        var root=ctx.UIRoot.References.timeControls.timeControlsPanel.GetComponentInParent<Canvas>().rootCanvas;
-        launcher=MakeButton(root.transform,"Menu   [Esc]",0,0,146,36,OpenMenu,blue);
-        var r=(RectTransform)launcher.transform;
-        r.anchorMin=r.anchorMax=new Vector2(.5f,0);
-        r.anchoredPosition=new Vector2(0,24);
+        launcher=ctx.UIRoot.SimulationButton;
+        launcher.onClick.AddListener(OpenMenu);
         var canvas=new GameObject("Scenario navigation",typeof(RectTransform),typeof(Canvas),typeof(CanvasScaler),typeof(GraphicRaycaster));
         canvas.transform.SetParent(transform,false);
         var overlay=canvas.GetComponent<Canvas>();

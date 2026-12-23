@@ -18,7 +18,7 @@ public static class TutorialSequence
             (RotateViewRMB, "Rotate the view"), (ZoomScroll, "Scroll to zoom")),
 
         new(View, "Change your point of view",
-            "In Track Cam, pick another satellite from the list on the right.\n\n" +
+            "Open <b>Satellite tools</b> on the right. Pick another craft under <b>Tracking</b>.\n\n" +
             "<b>Earth Cam</b> centers the planet. You still control the same satellite.\n\n" +
             "<b>Satellite Cam</b> follows that satellite again.",
             (SwitchSatelliteTrack, "Change satellite"), (SwitchToEarthCam, "Use Earth Cam")),
@@ -29,14 +29,14 @@ public static class TutorialSequence
             (ChangedTimeScale, "Adjust the time slider")),
 
         new(Orbit, "Read the blue line",
-            "Select <b>Earth Cam</b> in Track Cam. If the orbit is hidden, choose <b>Show Trajectory</b>.\n\n" +
-            "The line predicts where the satellite will go if you let it coast. The simulation keeps calculating its actual motion.",
+            "In <b>Satellite tools</b>, open <b>Orbit overlays</b>. Select <b>Hide Trajectory</b> to hide the blue line, then <b>Show Trajectory</b> to bring it back.\n\n" +
+            "The line predicts your path while coasting. Hiding it leaves the orbit unchanged.",
             "Does the path look straight? Rotate the view. You may be looking at the orbit edge-on."),
 
         new(Orbit, "Find the high and low points",
-            "Use <b>Show Apo/Peri</b> to see the markers.\n\n" +
+            "In <b>Orbit overlays</b>, select <b>Show Apo/Peri</b>.\n\n" +
             "<color=#66DFCB>Perigee</color> is the lowest altitude.\n<color=#FFCA68>Apogee</color> is the highest altitude.\n\n" +
-            "The timers show when you reach each point. An escaping craft has no next apogee.",
+            "Click <b>Data</b> at the top until it reads <b>Detailed</b> to see both countdowns.",
             "On a circle, every point is equally high. Tiny changes can move the markers a long way."),
 
         new(Orbit, "Size, shape and tilt",
@@ -45,6 +45,11 @@ public static class TutorialSequence
             "<b>Inclination</b> measures tilt from the equator.",
             "Compare two satellites. Can you predict which takes longer to orbit Earth?"),
 
+        new(Orbit, "See who can connect",
+            "Press <b>M</b> to open Ground Track. Click an empty spot to add a station. Right-click it to remove it. Press <b>M</b> again to return.\n\n" +
+            "Open <b>Satellite tools</b> and choose <b>Communications</b> to adjust beamwidth, station elevation and globe links.",
+            "In flight, press C to cycle between a single antenna cone, constellation cones and off."),
+
         new(Launch, "Explore in Free Cam",
             "Select <b>Free Cam</b> at the bottom right. Click outside any text field before moving.\n\n" +
             "<b>W A S D</b>   Move around\n<b>Space / Left Ctrl</b>   Rise or descend\n<b>Right mouse drag</b>   Look around\n\n" +
@@ -52,9 +57,9 @@ public static class TutorialSequence
             (SwitchToFreeCam, "Free Cam"), (MoveFree, "Move with WASD"), (RotateViewRMBFree, "Look around")),
 
         new(Launch, "Set a starting position",
-            "In Free Cam, cycle the placement mode to <b>Cartesian</b>. Try this low orbit example.\n\n" +
+            "In Free Cam, cycle the placement mode to <b>Cartesian</b>. One position unit is 10 km.\n\n" +
             "<color=#94DDF4>Position</color>   700,0,0\n<color=#94DDF4>Mass</color>        500 kg\n<color=#94DDF4>Radius</color>      2,2,2\n\n" +
-            "One position unit is 10 km. This example starts 7,000 km from Earth's center.",
+            "Leave <b>Fuel Mass</b> blank for 100 kg. The 500 kg dry mass plus fuel gives a 600 kg launch mass.",
             (EnterPosition, "Position"), (EnterMass, "Mass"), (EnterRadius, "Radius")),
 
         new(Launch, "Give it sideways speed",
@@ -69,14 +74,19 @@ public static class TutorialSequence
             "<b>Constellation</b> places several satellites across one or more orbital planes.",
             "Watch the units. Kepler and constellation axes use meters. Cartesian position uses 10 km per unit."),
 
+        new(Launch, "Place a batch of satellites",
+            "In <b>Free Cam</b>, use <b>Place Random Satellite</b> to add craft quickly.\n\n" +
+            "<b>Click</b>   1 satellite\n<b>Shift + click</b>   10 satellites\n<b>Ctrl + click</b>   100 satellites",
+            "At six satellites, use Find satellite in Satellite tools to search by name."),
+
         new(Flight, "Check the engine",
-            "In Track Cam, select <b>Open Engine Info</b>.\n\n" +
+            "In Track Cam, open <b>Engine</b> at the bottom left. Turn off <b>Unlimited fuel</b> to spend fuel during burns.\n\n" +
             "<b>Thrust</b> is force. The same engine accelerates a lighter craft faster.\n\n" +
             "<b>Available delta-v</b> tells you how much speed change the remaining fuel can provide.",
-            (Engine, "Open Engine Info")),
+            (Engine, "Open Engine")),
 
         new(Flight, "Raise the far side",
-            "Set the clock to <b>1x</b>. Resume if paused.\nSwitch to <b>Use Free Thrust</b> if needed.\n\n" +
+            "Set the clock to <b>1x</b>. Resume if paused.\nOpen <b>Attitude</b> at the bottom left.\n\n" +
             "Choose <b>Prograde</b> and let the craft align.\n" +
             "<b>Circle</b>   Burn anywhere.\n<b>Ellipse</b>   Burn near perigee to raise apogee.\n\n" +
             "Tap <b>Use Thrust</b> to change this orbit, or skip to keep it as it is.",
@@ -88,10 +98,16 @@ public static class TutorialSequence
             "Nadir points toward Earth. Zenith points away. Check that your new path clears Earth before committing."),
 
         new(Plan, "Preview before committing",
-            "In Track Cam, select <b>Use Maneuver Nodes</b> if needed. Choose <b>Prograde</b> and click <b>Setup</b>.\n\n" +
+            "In Track Cam, open <b>Maneuvers</b>. Choose <b>Prograde</b> and click <b>Setup</b>.\n\n" +
             "Set <b>Node time</b> anywhere on a circle. On an ellipse, try near perigee.\n\n" +
             "Increase <b>Duration</b> slightly. Watch the predicted apogee change.",
             (ClickSetupForNode, "Create a preview")),
+
+        new(Plan, "Fine-tune the burn time",
+            "Before you place the node, drag its marker along the orbit. Hold a key while dragging for finer control.\n\n" +
+            "<b>Shift + drag</b>   10% speed\n<b>Ctrl + drag</b>   1% speed\n\n" +
+            "Hover over the marker and scroll to nudge the time by one second per wheel step.",
+            "Use the Node time field for an exact value. Once you place the node, its time is locked."),
 
         new(Plan, "Fly a two-burn transfer",
             "<b>Place Node</b> queues the burn. It fires automatically when the clock reaches it.\n\n" +
@@ -100,7 +116,7 @@ public static class TutorialSequence
             (PlaceManeuverNode, "Commit a node")),
 
         new(Meet, "Choose a target",
-            "Track the craft you want to fly. Open <b>Rendezvous Mode</b> and select a different satellite as the target.\n\n" +
+            "Track the craft you want to fly. Open <b>Rendezvous</b> at the bottom left and select a different satellite as the target.\n\n" +
             "<b>Rendezvous</b> aims to match motion.\n\n" +
             "<b>Intercept</b> aims for contact. A collision can destroy a craft.",
             (Rendezvous, "Open rendezvous"), (Target, "Choose a target")),
@@ -111,12 +127,12 @@ public static class TutorialSequence
             "A lower orbit takes less time per lap. Drop lower temporarily to catch a target ahead on the same orbit."),
 
         new(Meet, "Review the transfer",
-            "Try <b>Balanced</b> and select <b>Build Plan</b>. Check arrival time, fuel cost and relative speed.\n\n" +
+            "Open <b>Settings</b>, choose <b>Balanced</b> under Priority, then <b>Build Plan</b>. Compare arrival time, fuel and relative speed.\n\n" +
             "<b>Save fuel</b> favors economy.\n<b>Start sooner</b> favors earlier departures.\n<b>What Budget?</b> needs unlimited fuel.",
             "Start Plan commits the flight. Cancel Plan discards the plan. Cancel Target clears your selection."),
 
         new(Meet, "Practice in Missions",
-            "Still in Rendezvous Mode? Select <b>Normal Mode</b> at the top left. Then open <b>Missions</b>.\n\n" +
+            "Select <b>Rendezvous</b> again to close it. This cancels the current plan. Then open <b>Missions</b> at the top.\n\n" +
             "Try <b>A Little Higher</b> on Easy. Follow it with <b>Round It Out</b> to practice circularizing.\n\n" +
             "Your sandbox waits while you fly. Use <b>Hint</b> or retry from the starting orbit.",
             "For a challenge, try Close Company. Stay near the target and match its speed for 30 seconds without thrust.")

@@ -97,16 +97,26 @@ public static class SimTestBootstrap
             cameraInfoUI,
             bodyService,
             earth,
-            satellites,
-            null,
-            null
-        );
+            satellites);
     }
 
     public static SimTestRig CreateWithUI(int satelliteCount = 2, bool withTMP = true)
     {
         var rig = CreateBasic(satelliteCount);
+        try
+        {
+            return BuildUI(rig, withTMP);
+        }
+        catch
+        {
+            // The caller cannot dispose a rig that failed before assignment.
+            rig.Dispose();
+            throw;
+        }
+    }
 
+    private static SimTestRig BuildUI(SimTestRig rig, bool withTMP)
+    {
         // Canvas root for all UI test objects.
         var canvasGO = new GameObject(
             "Canvas",
@@ -132,31 +142,28 @@ public static class SimTestBootstrap
         TrySetMember(rig.Ctx, "CameraTracker", rig.Controller);
         TrySetMember(rig.Ctx, "TutorialController", rig.Ctx.TutorialController);
 
-        var uiRoot = new GameObject("UIRoot").AddComponent<UIRoot>();
+        var uiRoot = rig.UI = new GameObject("UIRoot").AddComponent<UIRoot>();
         uiRoot.transform.SetParent(canvasGO.transform, false);
 
-        var uiRefs = CreateUiReferences(canvasGO.transform, withTMP);
+        var uiRefs = rig.UIRefs = CreateUiReferences(canvasGO.transform, withTMP);
 
         SetPrivateMember(uiRoot, "refs", uiRefs);
         SetPrivateMember(uiRoot, "vectorOverlayController", vectorOverlayController);
 
         TrySetMember(rig.Ctx, "UIRoot", uiRoot);
 
+        // The HUD prefab also serializes controls directly on UIRoot.
+        foreach (var field in typeof(UIRoot).GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
+        {
+            if (!field.IsDefined(typeof(SerializeField), false)) continue;
+            var type = field.FieldType;
+            if (type == typeof(Button) || type == typeof(GameObject) || type == typeof(CanvasGroup) || type.IsArray)
+                field.SetValue(uiRoot, CreateValueForType(type, canvasGO.transform, field.Name, withTMP || field.Name == "dataMode"));
+        }
+        rig.Ctx.ManeuverNodeManager = rig.Root.AddComponent<ManeuverNodeManager>();
+        rig.Ctx.ThrustController = rig.Root.AddComponent<ThrustController>();
         uiRoot.Initialize(rig.Ctx);
-
-        return new SimTestRig(
-            rig.Root,
-            rig.Ctx,
-            rig.Controller,
-            rig.CamMove,
-            rig.FreeCam,
-            rig.CameraInfoUI,
-            rig.BodyService,
-            rig.Earth,
-            rig.Satellites,
-            uiRoot,
-            uiRefs
-        );
+        return rig;
     }
 
     private static UIReferences CreateUiReferences(Transform parent, bool withTMP)
@@ -497,8 +504,8 @@ public sealed class SimTestRig : IDisposable
     public BodyService BodyService { get; }
     public NBody Earth { get; }
     public IReadOnlyList<NBody> Satellites { get; }
-    public UIRoot UI { get; }
-    public UIReferences UIRefs { get; }
+    public UIRoot UI { get; internal set; }
+    public UIReferences UIRefs { get; internal set; }
 
     internal SimTestRig(
         GameObject root,
@@ -509,9 +516,7 @@ public sealed class SimTestRig : IDisposable
         CameraInfoUIController cameraInfoUI,
         BodyService bodyService,
         NBody earth,
-        IReadOnlyList<NBody> sats,
-        UIRoot ui,
-        UIReferences uiRefs)
+        IReadOnlyList<NBody> sats)
     {
         Root = root;
         Ctx = ctx;
@@ -522,8 +527,6 @@ public sealed class SimTestRig : IDisposable
         BodyService = bodyService;
         Earth = earth;
         Satellites = sats;
-        UI = ui;
-        UIRefs = uiRefs;
     }
 
     public void Dispose()

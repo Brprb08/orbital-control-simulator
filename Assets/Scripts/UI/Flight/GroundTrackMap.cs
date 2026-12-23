@@ -119,6 +119,14 @@ internal sealed partial class GroundTrackMap
         image.color = new Color32(14, 54, 78, 255);
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
+        // Tint on top of the current fill so active filters keep their own colors.
+        var colors=button.colors;
+        colors.normalColor=new Color(.72f,.72f,.72f,1);
+        colors.highlightedColor=Color.white;
+        colors.pressedColor=new Color(.52f,.58f,.64f,1);
+        colors.selectedColor=colors.normalColor;
+        colors.fadeDuration=.075f;
+        button.colors=colors;
         button.onClick.AddListener(click);
         return Text(rect, caption, 0, 0, width - 12, 20);
     }
@@ -134,6 +142,7 @@ internal sealed partial class GroundTrackMap
             root.gameObject.SetActive(false);
             return;
         }
+        CloseFlightCommunications();
         root.gameObject.SetActive(true);
         root.SetAsLastSibling();
         // Keep the original slider bindings and its exact screen position.
@@ -153,6 +162,7 @@ internal sealed partial class GroundTrackMap
     public void Dispose()
     {
         StopForecast();
+        if (panel && frame) CloseFlightCommunications();
         if (pickerBlock) ClosePicker();
         DisposeEditor();
         RestoreTimePanel();

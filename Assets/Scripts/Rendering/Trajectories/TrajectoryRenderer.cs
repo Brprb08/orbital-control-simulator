@@ -274,6 +274,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
         ResetTrackedBodyRuntimeState();
 
+        if (previousBody != trackedBody) ui?.ClearOrbitalElements();
         TrackedBodyChanged?.Invoke(previousBody, trackedBody);
 
         if (trackedBody == null)

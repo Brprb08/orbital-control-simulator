@@ -4,7 +4,7 @@ using System.Reflection;
 using NUnit.Framework;
 using Unity.Mathematics;
 
-public class FlightExecution_EditModeTests
+public partial class FlightExecution_EditModeTests
 {
     private const double Mu = PhysicsConstants.EarthMuMeters / 1e12;
     private SimTestRig rig;
@@ -40,14 +40,14 @@ public class FlightExecution_EditModeTests
     [TearDown]
     public void TearDown() => rig?.Dispose();
 
-    private void Queue(int count)
+    private void Queue(int count, double epoch = 0)
     {
         var queue = (Queue<ManeuverNode>)typeof(ManeuverNodeManager)
             .GetField("manualQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nodes);
         for (int i = 0; i < count; i++)
         {
             var node = new ManeuverNode { targetBody = body, isFinalized = true, burnType = BurnType.Prograde,
-                burnTime = .1 + i * 1.2, duration = .2 };
+                burnTime = epoch + .1 + i * 1.2, duration = .2 };
             if (i == 0) typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
             else queue.Enqueue(node);
         }

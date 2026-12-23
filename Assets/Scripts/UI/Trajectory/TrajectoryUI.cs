@@ -98,6 +98,21 @@ public class TrajectoryUI
         ClearPreManeuverClicked?.Invoke();
     }
 
+    // Prediction may finish several frames after the camera changes satellites.
+    internal void ClearOrbitalElements()
+    {
+        SetUnavailable(refs.perigeeText,"Perigee");
+        SetUnavailable(refs.apogeeText,"Apogee");
+        SetUnavailable(refs.inclinationText,"Inclination");
+        SetUnavailable(refs.timeToPerigeeText,"Time to Perigee");
+        SetUnavailable(refs.timeToApogeeText,"Time to Apogee");
+        SetUnavailable(refs.semiMajorAxisText,"Semi-Major Axis");
+        SetUnavailable(refs.eccentricityText,"Eccentricity");
+        SetUnavailable(refs.orbitalPeriodText,"Orbital Period");
+        SetUnavailable(refs.raanText,"RAAN");
+        SetUnavailable(refs.meanAnomalyText,"Mean Anomaly");
+    }
+
     private static void SetUnavailable(TextMeshProUGUI field, string label)
     {
         if (field) field.text = $"{label}:<pos=49%><color=#F1F8FF>N/A</color>";

@@ -60,22 +60,6 @@ public class TrajectoryRenderer_EditModeTests
         return go.AddComponent<Button>();
     }
 
-    public static SimTestRig CreateWithUIAndTrajectory(int satelliteCount = 2, bool withTMP = true)
-    {
-        var rig = SimTestBootstrap.CreateWithUI(satelliteCount, withTMP);
-
-        var bodyRuntimeCoordinator = new GameObject("BodyRuntimeCoordinator").AddComponent<BodyRuntimeCoordinator>();
-        bodyRuntimeCoordinator.transform.SetParent(rig.Root.transform, false);
-
-        var thrustController = new GameObject("ThrustController").AddComponent<ThrustController>();
-        thrustController.transform.SetParent(rig.Root.transform, false);
-
-        rig.Ctx.BodyRuntimeCoordinator = bodyRuntimeCoordinator;
-        rig.Ctx.ThrustController = thrustController;
-
-        return rig;
-    }
-
     private void BuildRenderer()
     {
         rig = SimTestBootstrap.CreateWithUI(2);
@@ -83,11 +67,7 @@ public class TrajectoryRenderer_EditModeTests
         var bodyRuntimeCoordinator = new GameObject("BodyRuntimeCoordinator").AddComponent<BodyRuntimeCoordinator>();
         bodyRuntimeCoordinator.transform.SetParent(rig.Root.transform, false);
 
-        var thrustController = new GameObject("ThrustController").AddComponent<ThrustController>();
-        thrustController.transform.SetParent(rig.Root.transform, false);
-
         rig.Ctx.BodyRuntimeCoordinator = bodyRuntimeCoordinator;
-        rig.Ctx.ThrustController = thrustController;
 
         tr = new GameObject("TrajectoryRenderer").AddComponent<TrajectoryRenderer>();
         tr.transform.SetParent(rig.Root.transform, false);

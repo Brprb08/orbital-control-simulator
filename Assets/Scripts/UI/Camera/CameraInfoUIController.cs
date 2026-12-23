@@ -21,6 +21,9 @@ public class CameraInfoUIController : MonoBehaviour
         Refresh();
     }
 
+    internal TMP_Text Speed => velocityText;
+    internal TMP_Text Height => altitudeText;
+
     public void SetTextReferences(
         TextMeshProUGUI velocity,
         TextMeshProUGUI altitude,

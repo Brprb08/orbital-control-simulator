@@ -44,9 +44,20 @@ public class TutorialDragPanel : MonoBehaviour, IBeginDragHandler, IDragHandler,
         return true;
     }
 
+    internal void BringToFront()
+    {
+        // The guide is the only child of a dedicated layer. Raising just the
+        // panel leaves that layer behind the navigation and telemetry prefabs.
+        var layer = transform;
+        while (layer.parent && layer.parent != canvasRect && layer.parent.childCount == 1 &&
+               !layer.parent.TryGetComponent<Canvas>(out _))
+            layer = layer.parent;
+        layer.SetAsLastSibling();
+    }
+
     public void OnPointerDown(PointerEventData eventData)
     {
-        if (CanStartDrag(eventData)) transform.SetAsLastSibling();
+        if (CanStartDrag(eventData)) BringToFront();
     }
 
     public void OnBeginDrag(PointerEventData eventData)

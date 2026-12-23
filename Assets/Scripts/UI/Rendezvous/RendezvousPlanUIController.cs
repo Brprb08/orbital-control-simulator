@@ -68,9 +68,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         var build = refs.rendezvousBuildPlanButton;
         if (build && refs.rendezvousBurnCountDropdown && refs.rendezvousTimingPreferenceDropdown)
         {
-            settings = UnityEngine.Object.Instantiate(build, build.transform.parent);
-            settings.name = "Btn_PlanSettings";
-            FlightHud.Fit(settings, 460, 38, -688, 22);
+            settings = refs.planSettingsButton;
             settingsLabel = settings.GetComponentInChildren<TMP_Text>(true);
             buttons.Bind(settings, () => { editingSettings = !editingSettings; Refresh(); });
         }

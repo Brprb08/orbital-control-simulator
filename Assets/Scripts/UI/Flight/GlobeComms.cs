@@ -39,6 +39,7 @@ public sealed class GlobeComms : MonoBehaviour
 
     internal void Cycle()
     {
+        ctx.Scenarios?.Modified();
         display = display == Display.Links ? Display.Stations :
             display == Display.Stations ? Display.Off : Display.Links;
         limited = false;
@@ -49,9 +50,9 @@ public sealed class GlobeComms : MonoBehaviour
     {
         if (label) label.text = display switch
         {
-            Display.Off => "Globe comms / Off",
-            Display.Stations => "Stations only",
-            _ => limited ? "Links / Focus" : "Stations + links"
+            Display.Off => "3D globe   /   Off",
+            Display.Stations => "3D globe   /   Stations only",
+            _ => limited ? "3D globe   /   Links in focus" : "3D globe   /   Stations + links"
         };
     }
 
@@ -189,7 +190,7 @@ public sealed class GlobeComms : MonoBehaviour
     private void DrawCones(Vector3 origin, float radius)
     {
         var tracker = ctx.CameraTracker;
-        var body = tracker.IsEarthView ? map.Selected : CameraVisibilityPolicy.SelectedBody(tracker);
+        var body = tracker.IsEarthView && map.Selected ? map.Selected : CameraVisibilityPolicy.SelectedBody(tracker);
         var group = map.ConstellationCones ? map.GroupOf(body) : null;
         if (group == null)
         {

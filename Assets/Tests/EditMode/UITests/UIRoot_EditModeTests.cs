@@ -251,7 +251,7 @@ public class UIRoot_EditModeTests
     }
 
     [Test]
-    public void Rendezvous_keeps_Earth_view_and_restores_flight_after_pause_and_close()
+    public void Rendezvous_draft_keeps_flight_tabs_and_Earth_view_across_pause()
     {
         rig = SimTestBootstrap.CreateWithUI();
         var ui = rig.UIRefs;
@@ -262,18 +262,26 @@ public class UIRoot_EditModeTests
         Assert.IsTrue(ui.rendezvous.rendezvousPanel.activeSelf);
         Assert.IsTrue(ui.navigation.dropdown.activeSelf && ui.navigation.earthView.gameObject.activeSelf);
         Assert.IsFalse(ui.navigation.trackedSatellites.gameObject.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
+        // Drafts allow switching tabs. Only the active rendezvous panel should be expanded.
+        Assert.IsTrue(ui.navigation.cameraControls.activeSelf);
+        Assert.IsTrue(ui.navigation.freeCamButton.interactable);
+        Assert.IsFalse(ui.navigation.trackCamButton.interactable);
         Assert.IsFalse(rig.UIRefs.engine.enginePanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
+        Assert.IsTrue(ui.flight.burnControlsPanel.activeSelf);
+        Assert.IsFalse(ui.flight.thrustButtons.activeSelf);
+        Assert.IsFalse(ui.flight.maneuverNodePanel.activeSelf);
 
         rig.UI.SetGameplayUiVisibleForPause(false);
         rig.UI.RefreshAllUi();
         Assert.IsFalse(rig.UIRefs.rendezvous.rendezvousPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.navigation.dropdown.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
+        Assert.IsFalse(ui.navigation.cameraControls.activeSelf);
+        Assert.IsFalse(ui.flight.burnControlsPanel.activeSelf);
         rig.UI.SetGameplayUiVisibleForPause(true);
         Assert.IsTrue(ui.rendezvous.rendezvousPanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
+        Assert.IsTrue(ui.flight.burnControlsPanel.activeSelf);
+        Assert.IsFalse(ui.flight.thrustButtons.activeSelf);
+        Assert.IsFalse(ui.flight.maneuverNodePanel.activeSelf);
         ui.rendezvous.rendezvousPanelButton.onClick.Invoke();
         Assert.IsTrue(ui.navigation.cameraControls.activeSelf && ui.flight.burnControlsPanel.activeSelf);
         Assert.IsTrue(ui.navigation.trackedSatellites.gameObject.activeSelf);

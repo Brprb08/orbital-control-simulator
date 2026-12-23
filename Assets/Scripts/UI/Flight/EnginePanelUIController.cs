@@ -112,9 +112,9 @@ public sealed class EnginePanelUIController : IDisposable
 
     public void Apply(UIRoot.Visibility view)
     {
-        if (!view.Flight) open = false;
-        if (gameplayVisible == view.Flight && SelectedSatellite() == body) return;
-        gameplayVisible = view.Flight;
+        if (view.Gameplay && !view.Flight) Close();
+        if (gameplayVisible == view.FlightTabs && SelectedSatellite() == body) return;
+        gameplayVisible = view.FlightTabs;
         RefreshSelection();
     }
 
@@ -124,6 +124,12 @@ public sealed class EnginePanelUIController : IDisposable
         if (!open || !gameplayVisible || Time.unscaledTime < nextReadoutTime) return;
         nextReadoutTime = Time.unscaledTime + 0.1f;
         RefreshReadouts();
+    }
+
+    internal void RestoreOpen()
+    {
+        open = SelectedSatellite() != null;
+        RefreshSelection();
     }
 
     private void Toggle()
@@ -146,11 +152,7 @@ public sealed class EnginePanelUIController : IDisposable
         if (refs.enginePanelButton != null)
         {
             refs.enginePanelButton.interactable = refs.enginePanel != null;
-            TMP_Text label = refs.enginePanelButton.GetComponentInChildren<TMP_Text>(true);
-            if (label != null)
-                label.text = available && open && refs.enginePanel != null
-                    ? "Engine Info  -"
-                    : "Engine Info";
+            FlightHud.Disclosure(refs.enginePanelButton,"Engine",available && open);
         }
     }
 

@@ -58,7 +58,7 @@ internal static class ScenarioSnapshot
         var tracked = ctx.CameraTracker.CurrentBody;
         return new ScenarioData
         {
-            saveVersion=2, plan=ctx.ManeuverNodeManager.CapturePlan(), name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
+            saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=ctx.ManeuverNodeManager.CapturePlan(), name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
             simulationSeconds=clock.SimulationTimeSeconds, step=clock.simulationStep, earthRotation=Rot(earth.transform.rotation),
             paused=ctx.TimeController.Paused, warp=ctx.TimeController.RequestedScale,
             cameraMode=(int)ctx.CameraTracker.Mode, selectedId=tracked && !tracked.isCentralBody ? tracked.ScenarioId : null,
@@ -138,6 +138,7 @@ internal static class ScenarioSnapshot
         if (!ctx.TimeController.Paused) ctx.TimeController.TogglePause();
         ctx.UIRoot.RefreshAllUi();
         if (data.plan != null) ctx.ManeuverNodeManager.RestorePlan(data.plan,byId);
+        ctx.UIRoot.RestoreWorkspace(data.workspace);
     }
 }
 

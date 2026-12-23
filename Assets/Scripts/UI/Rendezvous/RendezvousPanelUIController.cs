@@ -206,7 +206,7 @@ public sealed class RendezvousPanelUIController : IDisposable
             RefreshSelection();
         UpdateTargetOrbit();
         UpdateEncounter();
-        // The UI mode is only a view; switching away must not discard a proposal.
+        // Target tracking and scheduled flight continue while gameplay UI is paused.
         planPanel.Tick(controlled, target, gameplayVisible);
         if (planPanel.ConsumePlanOutcome(out string outcome, out bool succeeded))
         {
@@ -217,6 +217,14 @@ public sealed class RendezvousPanelUIController : IDisposable
         nextReadoutTime = Time.unscaledTime + 0.1f;
         if (optionsDirty) RebuildOptions();
         RefreshReadouts();
+    }
+
+    internal bool LeaveDraft()
+    {
+        if (!open) return true;
+        if (maneuvers != null && maneuvers.HasRendezvousPlan) return false;
+        Toggle(); // ClearTarget cancels the worker, invalidates its result and releases the clock.
+        return !open;
     }
 
     private void Toggle()
@@ -255,8 +263,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (refs.rendezvousPanelButton != null)
         {
             refs.rendezvousPanelButton.interactable = refs.rendezvousPanel != null;
-            TMP_Text label = refs.rendezvousPanelButton.GetComponentInChildren<TMP_Text>(true);
-            if (label != null) label.text = available && open ? "Exit Rendezvous" : "Rendezvous Mode";
+            FlightHud.Disclosure(refs.rendezvousPanelButton,"Rendezvous",available && open);
         }
     }
 

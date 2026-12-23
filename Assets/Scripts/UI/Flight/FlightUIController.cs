@@ -31,7 +31,6 @@ public class FlightUIController
 
     public void Initialize()
     {
-        RefreshButtonLabel();
         enginePanel.Initialize();
         rendezvousPanel.Initialize();
     }
@@ -48,7 +47,14 @@ public class FlightUIController
     }
 
     private UnityEngine.UI.Button attitudeButton;
-    private bool expanded = true;
+    private bool expanded;
+    internal int PanelState => enginePanel.IsOpen ? 3 : !expanded ? 0 : thrustUiMode==ThrustUiMode.FreeThrust ? 1 : 2;
+    internal void RestorePanel(int value)
+    {
+        expanded = value==1 || value==2;
+        thrustUiMode = value==2 ? ThrustUiMode.ManeuverNodes : ThrustUiMode.FreeThrust;
+        if (value==3) enginePanel.RestoreOpen();
+    }
 
     public void SetAttitudeButton(UnityEngine.UI.Button button) => attitudeButton = button;
 
@@ -58,8 +64,10 @@ public class FlightUIController
     public void SelectPanel(ThrustUiMode mode)
     {
         if (mode == ThrustUiMode.FreeThrust && ShouldLockBurnMode()) return;
+        bool fromRendezvous = rendezvousPanel.IsModeActive;
+        if (!rendezvousPanel.LeaveDraft()) return;
         bool sameMode = mode == thrustUiMode;
-        expanded = !sameMode || enginePanel.IsOpen || !expanded;
+        expanded = fromRendezvous || !sameMode || enginePanel.IsOpen || !expanded;
         enginePanel.Close();
         thrustUiMode = mode;
         // Only a deliberate switch to free thrust cancels a draft.
@@ -79,7 +87,7 @@ public class FlightUIController
         bool freeThrust = thrustUiMode == ThrustUiMode.FreeThrust;
         bool visible = view.Flight && expanded && !enginePanel.IsOpen;
         UIHelpers.SetInteractable(attitudeButton, !ShouldLockBurnMode());
-        UIHelpers.SetActive(refs.burnControlsPanel, view.Flight);
+        UIHelpers.SetActive(refs.burnControlsPanel, view.FlightTabs);
         UIHelpers.SetActive(refs.thrustButtons, visible && freeThrust);
         UIHelpers.SetActive(refs.attitudeControlPanel, visible && freeThrust);
         UIHelpers.SetActive(refs.maneuverNodePanel, visible && !freeThrust);
@@ -88,16 +96,14 @@ public class FlightUIController
 
     public void RefreshButtonLabel()
     {
-        bool shown = expanded && !enginePanel.IsOpen;
+        bool shown = expanded && !enginePanel.IsOpen && !rendezvousPanel.IsModeActive;
         SetLabel(attitudeButton, "Attitude", shown && thrustUiMode == ThrustUiMode.FreeThrust);
         SetLabel(refs.burnControlButton, "Maneuvers", shown && thrustUiMode == ThrustUiMode.ManeuverNodes);
     }
 
     private static void SetLabel(UnityEngine.UI.Button button, string title, bool active)
     {
-        if (!button) return;
-        var label = button.GetComponentInChildren<TMP_Text>(true);
-        if (label) label.text = active ? title + "  -" : title;
+        FlightHud.Disclosure(button,title,active);
     }
 
     private bool ShouldForceManeuverMode()

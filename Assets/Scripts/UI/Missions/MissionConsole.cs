@@ -116,7 +116,7 @@ public sealed class MissionConsole : MonoBehaviour
         else if (ctx.TimeController.IsPlanningHeld)
             Notify("Finish or cancel planning first.");
         else if (ctx.UIRoot.FlightUI.Rendezvous.IsModeActive)
-            Notify("Select Normal Mode (top left) first.");
+            Notify("Close Rendezvous at the bottom left first.");
         else
         {
             Open();

@@ -101,24 +101,34 @@ internal sealed partial class GroundTrackMap
     internal void FindMember()
     {
         var constellation = GroupOf(ctx.CameraTracker.CurrentBody);
-        if (constellation == null || ctx.ThrustController.IsThrusting) return;
+        if (ctx.ThrustController.IsThrusting) return;
+        CloseFlightCommunications();
         pickerBlock.SetParent(root.parent, false);
         var canvas = (RectTransform)root.parent;
         pickerBlock.localScale = Vector3.one * Mathf.Min(canvas.rect.width / 1720, canvas.rect.height / 1040);
         pickerBlock.SetAsLastSibling();
         menu = MapMenu.Satellite;
-        pickerHeader.text = "Track a constellation member";
+        pickerHeader.text = "Find satellite";
         choices.Clear();
-        foreach (var plane in constellation.Planes)
-            foreach (var body in plane.Members)
-                if (body) choices.Add((body.name, () =>
-                {
-                    if (!body || ctx.ThrustController.IsThrusting || GroupOf(body) != constellation) return;
-                    ctx.CameraController.TrackBodyPreservingCameraMode(body);
-                    if (ctx.TutorialController && ctx.TutorialController.inTutorialMode)
-                        ctx.TutorialController.hasSwitchedSatellites = true;
-                }));
-        OpenPicker(510);
+        void Add(NBody body)
+        {
+            if (!body || !body.isActiveAndEnabled || body.isReferenceOrbit || !body.CompareTag("Satellite")) return;
+            choices.Add((body.name, () =>
+            {
+                if (!body || !body.isActiveAndEnabled || ctx.ThrustController.IsThrusting ||
+                    ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress) return;
+                ctx.CameraController.TrackBodyPreservingCameraMode(body);
+                if (ctx.TutorialController && ctx.TutorialController.inTutorialMode)
+                    ctx.TutorialController.hasSwitchedSatellites = true;
+            }));
+        }
+        if (constellation != null)
+            foreach (var plane in constellation.Planes)
+                foreach (var member in plane.Members) Add(member);
+        if (constellation == null || ctx.BodyService.SatelliteCount>5)
+            foreach (var body in ctx.BodyService.Bodies)
+                if (constellation == null || GroupOf(body)!=constellation) Add(body);
+        OpenPicker(382);
     }
 
     private void ShowPicker(MapMenu kind, float x)
@@ -206,8 +216,8 @@ internal sealed partial class GroundTrackMap
         }
         bool pages = choices.Count > options.Length || menu == MapMenu.Satellite;
         range.gameObject.SetActive(pages);
-        previousPage.gameObject.SetActive(pages);
-        nextPage.gameObject.SetActive(pages);
+        previousPage.gameObject.SetActive(matches.Count>options.Length);
+        nextPage.gameObject.SetActive(matches.Count>options.Length);
         previousPage.interactable = page > 0;
         nextPage.interactable = start + options.Length < matches.Count;
         float y = 40 - top;
