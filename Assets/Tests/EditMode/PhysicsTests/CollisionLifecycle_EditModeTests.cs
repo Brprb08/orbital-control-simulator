@@ -69,6 +69,24 @@ public class CollisionLifecycle_EditModeTests
         Assert.IsFalse(IsPending(rig.Earth));
     }
 
+    [Test]
+    public void Removal_confirmation_cannot_follow_a_camera_retarget()
+    {
+        var dialog = rig.Root.AddComponent<ConfirmDialog>();
+        runtime.confirmDialog = dialog;
+        dialog.panel = new UnityEngine.GameObject("Confirmation");
+        dialog.panel.transform.SetParent(rig.Root.transform);
+        dialog.message = dialog.panel.AddComponent<TMPro.TextMeshProUGUI>();
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        runtime.RemoveSatellite();
+        StringAssert.Contains(rig.Satellites[0].name, dialog.message.text);
+        rig.Controller.TrackBody(rig.Satellites[1]);
+        typeof(ConfirmDialog).GetMethod("Confirm", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(dialog, null);
+        Assert.AreEqual(2, rig.BodyService.SatelliteCount);
+        Assert.AreSame(rig.Satellites[1], rig.Controller.CurrentBody);
+    }
+
     private bool IsPending(NBody body) => (bool)typeof(BodyRuntimeCoordinator)
         .GetMethod("IsPendingRemoval", BindingFlags.Instance | BindingFlags.NonPublic)
         .Invoke(runtime, new object[] { body });

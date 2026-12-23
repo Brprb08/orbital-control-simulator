@@ -1,3 +1,4 @@
+using UnityEngine;
 using UnityEngine.Events;
 
 public class TimeUI
@@ -6,6 +7,28 @@ public class TimeUI
 
     private UnityAction<float> onSliderChanged;
     private UnityAction onPauseClicked;
+    private float selectedWarp = 1f;
+    private float ceiling = TimeController.MaxWarp;
+
+    // Equal slider distances select progressively larger increments. Keeping
+    // discrete stops also makes keyboard navigation land on exact warp values.
+    internal static float SliderPosition(float warp)
+    {
+        if (warp <= 30) return warp;
+        if (warp <= 100) return 30 + (warp - 30) / 5;
+        if (warp <= 500) return 44 + (warp - 100) / 10;
+        if (warp <= 1000) return 84 + (warp - 500) / 25;
+        return 104 + (warp - 1000) / 50;
+    }
+
+    internal static float WarpAt(float position)
+    {
+        if (position <= 30) return position;
+        if (position <= 44) return 30 + (position - 30) * 5;
+        if (position <= 84) return 100 + (position - 44) * 10;
+        if (position <= 104) return 500 + (position - 84) * 25;
+        return 1000 + (position - 104) * 50;
+    }
 
     public TimeUI(UIReferences.TimeControls refs)
     {
@@ -14,14 +37,15 @@ public class TimeUI
 
     public void Initialize(UnityAction<float> onTimeScaleChanged, UnityAction onPausePressed)
     {
-        onSliderChanged = onTimeScaleChanged;
+        onSliderChanged = position => onTimeScaleChanged(Mathf.Min(ceiling, WarpAt(position)));
         onPauseClicked = onPausePressed;
 
         if (refs.timeSlider != null)
         {
+            refs.timeSlider.wholeNumbers = true;
             refs.timeSlider.minValue = 1f;
-            refs.timeSlider.maxValue = TimeController.MaxTimeScaleForSatelliteCount(0);
-            refs.timeSlider.SetValueWithoutNotify(1f);
+            SetSliderValue(1f);
+            SetMaxTimeScale(TimeController.MaxWarp);
             refs.timeSlider.onValueChanged.AddListener(onSliderChanged);
         }
 
@@ -58,14 +82,21 @@ public class TimeUI
 
     public void SetSliderValue(float value)
     {
+        selectedWarp = value;
         if (refs.timeSlider != null)
-            refs.timeSlider.SetValueWithoutNotify(value);
+            refs.timeSlider.SetValueWithoutNotify(SliderPosition(value));
     }
 
     public void SetMaxTimeScale(float maxScale)
     {
-        if (refs.timeSlider != null)
-            refs.timeSlider.maxValue = maxScale;
+        if (ceiling == maxScale && refs.timeSlider != null &&
+            refs.timeSlider.maxValue == Mathf.Ceil(SliderPosition(maxScale))) return;
+        ceiling = maxScale;
+        if (refs.timeSlider == null) return;
+        // Changing maxValue may otherwise dispatch a spurious user edit.
+        refs.timeSlider.SetValueWithoutNotify(1f);
+        refs.timeSlider.maxValue = Mathf.Ceil(SliderPosition(maxScale));
+        SetSliderValue(selectedWarp);
     }
 
     public void SetThrustLimitVisible(bool visible)
@@ -77,7 +108,7 @@ public class TimeUI
     public void SetTimeScaleText(float scale)
     {
         if (refs.timeScaleText != null)
-            refs.timeScaleText.text = $"{scale:F1}x";
+            refs.timeScaleText.text = $"{scale:0.#}x";
     }
 
     public void SetPausedLabel()

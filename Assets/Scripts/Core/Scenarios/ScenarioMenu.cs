@@ -33,6 +33,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     {
         ctx=context;
         spawner=source;
+        ctx.Sky = new SimulationSky(ctx, SimulationSky.FindSun(), DateTime.UtcNow);
         prefs=Application.isEditor ? "Scenario.Editor." : "Scenario.Player.";
         store=new ScenarioStore(Application.persistentDataPath,Application.isEditor);
         minutes=PlayerPrefs.GetInt(prefs+"Minutes",Application.isEditor ? 0 : 5);
@@ -42,6 +43,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         if (Array.IndexOf(intervalChoices,minutes)<0) minutes=0;
         if (Array.IndexOf(slotChoices,slots)<0) slots=3;
         Build();
+        BuildAstronomyControls();
         restoring=ScenarioTransition.Bind(this);
         if (restoring || startup != 1) ctx.TimeController.BeginPlanningHold();
         Application.wantsToQuit += WantsQuit;
@@ -98,6 +100,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private void Schedule() => nextSave=Time.realtimeSinceStartupAsDouble+minutes*60;
     private void Update()
     {
+        RefreshUtcLabel();
         if (restoring) restoring=false;
         if (Burning && !Dirty) Modified();
         if (automatic != null && automatic.IsCompleted)

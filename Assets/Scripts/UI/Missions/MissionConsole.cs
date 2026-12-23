@@ -145,7 +145,7 @@ public sealed class MissionConsole : MonoBehaviour
             ? $"GAP   {Math.Abs(definition.PhaseDegrees):0.##}° {(definition.PhaseDegrees > 0 ? "ahead" : "behind")}"
             : definition.HasPlaneGoal ? $"TILT   {definition.InitialTilt}° → {definition.TargetTilt}°"
             : $"TARGET   ±{definition.Tolerance} {definition.Unit}";
-        stats.text = $"INITIAL ORBIT   <color=#FFFFFF>{definition.Perigee} × {definition.Apogee} km</color>     FUEL   <color=#FFFFFF>{fuel}</color>     <color=#FFFFFF>{constraint}</color>";
+        stats.text = $"INITIAL ORBIT (EQ. REF.)   <color=#FFFFFF>{definition.Perigee} × {definition.Apogee} km</color>     FUEL   <color=#FFFFFF>{fuel}</color>     <color=#FFFFFF>{constraint}</color>";
         detailTitle.text = "FLIGHT BRIEF";
         detail.text = definition.Briefing();
         history.text = Records();

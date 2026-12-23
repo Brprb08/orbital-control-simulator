@@ -28,7 +28,7 @@ public class LineVisibilityController : MonoBehaviour
         { LineType.ApogeePerigee, true }
     };
 
-    private List<NBody> nBodyInstances = new List<NBody>();
+    private readonly HashSet<NBody> nBodyInstances = new();
 
     private SimContext ctx;
 
@@ -46,11 +46,7 @@ public class LineVisibilityController : MonoBehaviour
     /// </summary>
     public void RegisterNBody(NBody body)
     {
-        if (!nBodyInstances.Contains(body))
-        {
-            nBodyInstances.Add(body);
-            ApplyVisibilityToBody(body);
-        }
+        if (nBodyInstances.Add(body)) ApplyVisibilityToBody(body);
     }
 
     /// <summary>
@@ -58,10 +54,7 @@ public class LineVisibilityController : MonoBehaviour
     /// </summary>
     public void DeregisterNBody(NBody body)
     {
-        if (nBodyInstances.Contains(body))
-        {
-            nBodyInstances.Remove(body);
-        }
+        nBodyInstances.Remove(body);
     }
 
     /// <summary>

@@ -70,7 +70,7 @@ public static class TutorialSequence
 
         new(Launch, "Other ways to launch",
             "<b>Kepler</b> starts from orbital elements. Try a semi-major axis of 7,000,000 m and eccentricity 0.\n\n" +
-            "<b>TLE</b> takes two lines of orbital data.\n\n" +
+            "<b>TLE / GP</b> accepts two TLE lines or a paste of named TLEs, GP CSV or JSON. Mass and fuel apply to each satellite.\n\n" +
             "<b>Constellation</b> places several satellites across one or more orbital planes.",
             "Watch the units. Kepler and constellation axes use meters. Cartesian position uses 10 km per unit."),
 

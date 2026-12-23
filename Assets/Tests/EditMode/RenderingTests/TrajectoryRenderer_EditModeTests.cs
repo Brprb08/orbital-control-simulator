@@ -60,6 +60,76 @@ public class TrajectoryRenderer_EditModeTests
         return go.AddComponent<Button>();
     }
 
+    [Test]
+    public void Drag_coast_reduces_step_on_descent_and_reaches_requested_time()
+    {
+        double mu = PhysicsConstants.EarthMuMeters / 1e12;
+        double radius = PhysicsConstants.EarthRadiusUnits + 12;
+        var r = new double3(radius, 0, 0);
+        var v = new double3(-.03, 0, math.sqrt(mu / radius));
+        var referenceR = new[] { r };
+        var referenceV = new[] { v };
+        const float dt = 52;
+        double next = NativePhysics.PreviewDragCoast(ref r, ref v, mu, dt, 600, 2.2f, 2e-8f, 0, 10);
+        Assert.That(next, Is.GreaterThan(0).And.LessThan(10));
+        NativePhysics.BatchTwoBodyIntegrateMuEx(referenceR, referenceV, new[] { 600d },
+            new Vector3[1], new[] { 2.2f }, new[] { 2e-8f }, new sbyte[1], new byte[1],
+            new sbyte[1], 1, mu, dt, 2600);
+        Assert.Less(math.distance(r, referenceR[0]) * SimulationUnits.MetersPerUnit, .05);
+        Assert.Less(math.distance(v, referenceV[0]) * SimulationUnits.MetersPerUnit, .001);
+
+        var beforeR = r;
+        var beforeV = v;
+        Assert.AreEqual(0, NativePhysics.PreviewDragCoast(ref r, ref v, mu, 61, 600, 2.2f, 2e-8f, 0, next));
+        Assert.AreEqual(beforeR, r);
+        Assert.AreEqual(beforeV, v);
+    }
+
+    [TestCase(200, 384)]
+    [TestCase(300, 1600)]
+    [TestCase(400, 384)]
+    [TestCase(500, 1600)]
+    [TestCase(600, 384)]
+    [TestCase(1000, 1600)]
+    public void Adaptive_coast_keeps_drag_and_matches_fine_integration(int altitudeKm, int samples)
+    {
+        BuildRenderer();
+        float radius = 637f + altitudeKm / 10f;
+        var body = CreateBodyWithState("High coast", new double3(radius, 0, 0),
+            new double3(0, 0, ComputePerigeeSpeed(radius, radius)));
+        DragRefreshPolicy.Update(body, rig.BodyService, false);
+        var request = new TrajectoryPredictionRequest(20000, 1, 0, 1, true,
+            TrajectoryPredictionBackend.NativeMatched, samples);
+        Assert.IsTrue(DragRefreshPolicy.DragRefreshOrbitActive);
+        Assert.IsFalse(DragRefreshPolicy.ShouldSuppressContinuousRefresh(body, body));
+        Assert.AreEqual(TrajectoryPredictionBackend.NativeMatched,
+            DragRefreshPolicy.ResolveRequest(body, body, request).Backend);
+        double mu = PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms;
+        var work = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity,
+            600, 2.2f, 2e-8f, mu, 20000, 1, samples, PhysicsConstants.EarthJ2Scale);
+        var preview = TrajectoryMatchedPredictor.Predict(work);
+        var r = new[] { work.StartPosition };
+        var v = new[] { work.StartVelocity };
+        var mass = new[] { work.Mass };
+        var thrust = new Vector3[1];
+        var cd = new[] { work.DragCoefficient };
+        var area = new[] { work.CrossSectionArea };
+        var signs = new sbyte[1];
+        var burning = new byte[1];
+        var parity = new sbyte[1];
+        Assert.AreEqual(samples, preview.Points.Length);
+        float dt = preview.SampleDeltaTime;
+        double worst = 0;
+        foreach (var point in preview.Points)
+        {
+            NativePhysics.BatchTwoBodyIntegrateMuEx(r, v, mass, thrust, cd, area, signs, burning, parity,
+                1, mu, dt, Mathf.CeilToInt(dt / .02f), work.J2Scale);
+            worst = math.max(worst, math.distance(point.ToDouble3(), r[0]) * SimulationUnits.MetersPerUnit);
+        }
+        TestContext.WriteLine($"Worst display error {worst:F3} m");
+        Assert.Less(worst, 1.0);
+    }
+
     private void BuildRenderer()
     {
         rig = SimTestBootstrap.CreateWithUI(2);
@@ -395,6 +465,46 @@ public class TrajectoryRenderer_EditModeTests
         };
 
         Assert.IsFalse(tr.HasFreshPredictionFor(sat));
+    }
+
+    [Test]
+    public void J2_gpu_orbit_refreshes_outside_dense_drag_and_keeps_precessed_endpoint()
+    {
+        BuildRenderer();
+        var sat = rig.Satellites[0];
+        rig.Ctx.EnableJ2 = true;
+        sat.Initialize(rig.Ctx);
+        tr.SetTrackedBody(sat);
+        SetPrivateField(DragRefreshPolicy, "<DragRefreshOrbitActive>k__BackingField", true);
+        var request = new TrajectoryPredictionRequest(1024, 5f, 10f, 1f, true,
+            TrajectoryPredictionBackend.NativeMatched, 256);
+        request = DragRefreshPolicy.ResolveRequest(sat, sat, request);
+        Assert.AreEqual(TrajectoryPredictionBackend.GpuGravity, request.Backend);
+        PredictionState.CacheSourceState(sat, request, Time.unscaledTime - 10f, .05f);
+        tr.latestPredictionBody = sat;
+        tr.latestPrediction = new List<Vector3> { Vector3.right, Vector3.up };
+        Assert.IsTrue((bool)InvokePrivateMethod(tr, "ShouldContinuouslyRefreshPrediction", sat));
+
+        PredictionState.CacheSourceState(sat, request, 0f, .05f);
+        bool Refresh(float wall, float sim) => PredictionState.ShouldContinuouslyRefresh(
+            sat, sat, tr.latestPrediction, wall, sim, .05f, 1f, 1f);
+        Assert.IsFalse(Refresh(.01f, 500f));
+        Assert.IsFalse(Refresh(.1f, 11f));
+        Assert.IsTrue(Refresh(.1f, 500f));
+
+        var cache = new TrajectoryCentralBodyCache(rig.Ctx.BodyService.CentralBody);
+        var path = new Vector3[130];
+        for (int i = 0; i < path.Length; i++)
+        {
+            float angle = 2 * Mathf.PI * i / 128;
+            path[i] = Quaternion.AngleAxis(97.8f, Vector3.right) *
+                new Vector3(698 * Mathf.Cos(angle), .008f * i, 698 * Mathf.Sin(angle));
+        }
+        var open = cache.ClipToSingleOrbit(path, .001f, closeLoop: false);
+        Assert.AreNotSame(path, open);
+        Assert.Greater(Vector3.Distance(open[0], open[open.Length - 1]), .9f);
+        var closed = cache.ClipToSingleOrbit(path, .001f);
+        Assert.AreEqual(closed[0], closed[closed.Length - 1]);
     }
 
     [Test]

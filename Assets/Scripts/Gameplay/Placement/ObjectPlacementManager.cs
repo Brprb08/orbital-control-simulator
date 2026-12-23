@@ -160,13 +160,12 @@ public class ObjectPlacementManager : MonoBehaviour
     }
 
     /// <summary>
-    /// TLE placement flow: parses and propagates the TLE to "now", converts to Unity,
-    /// and spawns a tracked satellite if the position is valid.
+    /// Propagate the full import to simulation UTC, then track the first satellite.
     /// </summary>
     public void PlaceObjectFromTLE()
     {
         if (!CanStartPlacement(out string error) ||
-            !_spawnBuilder.TryBuildTleSpawn(out var tle, out error))
+            !_spawnBuilder.TryBuildImports(out var imports, out error))
         {
             SetFeedback(error);
             return;
@@ -175,10 +174,27 @@ public class ObjectPlacementManager : MonoBehaviour
         if (_pendingVelocityPlacementController?.trajectoryRenderer?.preManeuverLine != null)
             _pendingVelocityPlacementController.trajectoryRenderer.preManeuverLine.Clear();
 
-        SpawnTracked(tle.Spawn,
-            $"Placed '{tle.Spawn.Name}' from TLE at {tle.WhenUtc:yyyy-MM-dd HH:mm:ss}Z " +
-            $"(epoch {tle.EpochUtc:yyyy-MM-dd HH:mm:ss}Z)."
-        );
+        NBody first = null;
+        int stale = 0;
+        _satelliteSpawner.BeginBulkSpawn();
+        try
+        {
+            foreach (var item in imports)
+            {
+                var body = Spawn(item.Spawn, trackAfterSpawn: false);
+                // Preserve SGP4 precision through Start, as for restored scenarios.
+                body.state.position = item.Position;
+                body.state.velocity = item.Velocity;
+                body.RestoredState = true;
+                if (!first) first = body;
+                if (Math.Abs((item.WhenUtc - item.EpochUtc).TotalDays) > 14) stale++;
+            }
+        }
+        finally { _satelliteSpawner.EndBulkSpawn(); }
+        _satelliteSpawner.TrackBody(first);
+        string subject = imports.Count == 1 ? $"'{first.name}'" : $"{imports.Count} satellites";
+        string warning = stale == 0 ? "" : $" {stale} element set(s) over 14 days from epoch.";
+        FinishPlacement($"Placed {subject} via SGP4 at {imports[0].WhenUtc:yyyy-MM-dd HH:mm:ss} UTC.{warning}");
     }
 
     /// <summary>
@@ -198,6 +214,25 @@ public class ObjectPlacementManager : MonoBehaviour
             return;
         }
 
+        SpawnConstellation(constellation);
+    }
+
+    internal void PlaceRandomConstellation()
+    {
+        if (!CanStartPlacement(out string error) ||
+            !_spawnBuilder.TryBuildRandomConstellation(
+                Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots),
+                out var constellation, out error))
+        {
+            SetFeedback(error);
+            return;
+        }
+
+        SpawnConstellation(constellation);
+    }
+
+    private void SpawnConstellation(PlacementSpawnBuilder.ConstellationSpawnData constellation)
+    {
         string constellationId = Guid.NewGuid().ToString("N");
         var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
 
@@ -245,7 +280,7 @@ public class ObjectPlacementManager : MonoBehaviour
 
     private NBody Spawn(PlacementSpawnBuilder.SpawnData spawn, bool trackAfterSpawn)
     {
-        return _satelliteSpawner.SpawnSatellite(spawn.Name, spawn.Position, (float)spawn.Mass,
+        return _satelliteSpawner.SpawnSatellite(spawn.Name, spawn.Position, spawn.Mass,
             spawn.Velocity, trackAfterSpawn, fuelMassKg: spawn.FuelMassKg);
     }
 

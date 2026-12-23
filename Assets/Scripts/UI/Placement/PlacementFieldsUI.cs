@@ -12,6 +12,9 @@ public class PlacementFieldsUI
     private readonly UIRoot uiRoot;
     private readonly TutorialController tutorialController;
     private readonly Camera mainCamera;
+    private readonly GpPlacementUI gp;
+    internal System.Collections.Generic.List<GpElements> ImportRecords() =>
+        gp?.Records ?? GpImporter.Parse(TleLine1InputField.text + "\n" + TleLine2InputField.text);
 
     public TMP_InputField ObjectNameInputField => refs.nameInputField;
     public TMP_InputField MassInput => refs.massInputField;
@@ -59,6 +62,10 @@ public class PlacementFieldsUI
         UseLiteralName(refs.nameInputField);
         UseLiteralName(refs.kepNameInputField);
         UseLiteralName(refs.tleNameInputField);
+        UseLiteralName(refs.tleLine1InputField);
+        UseLiteralName(refs.tleLine2InputField);
+        if (refs.placeTLEPanel && refs.placeTleObjectButton && refs.tleLine1InputField && refs.tleLine2InputField)
+            gp = new GpPlacementUI(refs, SetFeedback);
         UseLiteralName(refs.constellationNamePrefixInputField);
     }
 
@@ -118,6 +125,7 @@ public class PlacementFieldsUI
 
     public void ClearAllFields()
     {
+        gp?.Reset();
         UIHelpers.ClearInputs(
             true,
             RadiusInput,

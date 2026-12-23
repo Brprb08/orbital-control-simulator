@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Mathematics;
 using UnityEngine;
 
 /// <summary>
@@ -12,7 +13,8 @@ using UnityEngine;
 public class TrajectoryRenderer : MonoBehaviour
 {
     private const float UiIntervalSeconds = 0.5f;
-    private const float NearCircularUnitsThreshold = 0.5f;
+    // 100 m of radial separation, above the near-circular direction fallback in LEO.
+    internal const float NearCircularUnitsThreshold = 0.1f / SimulationUnits.KilometersPerUnit;
 
     [Header("Prediction")]
     [Tooltip("Runtime diagnostic only. The prediction planner chooses the actual step count per request.")]
@@ -295,8 +297,9 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         InvalidatePredictionWork();
         ClearPreManeuverOrbit();
-        latestPrediction.Clear();
-        latestPredictionBody = null;
+        ClearLatestPrediction();
+        dragRefreshPolicy.Reset();
+        ResetContinuousRefreshState();
         RequestFullOrbitPass();
         RequestPredictionRefresh();
     }
@@ -971,16 +974,19 @@ public class TrajectoryRenderer : MonoBehaviour
         return request.WithMaxOutputPoints(maxPoints);
     }
 
+    private Vector3 predictionOrigin;
+
     private void StartPrediction(NBody body, TrajectoryPredictionRequest request)
     {
         if (TryDisplayKeplerOrbit(body, request)) return;
         predictionSteps = request.Steps;
+        predictionOrigin = body.state.position.ToVector3();
         predictionRunner.Begin(body, bodyService, request, () => this && gameObject);
     }
 
     private bool TryDisplayKeplerOrbit(NBody body, TrajectoryPredictionRequest request)
     {
-        if (!useKeplerDisplay || !clipToSingleOrbit || isThrusting || body.isThrusting ||
+        if (body.J2Scale != 0 || !useKeplerDisplay || !clipToSingleOrbit || isThrusting || body.isThrusting ||
             body.state.force.sqrMagnitude > 0 || request.Backend != TrajectoryPredictionBackend.GpuGravity ||
             request.RequiresContinuousRefresh || ctx?.ManeuverNodeManager?.HasRendezvousPlan == true ||
             bodyService == null || bodyService.CentralBody == null || body != trackedBody)
@@ -993,7 +999,7 @@ public class TrajectoryRenderer : MonoBehaviour
                 (other.isCentralBody || other.name == "Moon")) return false;
 
         double radius = Math.Max(central.radius, centralBodyCache?.RadiusWorld ?? 0f);
-        if (body.dragCoefficient > 0)
+        if (body.EffectiveDrag > 0)
             radius += PhysicsConstants.AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
         if (!TrajectoryConicSampler.TrySampleBoundOrbit(body.state.position,
             body.state.velocity - central.state.velocity, central.state.position,
@@ -1037,6 +1043,14 @@ public class TrajectoryRenderer : MonoBehaviour
         latestPredictionDeltaTime = sampleDeltaTime;
 
         Vector3[] rawPoints = resultArray ?? Array.Empty<Vector3>();
+        // Native samples start after step one. Include the launch state for display only.
+        if (body.J2Scale != 0 && request.Backend == TrajectoryPredictionBackend.NativeMatched && rawPoints.Length > 0)
+        {
+            var display = new Vector3[rawPoints.Length + 1];
+            display[0] = predictionOrigin;
+            Array.Copy(rawPoints, 0, display, 1, rawPoints.Length);
+            rawPoints = display;
+        }
         Vector3[] clippedPoints = ClipTrackedPrediction(rawPoints);
 
         // Keep the immediate post-burn ellipse if the capped numerical
@@ -1132,7 +1146,8 @@ public class TrajectoryRenderer : MonoBehaviour
         points = ClipTrajectorySphere(points);
 
         if (clipToSingleOrbit && centralBodyCache != null)
-            points = centralBodyCache.ClipToSingleOrbit(points, fullTurnEpsilon);
+            points = centralBodyCache.ClipToSingleOrbit(points, fullTurnEpsilon,
+                closeLoop: trackedBody == null || trackedBody.J2Scale == 0);
 
         return points;
     }
@@ -1145,13 +1160,86 @@ public class TrajectoryRenderer : MonoBehaviour
         return centralBodyCache.ClipToSingleOrbit(points, fullTurnEpsilon);
     }
 
+    // Only update the display copy. Guidance still uses the osculating elements.
+    internal static bool ResolveDisplayApsides(NBody body, NBody earth, ref OrbitalParameters orbit)
+    {
+        if (orbit.orbitalPeriod <= 0 || orbit.apogeeRadius < 0) return true;
+        bool resolved = orbit.eccentricity > OrbitalCalculations.SmallEccentricity &&
+            orbit.apogeeRadius - orbit.perigeeRadius >= NearCircularUnitsThreshold;
+        if (!body || !earth || body.J2Scale == 0 || orbit.semiMajorAxis <= 0) return resolved;
+
+        double scale = body.J2Scale / ((double)orbit.semiMajorAxis * orbit.semiMajorAxis);
+        if (orbit.eccentricity > 2.5 * scale) return resolved;
+
+        // J2 can produce multiple high and low points in a revolution. Bracket
+        // radial velocity zeros on the same coast used for altitude telemetry.
+        double3 r = body.state.position - earth.state.position;
+        double3 v = body.state.velocity - earth.state.velocity;
+        var path = new CoastPath(r, v, body);
+        double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
+        double min = math.length(r), max = min, radial = math.dot(r, v);
+        double lowTime = -1, highTime = -1;
+        double3 lowPoint = default, highPoint = default;
+        const int samples = 128;
+        double step = (double)orbit.orbitalPeriod / samples;
+        for (int i = 1; i <= samples; i++)
+        {
+            var start = path;
+            if (!path.At(mu, i * step, out var point, out var speed)) return false;
+            double radius = math.length(point);
+            if (Wgs84.Inside(point, earth.radius)) return false;
+            min = Math.Min(min, radius);
+            max = Math.Max(max, radius);
+            double next = math.dot(point, speed);
+            bool rising = next > 0;
+            if ((radial <= 0 && rising) || (radial >= 0 && next < 0))
+            {
+                double left = (i - 1) * step, right = i * step;
+                // Refine a copy so the forward sampling path stays untouched.
+                while (right - left > .005)
+                {
+                    double mid = (left + right) * .5;
+                    var probe = start;
+                    if (!probe.At(mu, mid, out var p, out var velocity)) return false;
+                    if ((math.dot(p, velocity) > 0) == rising) right = mid;
+                    else left = mid;
+                }
+                double time = (left + right) * .5;
+                if (!start.At(mu, time, out var turn)) return false;
+                if (rising && (lowTime < 0 || math.lengthsq(turn) < math.lengthsq(lowPoint)))
+                {
+                    lowPoint = turn;
+                    lowTime = time;
+                }
+                if (!rising && (highTime < 0 || math.lengthsq(turn) > math.lengthsq(highPoint)))
+                {
+                    highPoint = turn;
+                    highTime = time;
+                }
+            }
+            radial = next;
+        }
+        orbit.perigeeRadius = (float)min;
+        orbit.apogeeRadius = (float)max;
+        if (lowTime < 0 || highTime < 0 ||
+            math.length(highPoint) - math.length(lowPoint) < NearCircularUnitsThreshold) return false;
+
+        orbit.perigeeRadius = (float)math.length(lowPoint);
+        orbit.apogeeRadius = (float)math.length(highPoint);
+        orbit.perigeePosition = (earth.state.position + lowPoint).ToVector3();
+        orbit.apogeePosition = (earth.state.position + highPoint).ToVector3();
+        orbit.timeToPerigee = (float)lowTime;
+        orbit.timeToApogee = (float)highTime;
+        return true;
+    }
+
     private void ShowApogeePerigeeLines(OrbitalParameters orbitalParameters)
     {
         if (lines == null)
             return;
 
-        bool nearCircular =
-            Mathf.Abs(orbitalParameters.apogeeRadius - orbitalParameters.perigeeRadius) < NearCircularUnitsThreshold;
+        bool showDirection = ResolveDisplayApsides(trackedBody, bodyService?.CentralBody, ref orbitalParameters);
+        float low = orbitalParameters.perigeeRadius, high = orbitalParameters.apogeeRadius;
 
         Vector3 center = centralBodyCache != null && centralBodyCache.IsReady
             ? centralBodyCache.CenterPosition
@@ -1161,13 +1249,13 @@ public class TrajectoryRenderer : MonoBehaviour
             orbitalParameters.apogeePosition,
             orbitalParameters.perigeePosition,
             center,
-            !nearCircular
+            showDirection
         );
 
         if (ui != null)
         {
-            float apogeeKm = (orbitalParameters.apogeeRadius - TrajectoryCentralBodyCache.DefaultEarthRadiusUnity) * SimulationUnits.KilometersPerUnit;
-            float perigeeKm = (orbitalParameters.perigeeRadius - TrajectoryCentralBodyCache.DefaultEarthRadiusUnity) * SimulationUnits.KilometersPerUnit;
+            float apogeeKm = (high - (float)PhysicsConstants.EarthRadiusUnits) * SimulationUnits.KilometersPerUnit;
+            float perigeeKm = (low - (float)PhysicsConstants.EarthRadiusUnits) * SimulationUnits.KilometersPerUnit;
 
             ui?.UpdateOrbitUI(
                 apogeeKm,
@@ -1179,7 +1267,8 @@ public class TrajectoryRenderer : MonoBehaviour
                 orbitalParameters.RAAN,
                 orbitalParameters.meanAnomaly,
                 orbitalParameters.timeToPerigee,
-                orbitalParameters.timeToApogee
+                orbitalParameters.timeToApogee,
+                showDirection
             );
         }
     }
@@ -1199,7 +1288,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (!enableContinuousRefresh || body == null || predictionRunner.IsComputing)
             return false;
 
-        if (dragRefreshPolicy.ShouldSuppressContinuousRefresh(body, trackedBody))
+        if (body.J2Scale == 0 && dragRefreshPolicy.ShouldSuppressContinuousRefresh(body, trackedBody))
             return false;
 
         float simulationTime = bodyRuntimeCoordinator != null ? bodyRuntimeCoordinator.simulationTime : 0f;

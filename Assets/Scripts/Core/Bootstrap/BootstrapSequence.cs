@@ -9,6 +9,12 @@ public static class BootstrapSequence
     {
         references.lineVisibilityController.Initialize(ctx);
         references.bodyService.Initialize(ctx);
+        var earth = references.bodyService.CentralBody;
+        if (earth != null)
+        {
+            earth.radius = (float)PhysicsConstants.EarthRadiusUnits;
+            earth.transform.localScale = 2 * earth.radius * new Vector3(1, (float)Wgs84.AxisRatio, 1);
+        }
         references.bodyRuntimeCoordinator.Initialize(ctx);
         references.cameraMovement.Initialize(ctx);
 

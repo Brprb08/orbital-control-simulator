@@ -22,6 +22,16 @@ public class CameraMovement_EditModeTests
         rig = null;
     }
 
+    [Test]
+    public void Disabling_camera_clears_orbit_drag()
+    {
+        rig = SimTestBootstrap.CreateBasic(0);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(CameraMovement).GetField("isRightMouseHeld", flags).SetValue(rig.CamMove, true);
+        typeof(CameraMovement).GetMethod("OnDisable", flags).Invoke(rig.CamMove, null);
+        Assert.IsFalse(GetPrivateField<bool>(rig.CamMove, "isRightMouseHeld"));
+    }
+
     private static void InvokeLateUpdate(CameraMovement camMove)
     {
         var mi = typeof(CameraMovement).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);

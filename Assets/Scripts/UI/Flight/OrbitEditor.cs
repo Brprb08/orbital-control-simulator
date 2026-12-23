@@ -20,7 +20,7 @@ internal sealed partial class GroundTrackMap
     private readonly string[] formatted = new string[12];
     private Button applyOrbit;
     private readonly TMP_InputField[] inputs = new TMP_InputField[13];
-    private readonly string[] titles = { "Semi-major axis (km)", "Eccentricity", "Perigee (km)", "Apogee (km)",
+    private readonly string[] titles = { "Semi-major axis (km)", "Eccentricity", "Perigee (eq. ref. km)", "Apogee (eq. ref. km)",
         "Inclination (deg)", "RAAN (deg)", "Arg. of perigee (deg)", "True anomaly (deg)",
         "Planes", "Satellites / plane", "Walker phase", "RAAN spacing (deg)", "Constellation name" };
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -90,7 +90,7 @@ internal sealed partial class GroundTrackMap
             input.onValueChanged.AddListener(_ => Changed(index));
         }
         comparison = Box(card, "Orbit comparison", 0, -257, 472, 100);
-        Text(comparison, Cyan + "ORBIT</color>\nAltitude (km)\nPeriod (min)\nSpeed (m/s)", -160, 0, 152, 19,
+        Text(comparison, Cyan + "ORBIT</color>\nWGS84 alt. (km)\nPeriod (min)\nSpeed (m/s)", -160, 0, 152, 19,
             TextAlignmentOptions.MidlineLeft).rectTransform.sizeDelta = new Vector2(152, 100);
         currentStats = Text(comparison, "", 2, 0, 148, 19, TextAlignmentOptions.MidlineRight);
         proposedStats = Text(comparison, "", 162, 0, 148, 19, TextAlignmentOptions.MidlineRight);
@@ -221,7 +221,7 @@ internal sealed partial class GroundTrackMap
         string name = inputs[12].text.Trim();
         if (layout)
         {
-            if (name.Length == 0 || name.IndexOfAny(new[] { '<', '>', '\r', '\n' }) >= 0)
+            if (!SimulationLimits.ValidText(name, 100))
                 return "Enter a plain text constellation name.";
             if (v[8] < 1 || v[9] < 1 || v[8] % 1 != 0 || v[9] % 1 != 0 || v[8] * v[9] > edit.Limit)
                 return $"Use positive whole counts with at most {edit.Limit} satellites total.";
@@ -267,9 +267,9 @@ internal sealed partial class GroundTrackMap
         double a = 1 / (2 / distance - Unity.Mathematics.math.lengthsq(speed) / edit.Mu);
         string Period(double axis) => axis > 0 ? $"{2 * Math.PI * Math.Sqrt(axis * axis * axis / edit.Mu) / 60:N1}" : "Unbound";
         var after = edit.Draft[edit.Focus].Spawn;
-        currentStats.text = $"{Cyan}CURRENT</color>\n{distance / 1000 - edit.RadiusKm:N1}\n{Period(a)}\n{Unity.Mathematics.math.length(speed):N1}";
+        currentStats.text = $"{Cyan}CURRENT</color>\n{Wgs84.Height(before) * SimulationUnits.KilometersPerUnit:N1}\n{Period(a)}\n{Unity.Mathematics.math.length(speed):N1}";
         proposedStats.text = changed
-            ? $"<color=#FFCE83>PROPOSED</color>\n{after.Position.magnitude * edit.Unit / 1000 - edit.RadiusKm:N1}\n{Period(edit.Design.SemiMajorAxisMeters)}\n{after.Velocity.magnitude * edit.Unit:N1}"
+            ? $"<color=#FFCE83>PROPOSED</color>\n{Wgs84.Height(after.Position.ToDouble3()) * SimulationUnits.KilometersPerUnit:N1}\n{Period(edit.Design.SemiMajorAxisMeters)}\n{after.Velocity.magnitude * edit.Unit:N1}"
             : $"{Cyan}PROPOSED</color>\n-\n-\n-";
         if (edit.Group != null)
         {

@@ -6,16 +6,6 @@ using Unity.Mathematics;
 // Velocities are inertial vectors in that same basis, not surface-relative speeds.
 internal static class CoverageAnalysis
 {
-    internal readonly struct Orbit
-    {
-        internal readonly double3 Position, Velocity;
-        internal Orbit(double3 position, double3 velocity)
-        {
-            Position = position;
-            Velocity = velocity;
-        }
-    }
-
     internal struct Area
     {
         internal double One, Two, Four, Mean;
@@ -99,7 +89,7 @@ internal static class CoverageAnalysis
         internal int NetworkSeconds, OutageSeconds, LongestGap, Gaps;
         // Zero is offline. Otherwise store the highest-elevation member index plus one.
         internal int[] Serving;
-        internal Orbit[] Paths;
+        internal CoastPath[] Paths;
         internal double3 Station;
         internal double Mu;
         internal float Radius;
@@ -110,10 +100,12 @@ internal static class CoverageAnalysis
     internal const int StationStep = 30;
     internal static int AreaStep(int hours) => hours == 1 ? 60 : hours == 6 ? 180 : 300;
 
-    internal static Report Forecast(Orbit[] orbits, double3[] sites, int focus, CoverageMask mask,
+    internal static Report Forecast(CoastPath[] orbits, double3[] sites, int focus, CoverageMask mask,
         float radius, double mu, int hours, CancellationToken token)
     {
         var report = new Report();
+        var surfaces = new double3[sites.Length];
+        for (int i = 0; i < sites.Length; i++) surfaces[i] = Wgs84.Surface(sites[i], radius);
         var grid = new Grid(90);
         int areaStep = AreaStep(hours);
         int step = sites.Length == 0 ? areaStep : StationStep;
@@ -121,7 +113,7 @@ internal static class CoverageAnalysis
         if (focus >= 0)
         {
             report.Serving = new int[duration / StationStep];
-            report.Paths = orbits;
+            report.Paths = (CoastPath[])orbits.Clone();
             report.Station = sites[focus];
             report.Mu = mu;
             report.Radius = radius;
@@ -139,20 +131,23 @@ internal static class CoverageAnalysis
             double best = -1;
             for (int i = 0; i < orbits.Length; i++)
             {
-                var body = orbits[i];
-                if (!KeplerPropagator.TryPropagateUniversal(body.Position, body.Velocity, mu, t, out var r, out _) ||
-                    !math.all(math.isfinite(r)) || math.lengthsq(r) <= radius * radius)
+                ref var body = ref orbits[i];
+                if (!body.At(mu, t, out var r) ||
+                    !math.all(math.isfinite(r)) || Wgs84.Inside(r, radius))
                 {
                     report.Error = "Forecast stopped. A path intersects Earth or could not be projected.";
                     return report;
                 }
                 var p = new double3(cos * r.x + sin * r.z, r.y, -sin * r.x + cos * r.z);
-                float limit = mask.Limit((float)math.length(p), radius);
-                if (area) grid.Add(p, limit);
-                if (focus >= 0 && math.dot(p, report.Station) > limit)
+                if (area)
+                {
+                    var cap = Wgs84.CoverageVector(p, radius);
+                    grid.Add(cap, mask.Limit((float)math.length(cap), radius));
+                }
+                if (focus >= 0 && mask.Linked(p, report.Station, surfaces[focus]))
                 {
                     contact = network = true;
-                    var line = p - radius * report.Station;
+                    var line = p - surfaces[focus];
                     double elevationSin = math.dot(line, report.Station) / math.length(line);
                     if (elevationSin > best)
                     {
@@ -161,8 +156,8 @@ internal static class CoverageAnalysis
                     }
                 }
                 if (!network)
-                    foreach (var site in sites)
-                        if (math.dot(p, site) > limit) { network = true; break; }
+                    for (int j = 0; j < sites.Length; j++)
+                        if (j != focus && mask.Linked(p, sites[j], surfaces[j])) { network = true; break; }
             }
             if (area)
             {

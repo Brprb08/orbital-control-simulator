@@ -19,7 +19,7 @@ public class CameraModeUIController
 
     public void Apply(ICameraTracker tracker, UIRoot.Visibility view, ConstellationRegistry registry)
     {
-        bool earthButton = view.Gameplay && (!view.Free || view.Manual);
+        bool earthButton = !view.Free || (view.Gameplay && view.Manual);
         SetActive(refs.navigation.constellationNavigationPanel, view.Flight &&
             CameraVisibilityPolicy.TryGetSelectedConstellation(tracker, registry, out _, out _));
         SetText(refs.navigation.earthCamButtonText, tracker.IsEarthView ? "Satellite Cam" : "Earth Cam");
@@ -35,7 +35,7 @@ public class CameraModeUIController
 
         // Earth Cam shares a parent with the satellite picker but remains usable in rendezvous.
         SetActive(refs.navigation.dropdown, earthButton);
-        SetContainerChromeVisible(refs.navigation.dropdown, !view.Manual);
+        SetContainerChromeVisible(refs.navigation.dropdown, view.Gameplay && !view.Manual);
         if (refs.navigation.earthView)
             ((RectTransform)refs.navigation.earthView.transform).anchoredPosition =
                 view.Manual ? earthButtonPosition + Vector2.up * 110f : earthButtonPosition;

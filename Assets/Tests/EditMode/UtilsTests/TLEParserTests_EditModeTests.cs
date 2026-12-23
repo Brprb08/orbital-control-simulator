@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 
 /// <summary>
-/// Unit tests for the TLEParser class (two-body approximation).
+/// Unit tests for TLE parsing and SGP4 initialization.
 /// Verifies parsing, propagation, and handling of malformed inputs.
 /// Notes:
 /// - Outputs are ECI-like position (meters) and velocity (m/s) using Vector3d.

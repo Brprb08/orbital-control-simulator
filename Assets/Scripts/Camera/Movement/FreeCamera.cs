@@ -38,7 +38,7 @@ public class FreeCamera : MonoBehaviour
     /// <summary>Returns true if a TMP input field is currently focused.</summary>
     private bool IsTypingInInputField()
     {
-        var selected = EventSystem.current.currentSelectedGameObject;
+        var selected = EventSystem.current?.currentSelectedGameObject;
         return selected != null && selected.GetComponent<TMPro.TMP_InputField>() != null;
     }
 
@@ -66,8 +66,10 @@ public class FreeCamera : MonoBehaviour
     {
         if (Input.GetMouseButton(1))
         {
-            yaw += Input.GetAxis("Mouse X") * rotationSensitivity * Time.unscaledDeltaTime;
-            pitch -= Input.GetAxis("Mouse Y") * rotationSensitivity * Time.unscaledDeltaTime;
+            // Mouse axes already report displacement. Preserve the old sensitivity at 60 FPS.
+            float degreesPerUnit = rotationSensitivity / 60f;
+            yaw += Input.GetAxis("Mouse X") * degreesPerUnit;
+            pitch -= Input.GetAxis("Mouse Y") * degreesPerUnit;
 
             pitch = Mathf.Clamp(pitch, -89f, 89f);
             transform.rotation = Quaternion.Euler(pitch, yaw, 0f);

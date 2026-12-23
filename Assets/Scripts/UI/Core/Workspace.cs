@@ -48,6 +48,8 @@ public partial class UIRoot
         }
         buttons.Bind(inspector,()=>{folded=!folded; ctx.Scenarios?.Modified();UpdateWorkspace();});
         buttons.Bind(dataMode,()=>{telemetry=(telemetry+1)%3;ctx.Scenarios?.Modified();UpdateWorkspace();});
+        TelemetryTooltip.Bind(strip, compactValues);
+        TelemetryTooltip.Bind(fullStrip, fullValues);
         var orbit=refs.trajectory;
         sources=new TMP_Text[]{ctx.CameraInfoUIController.Height,ctx.CameraInfoUIController.Speed,
             orbit.perigeeText,orbit.apogeeText,orbit.inclinationText,orbit.orbitalPeriodText,
@@ -136,7 +138,7 @@ public partial class UIRoot
         Row(editOrbitButton);
         Row(commsButton);
         Row(displayButton);
-        if (gameplayVisible && displayExpanded) foreach (var b in overlayRows) Row(b);
+        if (displayExpanded) foreach (var b in overlayRows) Row(b);
         y-=9;
         Row(refs.navigation.removeSatellite);
     }

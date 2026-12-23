@@ -60,9 +60,9 @@ public static class PlacementValidators
         string text = GetText(field);
         fuelKg = SimulationLimits.DefaultSatelliteFuelMassKg;
         if ((!string.IsNullOrWhiteSpace(text) && !TryGetDouble(text, out fuelKg)) ||
-            !NBody.IsValidMassComposition(dryMassKg, fuelKg))
+            !SimulationLimits.ValidMasses(dryMassKg, fuelKg))
         {
-            error = "Invalid fuel mass. Enter a finite, nonnegative number of kilograms (blank defaults to 100 kg).";
+            error = "Enter 0 to 1e12 kg of fuel (blank defaults to 100 kg).";
             return false;
         }
         error = null;
@@ -88,6 +88,11 @@ public static class PlacementValidators
         if (name.Length > maxLen)
         {
             error = $"Name too long. Max {maxLen} characters.";
+            return false;
+        }
+        if (!SimulationLimits.ValidText(name, maxLen))
+        {
+            error = "Names cannot contain angle brackets or control characters.";
             return false;
         }
         error = null;

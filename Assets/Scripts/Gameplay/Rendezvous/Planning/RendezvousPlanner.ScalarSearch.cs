@@ -60,6 +60,9 @@ public static partial class RendezvousPlanner
         double departureSpeed = Math.Sqrt(a.Mu * (2 / ra - 1 / transferAxis));
         double arrivalSpeed = Math.Sqrt(a.Mu * (2 / rb - 1 / transferAxis));
         var seeds = new List<double[]>();
+        // A scalar seed has no latitude yet. Only reject radii that cannot clear
+        // the floor anywhere. Evaluate actual positions on the propagated arc.
+        const double polarFloor = PhysicsConstants.EarthRadiusUnits * Wgs84.AxisRatio + MinimumTransferAltitudeUnits;
         int targetTurnLimit = Math.Min(64, Math.Max(6, (int)Math.Ceiling(planningHorizon / tb)));
         int phaseTurnLimit = Math.Min(64, Math.Max(4, (int)Math.Ceiling(planningHorizon / ta)));
         for (int targetTurns = 0; targetTurns <= targetTurnLimit; targetTurns++)
@@ -69,7 +72,7 @@ public static partial class RendezvousPlanner
                 if (phaseTime <= 0 || lead + phaseTime + transferTime > planningHorizon)
                     continue;
                 double axis = Math.Pow(a.Mu * Math.Pow(phaseTime / (2 * Math.PI * phaseTurns), 2), 1.0 / 3);
-                if (2 * axis - ra < PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits || ra < PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits)
+                if (2 * axis - ra < polarFloor || ra < polarFloor)
                     continue;
                 double phaseSpeedSq = a.Mu * (2 / ra - 1 / axis);
                 if (phaseSpeedSq <= 0)
@@ -110,7 +113,7 @@ public static partial class RendezvousPlanner
 
         )
         {
-            if (rc < PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits || Math.Abs(rc - ra) < .1 || Math.Abs(rc - rb) < .1)
+            if (rc < polarFloor || Math.Abs(rc - ra) < .1 || Math.Abs(rc - rb) < .1)
                 continue;
             double ac = (ra + rc) * .5, cb = (rc + rb) * .5;
             double t1 = Math.PI * Math.Sqrt(ac * ac * ac / a.Mu);

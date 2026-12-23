@@ -63,14 +63,15 @@ public class TrajectoryUI
         float raan,
         float meanAnomaly,
         float timeToPerigee,
-        float timeToApogee)
+        float timeToApogee,
+        bool showApsisTimes = true)
     {
         // Open orbits use a negative apogee and zero placeholders for unavailable elements.
         bool escape = orbitalPeriod <= 0 && apogee < 0;
         if (escape && refs.apogeeText) refs.apogeeText.text = "Apogee:<pos=49%><color=#F1F8FF>Escape</color>";
-        else SetText(refs.apogeeText, "Apogee", apogee);
-        SetText(refs.perigeeText, "Perigee", perigee);
-        SetText(refs.eccentricityText, "Eccentricity", eccentricity, "", "F3");
+        else SetText(refs.apogeeText, "Apogee <size=75%>(eq. ref.)</size>", apogee);
+        SetText(refs.perigeeText, "Perigee <size=75%>(eq. ref.)</size>", perigee);
+        SetText(refs.eccentricityText, "Eccentricity", eccentricity, "", eccentricity < .01f ? "F5" : "F3");
         SetText(refs.inclinationText, "Inclination", inclination, "°", "F1");
         SetText(refs.raanText, "RAAN", raan, "°", "F1");
         if (escape)
@@ -85,6 +86,13 @@ public class TrajectoryUI
         SetText(refs.semiMajorAxisText, "Semi-Major Axis", semiMajorAxis * SimulationUnits.KilometersPerUnit);
         SetText(refs.orbitalPeriodText, "Orbital Period", orbitalPeriod, "s");
         SetText(refs.meanAnomalyText, "Mean Anomaly", meanAnomaly, "rad", "F2");
+
+        if (!showApsisTimes)
+        {
+            SetUnavailable(refs.timeToPerigeeText, "Time to Perigee");
+            SetUnavailable(refs.timeToApogeeText, "Time to Apogee");
+            return;
+        }
 
         var (valPeri, unitPeri) = TimeFormatUtils.GetBestTimeUnit(timeToPerigee);
         var (valApo, unitApo) = TimeFormatUtils.GetBestTimeUnit(timeToApogee);

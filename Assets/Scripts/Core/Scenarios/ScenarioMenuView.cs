@@ -125,8 +125,8 @@ public sealed partial class ScenarioMenu
         Pair("Save",()=>Save(Close),"Save as...",()=>NameSave(false,Close));
         Option("Load scenario",()=>Library());
         Pair("Export JSON",()=>NameSave(true,Close),"Import JSON",()=>Library(2));
-        Pair("Save settings",Settings,"Main menu",Main);
-        Option("Reset to default simulation",()=>Guard("Reset simulation",()=>Switch(null,null,false)));
+        Pair("Physics",PhysicsPage,"Save settings",Settings);
+        Pair("Main menu",Main,"Reset simulation",()=>Guard("Reset simulation",()=>Switch(null,null,false)));
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
     }
 
@@ -148,11 +148,43 @@ public sealed partial class ScenarioMenu
         Option("Default simulation",()=>
         {
             if (!startupScreen) Guard("Reset simulation",()=>Switch(null,null,false));
-            else { startupScreen=false; Close(); }
+            else { ctx.Sky.Set(DateTime.UtcNow, true, true); startupScreen=false; Close(); }
         });
         Option("Load scenario",()=>Library());
         Pair("Save settings",Settings,"Import JSON",()=>Library(2));
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
+    }
+
+    private void PhysicsPage()
+    {
+        bool locked = Plans || Burning || Placing || ctx.UIRoot.FlightUI.Rendezvous.HasOpenDraft;
+        Page("Simulation physics", "Earth gravity    /    All satellites",
+            locked ? "Finish the burn, placement or flight plan, or close the draft before changing physics." :
+            "J2 models Earth's equatorial bulge and orbital precession.\n" +
+            "Switching drag off preserves each satellite's area and drag coefficient.\n" +
+            "These settings are saved with this scenario. Missions use their own defaults.", Home);
+        void Change(bool gravity)
+        {
+            if (locked) return;
+            if (gravity) ctx.EnableJ2 = !ctx.EnableJ2;
+            else ctx.DisableDrag = !ctx.DisableDrag;
+            ctx.TrajectoryRenderer.RefreshEditedOrbit();
+            ctx.UIRoot.InvalidateForecast();
+            Modified();
+            PhysicsPage();
+        }
+        Option("J2 perturbation     /     " + (ctx.EnableJ2 ? "On" : "Off"), () => Change(true)).interactable = !locked;
+        Option("Atmospheric drag     /     " + (ctx.DisableDrag ? "Off" : "On"), () => Change(false)).interactable = !locked;
+        var body = ctx.CameraTracker.CurrentBody;
+        if (ctx.EnableJ2 && body && !body.isCentralBody &&
+            OrbitalCalculations.TryJ2NodeRate(OrbitalCalculations.TryParams(body, ctx.BodyService), out double rate))
+        {
+            var drift = Label(content, $"{body.name}    /    Estimated RAAN drift    {rate:+0.000;-0.000;0.000}° per day",
+                0, Y(), 690, 44, 21, true);
+            drift.color = new Color32(102,225,234,255);
+        }
+        Option("Earth & Sun     /     " + UtcText(), AstronomyPage);
+        Option("Back", Home);
     }
 
     private void Settings()
@@ -294,7 +326,19 @@ public sealed partial class ScenarioMenu
     private void NamePage(string title,string value,Action<string> accept,Action cancel)
     {
         Page(title,"Scenario name","",cancel);
-        var r=Rect(content,"Scenario name",0,Y(),690,54);
+        var input=TextEntry("Scenario name",value);
+        input.ActivateInputField();
+        Option("Confirm",()=>
+        {
+            try { accept(input.text.Trim()); }
+            catch (Exception ex) { details.text=ex.Message; }
+        });
+        Option("Cancel",cancel);
+    }
+
+    private TMP_InputField TextEntry(string name, string value)
+    {
+        var r=Rect(content,name,0,Y(),690,54);
         r.gameObject.SetActive(false);
         var bg=r.gameObject.AddComponent<Image>();
         bg.color=blue;
@@ -315,12 +359,6 @@ public sealed partial class ScenarioMenu
         input.caretWidth=3;
         r.gameObject.SetActive(true);
         input.text=value;
-        input.ActivateInputField();
-        Option("Confirm",()=>
-        {
-            try { accept(input.text.Trim()); }
-            catch (Exception ex) { details.text=ex.Message; }
-        });
-        Option("Cancel",cancel);
+        return input;
     }
 }

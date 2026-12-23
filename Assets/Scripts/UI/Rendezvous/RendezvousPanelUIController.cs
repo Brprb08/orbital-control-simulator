@@ -60,6 +60,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private float nextReadoutTime;
 
     public NBody TargetBody => target;
+    internal bool HasOpenDraft => open;
     public bool IsModeActive => open && gameplayVisible && controlled != null;
 
     public RendezvousPanelUIController(UIReferences.Rendezvous refs, ICameraTracker tracker, BodyService bodies,

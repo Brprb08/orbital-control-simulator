@@ -5,6 +5,25 @@
 /// </summary>
 public static class SimulationLimits
 {
+    // Shared by sandbox input and scenario files. Placement has narrower dry mass limits.
+    public const double MinDryMassKg = 1e-5;
+    public const double MaxMassKg = 1e12;
+    public const float MinIspSeconds = 0.0001f;
+    public const float MaxIspSeconds = 1e10f;
+    public const float MaxThrustScale = 1e6f;
+    public const float MaxDragAreaM2 = 1e12f;
+
+    public static bool ValidMasses(double dryKg, double fuelKg) =>
+        dryKg >= MinDryMassKg && dryKg <= MaxMassKg && fuelKg >= 0 && fuelKg <= MaxMassKg;
+
+    public static bool ValidText(string text, int limit)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > limit) return false;
+        foreach (char c in text)
+            if (char.IsControl(c) || c == '<' || c == '>') return false;
+        return true;
+    }
+
     public const float MaxBodyDistanceUnits = 40000f;
     public const float ManualPlacementMinDistanceUnits = 638f;
     public const float ManualPlacementMaxDistanceUnits = 5000f;

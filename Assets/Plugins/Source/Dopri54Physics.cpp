@@ -89,6 +89,19 @@ extern "C"
     static constexpr int ATMOSPHERE_COUNT = 201;
     static constexpr double ATMOSPHERE_STEP_KM = 5.0;
     static constexpr double ATMOSPHERE_REFERENCE_TOP_KM = 1000.0;
+    // Match Wgs84 in the managed simulation. Y is the polar axis.
+    static inline double HeightKm(double r, double y)
+    {
+        constexpr double f = 1.0 / 298.257223563;
+        constexpr double e2 = f * (2 - f);
+        if (r <= EARTH_RADIUS_KM * (1 - f)) return 0;
+        const double p2 = r*r - y*y;
+        double v = y;
+        for (int i = 0; i < 2; ++i)
+            v = y + EARTH_RADIUS_KM * e2 * v / std::sqrt(p2 + (1-e2)*v*v);
+        return (p2 + y*v - EARTH_RADIUS_KM * std::sqrt(p2 + (1-e2)*v*v)) / std::sqrt(p2 + v*v);
+    }
+
     static constexpr double DRAG_CUTOFF_KM = 1100.0;
     // kg/km^3; reference source uses kg/m^3, converted once here by 1e9.
     static const double ATMOSPHERE_RHO[ATMOSPHERE_COUNT] = {
@@ -190,6 +203,7 @@ extern "C"
         if (alt >= DRAG_CUTOFF_KM)
             return {0, 0, 0};
 
+        alt = HeightKm(rkm, ykm);
         if (alt < 0.0)
             alt = 0.0;
 
@@ -267,6 +281,32 @@ extern "C"
         return true;
     }
 
+    // Embedded fourth-order weights. The fifth-order state is only committed
+    // after both Euclidean error estimates pass, in world units and units/s.
+    static double StepError(const Vector3d *kx, const Vector3d *kv, double dt)
+    {
+        static constexpr double fourth[7] = {5179. / 57600, 0, 7571. / 16695,
+            393. / 640, -92097. / 339200, 187. / 2100, 1. / 40};
+        Vector3d dx{}, dv{};
+        for (int j = 0; j < 7; ++j)
+        {
+            const double w = dt * (b_dp[j] - fourth[j]);
+            dx.x += w * kx[j].x;
+            dx.y += w * kx[j].y;
+            dx.z += w * kx[j].z;
+            dv.x += w * kv[j].x;
+            dv.y += w * kv[j].y;
+            dv.z += w * kv[j].z;
+        }
+        // 0.1 mm and 0.1 micrometres/s per trial. Reject nonfinite stages too.
+        const double x2 = Dot(dx, dx), v2 = Dot(dv, dv);
+        if (!std::isfinite(x2) || !std::isfinite(v2)) return INFINITY;
+        return std::sqrt(std::max(x2 / 1e-16, v2 / 1e-22));
+    }
+
+    // Keep fixed integration available for reference tests and older callers.
+    extern "C++" {
+    template<bool adaptive = false>
     static void IntegrateBatch(
         double3 *positions,
         double3 *velocities,
@@ -277,11 +317,12 @@ extern "C"
         const int8_t *normalSign,   // 0=free, +1=Normal, -1=AntiNormal
         int count,
         double mu,
-        float totalDt,
+        double totalDt,
         int substeps,
         double *deltaVOut,
         const double *dryMasses = nullptr, double *fuelMasses = nullptr,
-        const double *ispSeconds = nullptr, const uint8_t *finiteFuel = nullptr)
+        const double *ispSeconds = nullptr, const uint8_t *finiteFuel = nullptr, double j2Scale = 0.0,
+        double *previewStep = nullptr)
     {
         if (count <= 0)
             return;
@@ -296,10 +337,16 @@ extern "C"
             const double invR = 1.0 / std::sqrt(r2);
             const double invR3 = invR * invR * invR;
             const double s = -mu * invR3;
-            return Vector3d{s * r.x, s * r.y, s * r.z};
+            // Y is Earth's pole. j2Scale = 3/2 J2 R_eq^2 in simulation units squared.
+            if (j2Scale == 0.0) return Vector3d{s * r.x, s * r.y, s * r.z};
+            const double q = j2Scale / r2;
+            const double equator = 1.0 + q * (1.0 - 5.0 * r.y * r.y / r2);
+            return Vector3d{s * r.x * equator, s * r.y * (equator + 2.0 * q), s * r.z * equator};
         };
 
-        ForEachBody(count, substeps, [&](int i)
+        // The old fixed subdivision count greatly overestimates adaptive work.
+        const int work = adaptive ? (std::abs(totalDt) > 5.0 ? 4 : 1) : substeps;
+        ForEachBody(count, work, [&](int i)
         {
             if (deltaVOut)
                 deltaVOut[i] = 0.0;
@@ -321,15 +368,19 @@ extern "C"
             const double Auu = static_cast<double>(areasUU[i]);
             const int8_t flag = normalSign ? normalSign[i] : 0; // 0 = free, Â±1 = lateral shaping
             const bool lateralMode = (flag != 0);
-            int localSubsteps = substeps;
+            // Only a single-body display request carries its suggestion across calls.
+            // A live batch keeps controller state private to each worker and body.
+            const double cap = previewStep ? 10.0 : (forceMagnitude > 0 ? 0.5 : 5.0);
+            double nextStep = previewStep ? *previewStep : cap;
+            int localSubsteps = adaptive ? 1 : substeps;
 
-            if (Cd > 0.0 && Auu > 0.0)
+            if (!adaptive && Cd > 0.0 && Auu > 0.0)
             {
                 const double xkm = pos.x * UNIT_TO_KM;
                 const double ykm = pos.y * UNIT_TO_KM;
                 const double zkm = pos.z * UNIT_TO_KM;
                 const double rkm = std::sqrt(xkm * xkm + ykm * ykm + zkm * zkm);
-                const double altKm = rkm - EARTH_RADIUS_KM;
+                const double altKm = HeightKm(rkm, ykm);
 
                 // Dense atmosphere is the stiff regime. Spend more integrator work there
                 // so re-entry remains smooth instead of taking giant drag-biased hops.
@@ -345,7 +396,7 @@ extern "C"
 
             for (int s = 0; s < localSubsteps; ++s)
             {
-                double remaining = nominalDt;
+                double remaining = std::abs(nominalDt);
                 while (remaining > 0.0)
                 {
                     const double msc = finite ? dryMass + fuel : initialMass;
@@ -361,6 +412,7 @@ extern "C"
                                                 ? forceMagnitude * (UNIT_TO_KM * 1000.0) / (ispSeconds[i] * 9.80665)
                                                 : 0.0;
                     double dt = remaining;
+                    if constexpr (adaptive) dt = std::min(dt, nextStep);
                     bool exhausted = false;
                     if (massFlow > 0.0)
                     {
@@ -371,6 +423,7 @@ extern "C"
                         if (exhausted)
                             dt = burnSeconds;
                     }
+                    if (nominalDt < 0) dt = -dt; // Backward map coast only.
                     Vector3d kx[7], kv[7];
                     double thrustAcceleration[7] = {};
 
@@ -431,6 +484,34 @@ extern "C"
                         kv[st].z += ds.z;
                     }
 
+                    if constexpr (adaptive)
+                    {
+                        // Flight targets 1 micrometre and 1 nanometre/s of local error.
+                        // The embedded estimate scales as dt^5. Retry before committing
+                        // state, fuel, or delta-v, even for a proposed burnout step.
+                        const double error = StepError(kx, kv, dt) * (previewStep ? 1.0 : 100.0);
+                        const double h = std::abs(dt);
+                        constexpr double floorSeconds = 0.0025; // finest legacy re-entry step
+                        if (error > 1.0 && (previewStep || h > floorSeconds))
+                        {
+                            const double reduced = h * std::max(0.2, 0.9 * std::pow(error, -0.2));
+                            if (previewStep && reduced < floorSeconds)
+                            {
+                                *previewStep = 0; // caller retries the whole display interval
+                                return;
+                            }
+                            nextStep = std::max(floorSeconds, reduced);
+                            continue;
+                        }
+                        if (previewStep || h < remaining)
+                        {
+                            const double factor = error == 0.0 ? 5.0 :
+                                std::clamp(0.9 * std::pow(error, -0.2), 0.2, 5.0);
+                            if (h == nextStep || factor < 1.0)
+                                nextStep = std::clamp(h * factor, floorSeconds, cap);
+                        }
+                    }
+
                     // Integrate the magnitude of applied thrust with the state RK weights.
                     // Rejected lateral thrust, gravity, and drag contribute no delta-v.
                     if (deltaVOut && firing)
@@ -456,16 +537,33 @@ extern "C"
                     }
                     if (finite && massFlow > 0.0)
                         fuel = exhausted ? 0.0 : std::max(0.0, fuel - massFlow * dt);
-                    remaining = std::max(0.0, remaining - dt);
+                    remaining = std::max(0.0, remaining - std::abs(dt));
                 }
             }
             if (finite)
                 fuelMasses[i] = fuel;
 
+            if (previewStep) *previewStep = nextStep;
             positions[i] = ToDouble3(pos);
             velocities[i] = ToDouble3(vel);
         });
     }
+    } // extern "C++"
+
+    // A single forward, unpowered display interval. nextStep belongs to the caller.
+    EXPORT double PreviewDragCoast(double3 *position, double3 *velocity, double mu,
+                                   double seconds, double mass, float cd, float area,
+                                   double j2Scale, double nextStep)
+    {
+        if (!(seconds > 0 && seconds <= 60 && mass > 1e-6 && nextStep > 0)) return 0;
+        nextStep = std::min(nextStep, 10.0);
+        const Vector3 zero{};
+        IntegrateBatch<true>(position, velocity, &mass, &zero, &cd, &area, nullptr, 1,
+                             mu, seconds, 1, nullptr, nullptr, nullptr, nullptr, nullptr,
+                             j2Scale, &nextStep);
+        return nextStep;
+    }
+
     // Preserve the prediction ABI; telemetry is opt-in for live integration.
     EXPORT void BatchTwoBodyIntegrateMuEx(
         double3 *positions, double3 *velocities, const double *masses,
@@ -498,5 +596,40 @@ extern "C"
         IntegrateBatch(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
                        normalSign, count, mu, totalDt, substeps, deltaVOut,
                        dryMasses, fuelMasses, ispSeconds, finiteFuel);
+    }
+
+    // Keep the original exports for existing callers. The new entry point also
+    // accepts null fuel/telemetry buffers for unpowered prediction.
+    EXPORT void IntegrateEarth(
+        double3 *positions, double3 *velocities, const double *masses,
+        const Vector3 *thrusts, const float *dragCoeffs, const float *areasUU,
+        const int8_t *normalSign, const uint8_t * /*isThrusting*/, int8_t * /*latchedParityIO*/,
+        int count, double mu, float totalDt, int substeps, double *deltaVOut,
+        const double *dryMasses, double *fuelMasses, const double *ispSeconds, const uint8_t *finiteFuel, double j2Scale)
+    {
+        IntegrateBatch(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
+                       normalSign, count, mu, totalDt, substeps, deltaVOut,
+                       dryMasses, fuelMasses, ispSeconds, finiteFuel, j2Scale);
+    }
+
+    EXPORT void IntegrateEarthAdaptive(
+        double3 *positions, double3 *velocities, const double *masses,
+        const Vector3 *thrusts, const float *dragCoeffs, const float *areasUU,
+        const int8_t *normalSign, const uint8_t * /*isThrusting*/, int8_t * /*latchedParityIO*/,
+        int count, double mu, float totalDt, int substeps, double *deltaVOut,
+        const double *dryMasses, double *fuelMasses, const double *ispSeconds, const uint8_t *finiteFuel, double j2Scale)
+    {
+        IntegrateBatch<true>(positions, velocities, masses, thrusts, dragCoeffs, areasUU,
+                       normalSign, count, mu, totalDt, substeps, deltaVOut,
+                       dryMasses, fuelMasses, ispSeconds, finiteFuel, j2Scale);
+    }
+
+    EXPORT void CoastEarth(double3 *position, double3 *velocity, double mu, double seconds,
+                           double mass, float cd, float area, double j2Scale)
+    {
+        const Vector3 zero{};
+        // Ground tracks and maneuver coast snapshots can also run backwards.
+        IntegrateBatch<true>(position, velocity, &mass, &zero, &cd, &area, nullptr, 1, mu, seconds,
+                       1, nullptr, nullptr, nullptr, nullptr, nullptr, j2Scale);
     }
 }

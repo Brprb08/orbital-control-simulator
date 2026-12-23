@@ -16,11 +16,13 @@ public sealed class TrajectoryDragRefreshPolicy
     [SerializeField, Min(0f)] private float enterAltitudeKm = 480f;
     [SerializeField, Min(0f)] private float exitAltitudeKm = 520f;
 
+    private bool useHighOrbitDrag;
     public bool DragRefreshOrbitActive { get; private set; }
     public bool LongDragPassageRefreshActive { get; private set; }
 
     public void Reset()
     {
+        useHighOrbitDrag = false;
         DragRefreshOrbitActive = false;
         LongDragPassageRefreshActive = false;
     }
@@ -28,6 +30,7 @@ public sealed class TrajectoryDragRefreshPolicy
     public TrajectoryDragRefreshTransition Update(NBody trackedBody, BodyService bodyService, bool isThrusting)
     {
         bool wasPassageActive = LongDragPassageRefreshActive;
+        useHighOrbitDrag = false;
         DragRefreshOrbitActive = false;
 
         if (trackedBody == null || bodyService == null || bodyService.CentralBody == null || isThrusting)
@@ -39,7 +42,7 @@ public sealed class TrajectoryDragRefreshPolicy
             OrbitalParameters orbitalParameters = OrbitalCalculations.TryParams(trackedBody, bodyService);
             if (orbitalParameters.isValid)
                 DragRefreshOrbitActive =
-                    trackedBody.dragCoefficient > 0f &&
+                    trackedBody.EffectiveDrag > 0f &&
                     (orbitalParameters.perigeeRadius - bodyService.CentralBody.radius) * SimulationUnits.KilometersPerUnit <=
                     TrajectoryPredictionPlanner.DragPeriapsisThresholdKm;
 
@@ -49,6 +52,12 @@ public sealed class TrajectoryDragRefreshPolicy
             }
             else
             {
+                // A full high-altitude coast fits the native display budget. Keep the
+                // passage policy for deep dips and transfers that would be truncated.
+                double periapsisKm = (orbitalParameters.perigeeRadius - bodyService.CentralBody.radius) *
+                    SimulationUnits.KilometersPerUnit;
+                useHighOrbitDrag = periapsisKm >= enterAltitudeKm &&
+                    !TrajectoryPredictionPlanner.IsLongDragTransferOrbit(trackedBody, bodyService, orbitalParameters);
                 float currentAltitudeKm = (float)trackedBody.altitude * SimulationUnits.KilometersPerUnit;
                 float thresholdKm = wasPassageActive ? exitAltitudeKm : enterAltitudeKm;
                 LongDragPassageRefreshActive = currentAltitudeKm <= thresholdKm;
@@ -68,7 +77,7 @@ public sealed class TrajectoryDragRefreshPolicy
         NBody trackedBody,
         TrajectoryPredictionRequest request)
     {
-        if (body == null || body != trackedBody || !DragRefreshOrbitActive || LongDragPassageRefreshActive)
+        if (body == null || body != trackedBody || !DragRefreshOrbitActive || LongDragPassageRefreshActive || useHighOrbitDrag)
             return request;
 
         if (request.Backend == TrajectoryPredictionBackend.NativeMatched)
@@ -79,6 +88,6 @@ public sealed class TrajectoryDragRefreshPolicy
 
     public bool ShouldSuppressContinuousRefresh(NBody body, NBody trackedBody)
     {
-        return body == trackedBody && DragRefreshOrbitActive && !LongDragPassageRefreshActive;
+        return body == trackedBody && DragRefreshOrbitActive && !LongDragPassageRefreshActive && !useHighOrbitDrag;
     }
 }

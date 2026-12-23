@@ -84,6 +84,7 @@ public class BodyDropdownManager : MonoBehaviour
     /// </summary>
     public void Initialize(SimContext ctx)
     {
+        if (isActiveAndEnabled) UnbindListeners();
         this.ctx = ctx;
         cameraTracker = ctx.CameraTracker;
         bodyService = ctx.BodyService;
@@ -96,11 +97,13 @@ public class BodyDropdownManager : MonoBehaviour
             Debug.LogError("[BodyDropdown] BodyService missing from context.");
 
         UIHelpers.UseLiteralNames(bodyDropdown);
-        BindRegistryListener();
-        RebuildOptionsAndSelection();
+        if (isActiveAndEnabled) BindListeners();
+        else RebuildOptionsAndSelection();
     }
 
-    private void OnEnable()
+    private void OnEnable() => BindListeners();
+
+    private void BindListeners()
     {
         if (bodyService != null)
         {
@@ -138,7 +141,9 @@ public class BodyDropdownManager : MonoBehaviour
         RebuildOptionsAndSelection();
     }
 
-    private void OnDisable()
+    private void OnDisable() => UnbindListeners();
+
+    private void UnbindListeners()
     {
         if (bodyService != null)
         {

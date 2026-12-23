@@ -238,7 +238,9 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.flight.attitudeControlPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.trajectory.toggleOptionsPanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.dropdown.activeSelf);
+        // The Earth Cam button shares this parent with the hidden satellite picker.
+        Assert.IsTrue(rig.UIRefs.navigation.dropdown.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.trackedSatellites.gameObject.activeSelf);
 
         Assert.IsFalse(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.placement.placeTLEPanel.activeSelf);
@@ -274,7 +276,8 @@ public class UIRoot_EditModeTests
         rig.UI.SetGameplayUiVisibleForPause(false);
         rig.UI.RefreshAllUi();
         Assert.IsFalse(rig.UIRefs.rendezvous.rendezvousPanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.dropdown.activeSelf);
+        Assert.IsTrue(rig.UIRefs.navigation.dropdown.activeSelf);
+        Assert.IsTrue(ui.navigation.earthView.gameObject.activeSelf);
         Assert.IsFalse(ui.navigation.cameraControls.activeSelf);
         Assert.IsFalse(ui.flight.burnControlsPanel.activeSelf);
         rig.UI.SetGameplayUiVisibleForPause(true);
@@ -286,6 +289,28 @@ public class UIRoot_EditModeTests
         Assert.IsTrue(ui.navigation.cameraControls.activeSelf && ui.flight.burnControlsPanel.activeSelf);
         Assert.IsTrue(ui.navigation.trackedSatellites.gameObject.activeSelf);
         Assert.IsTrue(ui.engine.enginePanelButton.gameObject.activeSelf);
+    }
+
+    [Test]
+    public void Paused_tracking_keeps_camera_and_overlays_available()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        rig.UI.SetGameplayUiVisibleForPause(false);
+        var ui = rig.UIRefs;
+        Assert.IsTrue(ui.navigation.earthView.gameObject.activeInHierarchy);
+        Assert.IsFalse(ui.navigation.removeSatellite.gameObject.activeSelf);
+        var overlays = (Button)typeof(UIRoot).GetField("displayButton",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(rig.UI);
+        Assert.IsTrue(overlays.gameObject.activeInHierarchy);
+        if (!ui.trajectory.toggleOptionsPanel.activeSelf) overlays.onClick.Invoke();
+        Assert.IsTrue(ui.trajectory.toggleOptionsPanel.activeInHierarchy);
+        Assert.IsTrue(ui.trajectory.vectorToggleButton.gameObject.activeInHierarchy);
+        rig.Controller.SwitchToEarthCam();
+        Assert.IsTrue(rig.Controller.IsEarthView);
+        Assert.IsTrue(ui.navigation.earthView.gameObject.activeInHierarchy);
+        rig.Controller.SwitchToEarthCam();
+        Assert.AreSame(rig.Satellites[0], rig.Controller.CurrentBody);
     }
 
     [Test]

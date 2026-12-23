@@ -52,11 +52,16 @@ public sealed class PlacementSpawnBuilder
         public readonly DateTime WhenUtc;
         public readonly DateTime EpochUtc;
 
-        public TleSpawnData(SpawnData spawn, DateTime whenUtc, DateTime epochUtc)
+        internal readonly Unity.Mathematics.double3 Position, Velocity;
+
+        internal TleSpawnData(SpawnData spawn, DateTime whenUtc, DateTime epochUtc,
+            Vector3d position, Vector3d velocity, double metersPerUnit)
         {
             Spawn = spawn;
             WhenUtc = whenUtc;
             EpochUtc = epochUtc;
+            Position = FrameUtils.EciToSimulation(position, metersPerUnit);
+            Velocity = FrameUtils.EciToSimulation(velocity, metersPerUnit);
         }
     }
 
@@ -205,40 +210,59 @@ public sealed class PlacementSpawnBuilder
     public bool TryBuildTleSpawn(out TleSpawnData data, out string error)
     {
         data = default;
-        DateTime whenUtc = DateTime.UtcNow;
+        if (!TryBuildImports(out var rows, out error)) return false;
+        if (rows.Count != 1) { error = "Expected one satellite."; return false; }
+        data = rows[0];
+        return true;
+    }
 
-        if (!TryGetMasses(fields.TleMassInputField, fields.TleFuelMassInputField,
-                out float mass, out double fuelKg, out error))
-            return false;
-
-        if (!PlacementValidators.TryGetName(fields.TleNameInputField, "TLE Sat",
-                satelliteSpawner.NextSatelliteIndex, MaxSatelliteNameLength, out string name, out error))
-            return false;
-
-        if (!TLEParser.TryPropagate(
-                PlacementValidators.GetText(fields.TleLine1InputField),
-                PlacementValidators.GetText(fields.TleLine2InputField),
-                whenUtc,
-                out Vector3d rEciMeters,
-                out Vector3d vEciMetersPerSecond,
-                out DateTime epochUtc, out double tleA, out double tleE))
+    // Validate every record before opening a registration batch. All spacecraft
+    // use a single snapshot of simulation UTC, even under high warp.
+    internal bool TryBuildImports(out List<TleSpawnData> result, out string error)
+    {
+        result = null;
+        List<GpElements> rows;
+        try { rows = fields.ImportRecords(); }
+        catch (FormatException ex) { error = ex.Message; return false; }
+        int available = satelliteSpawner.RemainingSatelliteSlots;
+        if (rows.Count > available)
         {
-            error = "Invalid TLE input or propagation failed.";
+            error = $"Import needs {rows.Count} slots. Only {available} remain.";
             return false;
         }
+        if (!TryGetMasses(fields.TleMassInputField, fields.TleFuelMassInputField,
+                out float mass, out double fuelKg, out error)) return false;
 
-        if (!PlacementSafety.TryValidateOrbit(tleA, tleE, earthRadiusMeters, metersPerUnit, out error))
-            return false;
-
-        SpawnData spawn = new(
-            name,
-            mass,
-            FrameUtils.EciToUnity(rEciMeters, metersPerUnit),
-            FrameUtils.VelEciToUnity(vEciMetersPerSecond, metersPerUnit),
-            fuelKg
-        );
-        if (!ValidateSpawn(spawn, out error)) return false;
-        data = new TleSpawnData(spawn, whenUtc, epochUtc);
+        var utc = satelliteSpawner.PlacementUtc;
+        string custom = PlacementValidators.GetText(fields.TleNameInputField)?.Trim();
+        var prepared = new List<TleSpawnData>(rows.Count);
+        foreach (var row in rows)
+        {
+            string name = string.IsNullOrEmpty(custom) ? row.DisplayName :
+                rows.Count == 1 ? custom : $"{custom} {row.Catalog}";
+            string prefix = $"Record {prepared.Count + 1} (NORAD {row.Catalog}): ";
+            if (!SimulationLimits.ValidText(name, 128))
+            {
+                error = prefix + "Invalid name or prefix. Use up to 128 characters without angle brackets.";
+                return false;
+            }
+            if (!row.Propagate(utc, out var r, out var v, out var a, out var e))
+            {
+                error = prefix + $"SGP4 failed at {utc:yyyy-MM-dd HH:mm:ss} UTC. Check the epoch and simulation date.";
+                return false;
+            }
+            var spawn = new SpawnData(name, mass, FrameUtils.EciToUnity(r, metersPerUnit),
+                FrameUtils.VelEciToUnity(v, metersPerUnit), fuelKg);
+            if (!PlacementSafety.TryValidateOrbit(a, e, earthRadiusMeters, metersPerUnit, out error) ||
+                !ValidateSpawn(spawn, out error))
+            {
+                error = prefix + error;
+                return false;
+            }
+            prepared.Add(new TleSpawnData(spawn, utc, row.Epoch, r, v, metersPerUnit));
+        }
+        result = prepared;
+        error = null;
         return true;
     }
 
@@ -308,26 +332,41 @@ public sealed class PlacementSpawnBuilder
             return false;
         }
 
-        if (!PlacementSafety.TryValidateOrbit(aMeters, e, earthRadiusMeters, metersPerUnit, out error))
+        var definition = new ConstellationDefinition(prefix, mass, aMeters, e, incDeg, argpDeg,
+            raanStartDeg, raanSpreadDeg, planes, satsPerPlane, walkerPhase, trueAnomalyOffsetDeg, fuelKg);
+        return TryGenerateConstellation(definition, maxSatellites, out data, out error);
+    }
+
+    internal bool TryBuildRandomConstellation(int maxSatellites, out ConstellationSpawnData data, out string error)
+    {
+        if (maxSatellites < 2)
+        {
+            data = default;
+            error = "A random constellation needs at least two available satellite slots.";
+            return false;
+        }
+
+        // Prefer several populated planes. Small remaining capacities still fit a single ring.
+        int planes = maxSatellites < 6 ? 1 : UnityEngine.Random.Range(2, Math.Min(6, maxSatellites / 3) + 1);
+        int slots = UnityEngine.Random.Range(Math.Min(3, maxSatellites), Math.Min(8, maxSatellites / planes) + 1);
+        var definition = new ConstellationDefinition(
+            $"Const {satelliteSpawner.NextSatelliteIndex}", UnityEngine.Random.Range(500, 5001),
+            earthRadiusMeters + UnityEngine.Random.Range(450, 1601) * 1000.0, 0,
+            UnityEngine.Random.Range(30f, 98f), 0, UnityEngine.Random.Range(0f, 360f),
+            180, planes, slots, UnityEngine.Random.Range(0, planes), UnityEngine.Random.Range(0f, 360f));
+        return TryGenerateConstellation(definition, maxSatellites, out data, out error);
+    }
+
+    private bool TryGenerateConstellation(ConstellationDefinition definition, int maxSatellites,
+        out ConstellationSpawnData data, out string error)
+    {
+        data = default;
+        if (!PlacementSafety.TryValidateOrbit(definition.SemiMajorAxisMeters, definition.Eccentricity,
+                earthRadiusMeters, metersPerUnit, out error))
             return false;
 
         try
         {
-            var definition = new ConstellationDefinition(
-                prefix,
-                mass,
-                aMeters,
-                e,
-                incDeg,
-                argpDeg,
-                raanStartDeg,
-                raanSpreadDeg,
-                planes,
-                satsPerPlane,
-                walkerPhase,
-                trueAnomalyOffsetDeg,
-                fuelKg
-            );
 
             var members = ConstellationGenerator.Generate(definition, mu, metersPerUnit, maxSatellites);
             foreach (var member in members)

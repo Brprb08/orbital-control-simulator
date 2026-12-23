@@ -3,6 +3,7 @@ using UnityEngine;
 
 public sealed class TrajectoryPredictionState
 {
+    private float earliestWarpRefresh;
     public float NextContinuousPredictionTime { get; private set; }
     public float NextContinuousHighQualityTime { get; private set; }
     public Vector3 LastSourcePosition { get; private set; }
@@ -39,6 +40,7 @@ public sealed class TrajectoryPredictionState
         LastEpoch = request.Epoch;
         LastRequest = request;
         HasSourceState = true;
+        earliestWarpRefresh = unscaledTime + minimumRefreshInterval;
         NextContinuousPredictionTime = unscaledTime +
                                        Mathf.Max(minimumRefreshInterval, request.RefreshInterval);
     }
@@ -66,13 +68,19 @@ public sealed class TrajectoryPredictionState
         if (body == null)
             return false;
 
-        if (LastRequest.Backend != TrajectoryPredictionBackend.NativeMatched)
+        // J2 changes the orbital plane even when drag policy selects the GPU.
+        if (LastRequest.Backend != TrajectoryPredictionBackend.NativeMatched && body.J2Scale == 0)
             return false;
 
         if (!TrajectoryPredictionPlanner.ShouldContinuouslyRefresh(LastRequest))
             return false;
 
         if (!HasSourceState || latestPredictionBody != body || latestPrediction == null || latestPrediction.Count < 2)
+            return true;
+
+        // At high warp a wall-clock refresh interval can span several LEO revolutions.
+        if (body.J2Scale != 0 && unscaledTime >= earliestWarpRefresh &&
+            Mathf.Abs(simulationTime - LastEpoch) >= 300f)
             return true;
 
         if (unscaledTime < NextContinuousPredictionTime)

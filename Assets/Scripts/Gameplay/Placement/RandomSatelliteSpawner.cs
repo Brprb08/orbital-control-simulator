@@ -30,6 +30,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
     [SerializeField] private int maxRetries = 8; // attempts per satellite
 
     private ICameraTracker cameraTracker;
+    private UIRoot ui;
 
     /// <summary>
     /// Injects the sim context and caches core references.
@@ -37,6 +38,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
     public void Initialize(SimContext ctx)
     {
         cameraTracker = ctx.CameraTracker;
+        ui = ctx.UIRoot;
         placementManager = ctx.ObjectPlacementManager;
     }
 
@@ -71,6 +73,12 @@ public class RandomSatelliteSpawner : MonoBehaviour
     private void OnRandomSatButtonClicked()
     {
         if (!CanStartPlacement()) return;
+
+        if (ui && ui.PlacementUI?.IsConstellation == true)
+        {
+            placementManager.PlaceRandomConstellation();
+            return;
+        }
 
         int count = GetRandomSpawnCountFromModifiers();
         SpawnRandomSatellites(count);

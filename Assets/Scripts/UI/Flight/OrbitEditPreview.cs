@@ -30,7 +30,7 @@ internal sealed partial class GroundTrackMap
         previewPlot.raycastTarget = false;
         previewTitle = Text(previewFrame, "", -106, 445, 1288, 32);
         Button("Analysis", 667, 445, 202, ToggleAnalysis, previewFrame);
-        traceLegend = Text(previewFrame, Cyan + "Solid   /   Proposed</color>        <color=#FFCC80>Dashed   /   Current</color>        One orbit each   /   Two-body estimate",
+        traceLegend = Text(previewFrame, Cyan + "Solid   /   Proposed</color>        <color=#FFCC80>Dashed   /   Current</color>        One orbit each   /   " + ForecastModel,
             0, 404, 1500, 23);
         previewStatus = Text(previewFrame, "", 0, -432, 1500, 26);
     }
@@ -39,13 +39,11 @@ internal sealed partial class GroundTrackMap
     {
         var p = previewPlot;
         previewEarth.texture = earth.texture;
-        p.Positions.Clear();
-        p.Limits.Clear();
         p.Sites.Clear();
         p.Sites.AddRange(plot.Sites);
         p.ActiveSite = plot.ActiveSite;
         p.Sun = plot.Sun;
-        p.Radius = edit.Earth.radius;
+        p.ResetPositions(Mask, edit.Earth.radius);
         p.Selected = edit.Focus;
         p.Coverage = edit.Group == null ? 1 : 3;
         p.ShowBeam = plot.ShowBeam;
@@ -54,14 +52,11 @@ internal sealed partial class GroundTrackMap
         foreach (var item in edit.Draft)
         {
             var pos = local * item.Spawn.Position;
-            float limit = Mask.Limit(pos.magnitude, p.Radius);
-            p.Positions.Add(pos);
-            p.Limits.Add(limit);
-            foreach (var up in p.Sites)
-                if (Vector3.Dot(pos, up) > limit) links++;
+            p.AddPosition(pos);
         }
+        for (int i = 0; i < p.Sites.Count; i++) links += p.LinkCount(i);
         p.Links = links > 256 ? 1 : 0;
-        p.BeamLimit = Mask.Beam(p.Positions[p.Selected].magnitude, p.Radius);
+        p.BeamLimit = Mask.Beam(p.Caps[p.Selected].magnitude, p.Radius);
         if (previewHeat.enabled) previewHeat.texture = p.RefreshHeatmap();
         void Trace(List<Vector2> points, double3 r, double3 v)
         {
@@ -70,11 +65,12 @@ internal sealed partial class GroundTrackMap
             double inv = 2 / math.length(r) - math.lengthsq(v) / mu;
             if (!(inv > 0)) return;
             double period = 2 * Math.PI / Math.Sqrt(mu * inv * inv * inv);
+            var path = new CoastPath(r, v, edit.Target);
             for (int i = 0; i <= GroundTrackPlot.Samples; i++)
             {
                 double seconds = i * period / GroundTrackPlot.Samples;
-                if (!KeplerPropagator.TryPropagateUniversal(r, v, mu, seconds, out var sample, out _)) break;
-                points.Add(GroundTrackPlot.Project(Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate *
+                if (!path.At(mu, seconds, out var sample)) break;
+                points.Add(GroundTrackPlot.ProjectSatellite(Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate *
                     (float)seconds, Vector3.up) * (local * sample.ToVector3())));
             }
         }
@@ -86,7 +82,7 @@ internal sealed partial class GroundTrackMap
         p.SetVerticesDirty();
         string label = changed ? "Proposed" : edit.Group == null ? "Current" : "Saved design";
         traceLegend.text = Cyan + "Solid   /   " + label + "</color>" +
-            (compare && changed ? "      <color=#FFCC80>Dashed   /   Current</color>" : "") + "      One orbit   /   Two-body estimate";
+            (compare && changed ? "      <color=#FFCC80>Dashed   /   Current</color>" : "") + "      One orbit   /   " + ForecastModel;
         previewTitle.text = $"GROUND TRACK    /    PAUSED      {Cyan}{edit.Draft.Count} {(edit.Draft.Count == 1 ? "satellite" : "satellites")}</color>     {links} station {(links == 1 ? "link" : "links")}";
         previewStatus.text = edit.Group == null ? "Gold ring   /   Usable coverage" :
             "Satellites in range     0 dark     <color=#718FFF>1</color>     <color=#42BEFF>2-3</color>     <color=#37E9B8>4-5</color>     <color=#FFCB58>6-8</color>     <color=#FF7967>9+</color>";

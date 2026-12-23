@@ -6,6 +6,77 @@ using UnityEngine;
 
 public class ScenarioStoreTests
 {
+    [TestCase("LEO <1>", false)]
+    [TestCase("LEO\t1", false)]
+    [TestCase("LEO 1", true)]
+    public void PlacementNamesMatchScenarioRules(string input, bool accepted)
+    {
+        Assert.AreEqual(accepted, PlacementValidators.TryGetName(input, "Sat", 1, 15, out _, out _));
+        Assert.AreEqual(accepted, ScenarioData.TextOK(input, 128));
+    }
+
+    [Test]
+    public void AstronomyRoundTrip()
+    {
+        var data = Fixture();
+        Assert.Zero(data.utcTicks);
+        data.utcTicks = new DateTime(2026, 6, 21, 12, 30, 15, DateTimeKind.Utc).AddTicks(1234567).Ticks;
+        data.sidereal = true;
+        data.dynamicSun = false;
+        ScenarioStore.Write(data, path);
+        var saved = ScenarioStore.Read(path).Data;
+        Assert.AreEqual(data.utcTicks, saved.utcTicks);
+        Assert.IsTrue(saved.sidereal);
+        Assert.IsFalse(saved.dynamicSun);
+        saved.utcTicks = long.MaxValue;
+        Assert.Throws<InvalidDataException>(() => saved.Validate());
+    }
+
+    [Test]
+    public void SolarOrientationAndMeanNodeTime()
+    {
+        var noon = new DateTime(2000, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        Assert.That(SimulationSky.Greenwich(noon), Is.EqualTo(280.4606).Within(.001));
+        var sun = SimulationSky.Direction(noon);
+        Assert.AreEqual(1, sun.magnitude, 1e-6);
+        Assert.That(Math.Asin(sun.y) * 180 / Math.PI, Is.EqualTo(-23.03).Within(.03));
+        Assert.That(SimulationSky.NodeLongitude(noon, 6), Is.EqualTo(190.4606).Within(.001));
+        Assert.That(SimulationSky.NodeLongitude(noon.AddHours(12), 6),
+            Is.EqualTo(190.9534).Within(.001));
+        Assert.IsTrue(SimulationSky.TryInclination(PhysicsConstants.EarthRadiusMeters + 600000, 0, out var inclination));
+        Assert.AreEqual(97.7877, inclination, .001);
+        Assert.IsFalse(SimulationSky.TryInclination(42164000, 0, out _));
+    }
+
+    [Test]
+    public void EngineLimitsRoundTrip()
+    {
+        var data = Fixture();
+        var craft = data.satellites[0];
+        craft.dryKg = SimulationLimits.MinDryMassKg;
+        craft.fuelKg = SimulationLimits.MaxMassKg;
+        craft.ispS = SimulationLimits.MinIspSeconds;
+        ScenarioStore.Write(data, path);
+        var saved = ScenarioStore.Read(path).Data.satellites[0];
+        Assert.AreEqual(craft.ispS, saved.ispS);
+        Assert.AreEqual(craft.dryKg, saved.dryKg);
+        Assert.AreEqual(craft.fuelKg, saved.fuelKg);
+        Assert.IsFalse(SimulationLimits.ValidMasses(0.000009, 0));
+        Assert.IsFalse(SimulationLimits.ValidMasses(1e12 + 1, 0));
+        Assert.IsFalse(SimulationLimits.ValidMasses(500, 1e12 + 1));
+    }
+
+    [Test]
+    public void MaximumWarpRoundTripsAndHigherValuesAreRejected()
+    {
+        var data = Fixture();
+        data.warp = TimeController.MaxWarp;
+        ScenarioStore.Write(data, path);
+        Assert.AreEqual(2500f, ScenarioStore.Read(path).Data.warp);
+        data.warp++;
+        Assert.Throws<InvalidDataException>(() => ScenarioStore.Write(data, path));
+    }
+
     private string directory, path;
     private ScenarioStore store;
     private static ScenarioData Fixture() => ScenarioStore.Read(Path.Combine(Application.dataPath,
@@ -73,6 +144,9 @@ public class ScenarioStoreTests
         var input = Fixture();
         Assert.AreEqual(2,input.saveVersion);
         Assert.IsNull(input.plan);
+        Assert.IsFalse(input.enableJ2);
+        Assert.IsFalse(input.disableDrag);
+        input.enableJ2 = input.disableDrag = true;
         Assert.AreEqual(195,input.step);
         Assert.AreEqual(3,input.satellites.Length);
         Assert.AreEqual("sat0",input.selectedId);
@@ -84,6 +158,8 @@ public class ScenarioStoreTests
         ScenarioStore.Write(input,path);
         var check = ScenarioStore.Read(path);
         Assert.IsEmpty(check.Issues);
+        Assert.IsTrue(check.Data.enableJ2);
+        Assert.IsTrue(check.Data.disableDrag);
         Assert.IsTrue(check.Data.satellites[1].departed);
         CollectionAssert.AreEqual(input.satellites[0].velocityMps,check.Data.satellites[0].velocityMps);
         var export = Path.Combine(store.Exchange,"example.json");

@@ -22,9 +22,61 @@ public partial class UIRoot : MonoBehaviour
     [SerializeField] private UnityEngine.UI.Button attitudeTab, simulationButton;
     internal UnityEngine.UI.Button SimulationButton => simulationButton;
     private GroundTrackMap groundTrack;
+    private FleetDropdown trackingPicker, targetPicker;
+
+    // Keep TMP's value, caption and change listeners. For long lists route clicks
+    // and navigation to the ten reusable search rows instead of cloning every row.
+    private sealed class FleetDropdown
+    {
+        private readonly TMPro.TMP_Dropdown source;
+        private readonly UnityEngine.UI.Button button;
+        private UnityEngine.UI.Navigation navigation;
+
+        internal FleetDropdown(UIRoot ui, TMPro.TMP_Dropdown source, string title)
+        {
+            this.source = source;
+            var rect = (RectTransform)new GameObject("Search fleet", typeof(RectTransform)).transform;
+            rect.SetParent(source.transform, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            var image = rect.gameObject.AddComponent<UnityEngine.UI.Image>();
+            image.color = Color.clear;
+            button = rect.gameObject.AddComponent<UnityEngine.UI.Button>();
+            button.targetGraphic = source.targetGraphic;
+            button.gameObject.SetActive(false);
+            button.onClick.AddListener(() =>
+            {
+                if (!source.isActiveAndEnabled || !source.IsInteractable()) return;
+                ui.EnsureMap();
+                ui.groundTrack.OpenDropdown(source, title);
+            });
+            Sync();
+        }
+
+        internal void Sync()
+        {
+            if (!source) return;
+            bool large = source.enabled && source.options.Count > 50;
+            if (large != button.gameObject.activeSelf)
+            {
+                if (large)
+                {
+                    navigation = source.navigation;
+                    button.navigation = navigation;
+                    source.navigation = new UnityEngine.UI.Navigation { mode = UnityEngine.UI.Navigation.Mode.None };
+                }
+                else source.navigation = navigation;
+                button.gameObject.SetActive(large);
+            }
+            if (large) button.interactable = source.interactable;
+        }
+    }
     [SerializeField] private UnityEngine.UI.Button commsButton, findMember;
     private GlobeComms comms;
+    internal bool FlightPickerOpen => groundTrack?.FlightPickerOpen == true;
     internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
+    internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
     public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
     private bool displayExpanded;
     private FlightUIController flightUI;
@@ -93,6 +145,10 @@ public partial class UIRoot : MonoBehaviour
         // Exit an unscheduled search before the engine button handles the click.
         buttons.Bind(refs.engine.enginePanelButton, () => flightUI.Rendezvous.LeaveDraft());
         flightUI.Initialize();
+        if (mapButton && refs.navigation.trackedSatellites)
+            trackingPicker = new FleetDropdown(this, refs.navigation.trackedSatellites, "Track body");
+        if (mapButton && refs.rendezvous.rendezvousTargetDropdown)
+            targetPicker = new FleetDropdown(this, refs.rendezvous.rendezvousTargetDropdown, "Rendezvous target");
 
         flightUI.SetAttitudeButton(attitudeTab);
         buttons.Bind(mapButton, ToggleMap);
@@ -176,6 +232,9 @@ public partial class UIRoot : MonoBehaviour
     {
         if (ctx?.Scenarios?.Open == true) return;
         flightUI?.Tick();
+        trackingPicker?.Sync();
+        targetPicker?.Sync();
+        groundTrack?.CheckDropdown();
         UpdateWorkspace();
         if (groundTrack != null && groundTrack.Editing)
         {
@@ -301,7 +360,7 @@ public partial class UIRoot : MonoBehaviour
 
     private void ApplyDisplayControls(Visibility view)
     {
-        bool available = view.Gameplay && !view.Free;
+        bool available = !view.Free && (view.Gameplay || (!ctx.IsMission && !ctx.IsMissionReview));
         displayButton.gameObject.SetActive(available);
         var label = displayButton.GetComponentInChildren<TMPro.TMP_Text>(true);
         if (label) label.text = displayExpanded ? "Collapse overlays" : "Orbit overlays";

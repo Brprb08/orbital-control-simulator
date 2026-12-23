@@ -15,6 +15,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private double3[] stepStartPositionBuffer;
     private double3[] stepStartVelocityBuffer;
     private readonly List<SweptBounds> sweptBounds = new();
+    private double[] sweepKeys;
+    private int[] sweepOrder;
     private readonly List<(int A, int B, double Fraction, double3 Position)> contacts = new();
     private double integrationTime;
     // Geometric tolerance in simulation units (0.1 mm) for curve subdivision.
@@ -54,7 +56,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private Vector3 nodeBurnAngularMomentumCache = Vector3.up;
     private sbyte[] latchedParityBuffer; // −1/0/+1
 
-    internal const float EarthRotationRate = 360f / 86164f; // deg/sec, sidereal
+    // Future ground tracks and station passes use the same rate as the UTC globe.
+    internal const float EarthRotationRate = (float)(SimulationSky.GreenwichDegreesPerDay / 86400);
     private const float AtmosphericDragCutoffUnits = PhysicsConstants.AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
 
 
@@ -77,7 +80,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             if (body == null)
                 continue;
             ReportNaNPosition(body);
-            if (body.isCentralBody)
+            if (body.isCentralBody && ctx?.Sky == null)
                 RotateCentralBodyVisual(body, stepDt);
         }
 
@@ -86,6 +89,12 @@ internal sealed class BodyPhysicsStepper : IDisposable
         double remaining = stepDt;
         while (remaining > 0f)
         {
+            if (satellites.Count == 0)
+            {
+                // Keep UTC moving in an empty sandbox, including after the final removal.
+                if (ctx?.Sky != null) ctx.BodyRuntimeCoordinator.AdvanceSimulation((float)remaining);
+                break;
+            }
             ScheduledBurn burn = ctx?.ThrustController != null
                 ? ctx.ThrustController.PrepareSimulationStep(satellites, satelliteAttitudes, (float)remaining)
                 : default;
@@ -98,9 +107,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
             StepAllBodiesBatch(chunk, burn);
             remaining -= chunk;
-            if (satellites.Count == 0)
-                break;
         }
+        ctx?.Sky?.Refresh();
     }
 
     private static void ReportNaNPosition(NBody body)
@@ -125,10 +133,12 @@ internal sealed class BodyPhysicsStepper : IDisposable
     {
         void ResizeBuffer<T>(ref T[] buffer, int length)
         {
-            if (buffer == null || buffer.Length != length)
-                buffer = length > 0 ? new T[length] : Array.Empty<T>();
+            if (buffer == null || buffer.Length < length)
+                buffer = length > 0 ? new T[Mathf.NextPowerOfTwo(length)] : Array.Empty<T>();
         }
 
+        ResizeBuffer(ref sweepKeys, n);
+        ResizeBuffer(ref sweepOrder, n);
         ResizeBuffer(ref positionBuffer, n);
         ResizeBuffer(ref velocityBuffer, n);
         ResizeBuffer(ref stepStartPositionBuffer, n);
@@ -167,6 +177,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             ? CentralBody.state.position.ToVector3()
             : Vector3.zero;
         int nodeTargetIndex = PrepareBodyBuffers(n, burn);
+        FilterDistantDrag(n, stepDt, nodeTargetIndex);
 
         integrationTime = simulationTime;
 
@@ -188,12 +199,27 @@ internal sealed class BodyPhysicsStepper : IDisposable
             RebuildSatelliteCache();
     }
 
+    // Only skip native stage checks when the entire coast stays outside the
+    // atmosphere. Before first entry gravity bounds the unpowered acceleration.
+    private void FilterDistantDrag(int n, double duration, int burnTarget)
+    {
+        var center = CentralBody != null ? CentralBody.state.position : double3.zero;
+        const double cutoff = PhysicsConstants.EarthRadiusUnits + AtmosphericDragCutoffUnits;
+        double gravityTravel = .5 * SurfaceGravity(cutoff) * duration * duration;
+        for (int i = 0; i < n; i++)
+        {
+            if (dragCoefficientBuffer[i] <= 0 || i == burnTarget || baseThrustBuffer[i].sqrMagnitude > 0) continue;
+            var offset = positionBuffer[i] - center;
+            double r2 = math.lengthsq(offset);
+            if (r2 <= cutoff * cutoff) continue;
+            double reach = cutoff + gravityTravel + duration * math.length(velocityBuffer[i]);
+            if (r2 > reach * reach) dragCoefficientBuffer[i] = 0;
+        }
+    }
+
     // Populate one aligned buffer entry per satellite before native integration.
     private int PrepareBodyBuffers(int n, ScheduledBurn burn)
     {
-        double3 centerD = CentralBody != null ? CentralBody.state.position : double3.zero;
-        double dragCutoffRadius = (CentralBody != null ? CentralBody.radius : (float)PhysicsConstants.EarthRadiusUnits) + AtmosphericDragCutoffUnits;
-        double dragCutoffRadiusSq = dragCutoffRadius * dragCutoffRadius;
         int nodeTargetIndex = -1;
 
         for (int i = 0; i < n; i++)
@@ -248,10 +274,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             latchedParityBuffer[i] = 0;
 
             // Drag inputs
-            double3 relativeToCentral = b.state.position - centerD;
-            dragCoefficientBuffer[i] = math.lengthsq(relativeToCentral) > dragCutoffRadiusSq
-                ? 0f
-                : (float)b.dragCoefficient;
+            dragCoefficientBuffer[i] = b.EffectiveDrag;
 
             dragAreaBuffer[i] = (float)b.DragAreaSquareUnits;
         }
@@ -278,23 +301,36 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
     }
 
-    private void CheckSatelliteCollisions(BodyRuntimeCoordinator runtime, double stepDt)
+    private void CheckSweptContacts(BodyRuntimeCoordinator runtime, double stepDt, bool checkPairs, bool checkEarth)
     {
-        if (runtime == null || satellites.Count < 2)
-            return;
+        if (runtime == null) return;
+        var earth = CentralBody;
         sweptBounds.Clear();
         contacts.Clear();
         for (int i = 0; i < satellites.Count; i++)
         {
             NBody body = satellites[i];
             if (body == null || !body.isActiveAndEnabled || body.isReferenceOrbit ||
-                runtime.IsPendingRemoval(body) || !(body.radius > 0) ||
+                runtime.IsPendingRemoval(body) ||
                 !math.all(math.isfinite(stepStartPositionBuffer[i])) || !math.all(math.isfinite(positionBuffer[i])) ||
                 !math.all(math.isfinite(stepStartVelocityBuffer[i])) || !math.all(math.isfinite(velocityBuffer[i]))) continue;
             double3 p0 = stepStartPositionBuffer[i];
             double3 p1 = positionBuffer[i];
             double3 c1 = p0 + stepStartVelocityBuffer[i] * (stepDt / 3);
             double3 c2 = p1 - velocityBuffer[i] * (stepDt / 3);
+            if (checkEarth)
+            {
+                double3 center = earth.state.position;
+                double surface = earth.radius + Math.Max(0, body.radius);
+                // Transform all Bezier controls into the same spherical contact space.
+                double scale = surface > 0 ? surface / (surface - earth.radius * Wgs84.Flattening) : 1;
+                var stretch = new double3(1, scale, 1);
+                if (ContactOnCurve((p0 - center) * stretch, (c1 - center) * stretch,
+                    (c2 - center) * stretch, (p1 - center) * stretch,
+                    surface, 0, 1, out double entry))
+                    contacts.Add((i, -1, entry, default));
+            }
+            if (!checkPairs || !(body.radius > 0)) continue;
             double3 radius = new double3(body.radius);
             sweptBounds.Add(new SweptBounds(i, math.min(math.min(p0, p1), math.min(c1, c2)) - radius,
                 math.max(math.max(p0, p1), math.max(c1, c2)) + radius));
@@ -328,7 +364,13 @@ internal sealed class BodyPhysicsStepper : IDisposable
             return a != 0 ? a : x.B.CompareTo(y.B);
         });
         foreach (var contact in contacts)
-            runtime.HandleSatelliteCollision(satellites[contact.A], satellites[contact.B], contact.Position);
+        {
+            var body = satellites[contact.A];
+            if (contact.B >= 0)
+                runtime.HandleSatelliteCollision(body, satellites[contact.B], contact.Position);
+            else if (!runtime.IsPendingRemoval(body))
+                runtime.HandleCollision(body, earth);
+        }
     }
 
     private bool TrySweptContact(int a, int b, double duration, double radius,
@@ -350,7 +392,9 @@ internal sealed class BodyPhysicsStepper : IDisposable
         fraction = 0;
         double3 min = math.min(math.min(p0, p1), math.min(p2, p3));
         double3 max = math.max(math.max(p0, p1), math.max(p2, p3));
-        if (math.any(min > radius) || math.any(max < -radius))
+        // The closest point of the control box can reject an entire arc,
+        // including diagonal passes outside a large sphere.
+        if (math.lengthsq(math.clamp(double3.zero, min, max)) > radius * radius)
             return false;
         double chordDeviation = Math.Max(math.distance(p1, math.lerp(p0, p3, 1.0 / 3)),
             math.distance(p2, math.lerp(p0, p3, 2.0 / 3)));
@@ -389,8 +433,48 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return true;
     }
 
-    // Each center stays within 1/2 a t² of its unaccelerated path. Use the
-    // native drag cap (0.1 km/s²), even at the densest part of re-entry.
+    private double SurfaceGravity(double radius)
+    {
+        double r2 = radius * radius * Wgs84.AxisRatio * Wgs84.AxisRatio;
+        return gravitationalParameter / r2 * (1 + 2 * (ctx?.J2Scale ?? 0) / r2);
+    }
+
+    private double AccelerationBound(int i, int burnTarget, double gravity)
+    {
+        double thrust = baseThrustBuffer[i].magnitude;
+        if (i == burnTarget) thrust += satellites[i].EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
+        double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
+        if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0)
+            accel += 0.1 / SimulationUnits.KilometersPerUnit; // native drag cap
+        return accel;
+    }
+
+    private bool MayReachEarth(double duration, int burnTarget)
+    {
+        var earth = CentralBody;
+        var runtime = ctx?.BodyRuntimeCoordinator;
+        if (!earth || !(earth.radius > 0) || runtime == null) return false;
+        double gravity = SurfaceGravity(earth.radius);
+        double halfTimeSquared = .5 * duration * duration;
+        for (int i = 0; i < satellites.Count; i++)
+        {
+            var body = satellites[i];
+            if (!body || body.isReferenceOrbit || runtime.IsPendingRemoval(body)) continue;
+            double3 r = positionBuffer[i] - earth.state.position;
+            double distance = math.length(r);
+            double surface = earth.radius + Math.Max(0, body.radius);
+            if (distance <= surface) return true;
+            // Project onto the starting radial axis. Tangential motion cannot
+            // reduce that projection, even when both endpoints are above ground.
+            double inward = Math.Max(0, -math.dot(r, velocityBuffer[i])) / distance;
+            if (distance - surface <= inward * duration +
+                halfTimeSquared * AccelerationBound(i, burnTarget, gravity) + ContactTolerance)
+                return true;
+        }
+        return false;
+    }
+
+    // Each center stays within 1/2 a t² of its unaccelerated path.
     private bool MayContact(double duration, int burnTarget)
     {
         var runtime = ctx?.BodyRuntimeCoordinator;
@@ -398,8 +482,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             return false;
         sweptBounds.Clear();
         double earthRadius = CentralBody != null ? CentralBody.radius : PhysicsConstants.EarthRadiusUnits;
-        double gravity = gravitationalParameter / (earthRadius * earthRadius);
-        const double maxDrag = 0.1 / SimulationUnits.KilometersPerUnit;
+        double gravity = SurfaceGravity(earthRadius);
         double halfTimeSquared = 0.5 * duration * duration;
         double3 min = new double3(double.PositiveInfinity), max = new double3(double.NegativeInfinity);
         double3 frameVelocity = default;
@@ -410,10 +493,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 runtime.IsPendingRemoval(body) || !(body.radius > 0) ||
                 !math.all(math.isfinite(positionBuffer[i])) || !math.all(math.isfinite(velocityBuffer[i])))
                 continue;
-            double thrust = baseThrustBuffer[i].magnitude;
-            if (i == burnTarget) thrust += body.EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
-            double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
-            if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0) accel += maxDrag;
+            double accel = AccelerationBound(i, burnTarget, gravity);
             double reach = body.radius + ContactTolerance + halfTimeSquared * accel;
             // A common translation preserves every pair's separation and keeps convoy
             // bounds tight even when the group travels much farther than its spacing.
@@ -428,15 +508,20 @@ internal sealed class BodyPhysicsStepper : IDisposable
         // into comparing every pair when its x coordinates nearly coincide.
         double3 span = max - min;
         int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
-        if (axis == 0) sweptBounds.Sort((a, b) => a.Min.x.CompareTo(b.Min.x));
-        else if (axis == 1) sweptBounds.Sort((a, b) => a.Min.y.CompareTo(b.Min.y));
-        else sweptBounds.Sort((a, b) => a.Min.z.CompareTo(b.Min.z));
+        // Sort compact axis keys instead of repeatedly copying both 3D bounds.
         for (int i = 0; i < sweptBounds.Count; i++)
         {
-            var a = sweptBounds[i];
-            for (int j = i + 1; j < sweptBounds.Count && sweptBounds[j].Min[axis] <= a.Max[axis]; j++)
+            sweepKeys[i] = sweptBounds[i].Min[axis];
+            sweepOrder[i] = i;
+        }
+        Array.Sort(sweepKeys, sweepOrder, 0, sweptBounds.Count);
+        for (int i = 0; i < sweptBounds.Count; i++)
+        {
+            var a = sweptBounds[sweepOrder[i]];
+            double end = a.Max[axis];
+            for (int j = i + 1; j < sweptBounds.Count && sweepKeys[j] <= end; j++)
             {
-                var b = sweptBounds[j];
+                var b = sweptBounds[sweepOrder[j]];
                 if (math.any(b.Min > a.Max) || math.any(b.Max < a.Min))
                     continue;
                 // Swept boxes can overlap at different times, especially in a convoy.
@@ -506,7 +591,9 @@ internal sealed class BodyPhysicsStepper : IDisposable
         const float burnStep = BodyRuntimeCoordinator.BaseSimulationStep;
         bool powered = burn.IsValid;
         bool checkContacts = !powered || chunkDt <= burnStep || MayContact(chunkDt, nodeTargetIndex);
-        while (remaining > (powered ? 1e-6f : 0))
+        // Tiny burn tails still deliver impulse. Discarding them makes the
+        // result depend on how warp splits a command across ticks.
+        while (remaining > 0)
         {
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
             double slice = powered ? Math.Min(remaining, burnStep) : remaining;
@@ -525,9 +612,17 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 dt = Math.Max(BodyRuntimeCoordinator.BaseSimulationStep, dt * .5f);
                 contact = MayContact(dt, nodeTargetIndex);
             }
+            // Limit interpolation near the surface without forcing every orbit
+            // to run at the close-contact cadence. Always sweep the last slice.
+            bool earthContact = MayReachEarth(dt, nodeTargetIndex);
+            while (earthContact && dt > .25f)
+            {
+                dt *= .5f;
+                earthContact = MayReachEarth(dt, nodeTargetIndex);
+            }
             if (!(dt > 0))
                 break;
-            if (contact)
+            if (contact || earthContact)
             {
                 Array.Copy(positionBuffer, stepStartPositionBuffer, n);
                 Array.Copy(velocityBuffer, stepStartVelocityBuffer, n);
@@ -535,7 +630,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
             // Cancellation during this batch must invalidate its cached command.
             var command = burn.IsValid && manager != null && manager.CurrentNode == burn.SourceNode ? burn : default;
             IntegrateSlice(n, dt, command, nodeTargetIndex, center);
-            if (contact) CheckSatelliteCollisions(ctx?.BodyRuntimeCoordinator, dt);
+            if (contact || earthContact)
+                CheckSweptContacts(ctx?.BodyRuntimeCoordinator, dt, contact, earthContact);
             integrationTime += dt;
             remaining -= dt;
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
@@ -588,6 +684,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
             isThrustingBuffer[i] = thrustBuffer[i].sqrMagnitude > 1e-12f ? (byte)1 : (byte)0;
         }
 
+        // The adaptive solver respects this slice's endpoints. Older plugins
+        // still need the original fixed subdivision count.
         const float dtMax = BodyRuntimeCoordinator.BaseSimulationStep;
         int substeps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / dtMax));
 
@@ -596,7 +694,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             dragCoefficientBuffer, dragAreaBuffer, normalSignBuffer,
             isThrustingBuffer, latchedParityBuffer,
             n, gravitationalParameter, chunkDt, substeps, deltaVBuffer,
-            dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer
+            dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer, ctx?.J2Scale ?? 0
         );
 
         // Native telemetry integrates only applied thrust acceleration (world units/s).

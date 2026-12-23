@@ -58,6 +58,8 @@ internal static class ScenarioSnapshot
         var tracked = ctx.CameraTracker.CurrentBody;
         return new ScenarioData
         {
+            enableJ2=ctx.EnableJ2, disableDrag=ctx.DisableDrag,
+            utcTicks=ctx.Sky?.Utc.Ticks ?? 0, sidereal=ctx.Sky?.Sidereal == true, dynamicSun=ctx.Sky?.DynamicSun == true,
             saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=ctx.ManeuverNodeManager.CapturePlan(), name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
             simulationSeconds=clock.SimulationTimeSeconds, step=clock.simulationStep, earthRotation=Rot(earth.transform.rotation),
             paused=ctx.TimeController.Paused, warp=ctx.TimeController.RequestedScale,
@@ -71,9 +73,13 @@ internal static class ScenarioSnapshot
     internal static void Apply(ScenarioData data, SimContext ctx, SatelliteSpawner spawner)
     {
         var earth = ctx.BodyService.CentralBody;
+        ctx.EnableJ2=data.enableJ2;
+        ctx.DisableDrag=data.disableDrag;
         ctx.TutorialController.SkipTutorial();
         ctx.BodyRuntimeCoordinator.RestoreClock(data.step,data.simulationSeconds);
         earth.transform.rotation = Rot(data.earthRotation);
+        ctx.Sky?.Set(data.utcTicks == 0 ? DateTime.UtcNow : new DateTime(data.utcTicks, DateTimeKind.Utc),
+            data.utcTicks != 0 && data.sidereal, data.utcTicks != 0 && data.dynamicSun);
         var byId = new Dictionary<string,NBody>();
         var designs = data.constellations.ToDictionary(d => d.id);
         spawner.BeginBulkSpawn();
@@ -83,7 +89,7 @@ internal static class ScenarioSnapshot
             {
                 var pos = World(c.positionM) + earth.state.position;
                 var vel = World(c.velocityMps) + earth.state.velocity;
-                var b = spawner.SpawnSatellite(c.name,pos.ToVector3(),(float)c.dryKg,vel.ToVector3(),false,fuelMassKg:c.fuelKg);
+                var b = spawner.SpawnSatellite(c.name,pos.ToVector3(),c.dryKg,vel.ToVector3(),false,fuelMassKg:c.fuelKg);
                 if (!b || !b.TrySetMassesKilograms(c.dryKg,c.fuelKg) || !b.TrySetDragAreaSquareMeters(c.dragAreaM2) ||
                     !b.TryConfigurePropulsion(c.thrustN,c.ispS,c.throttle) || !b.TrySetUnlimitedPropellant(c.unlimited))
                     throw new InvalidOperationException("Unable to restore " + c.name);

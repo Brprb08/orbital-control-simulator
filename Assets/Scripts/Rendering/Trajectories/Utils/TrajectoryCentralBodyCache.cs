@@ -56,6 +56,8 @@ public sealed class TrajectoryCentralBodyCache
             Vector3 delta = b - a;
 
             Vector3 offset = a - center;
+            offset.y /= (float)Wgs84.AxisRatio;
+            delta.y /= (float)Wgs84.AxisRatio;
             float A = Vector3.Dot(delta, delta);
             if (A == 0f) continue;
             float B = 2f * Vector3.Dot(offset, delta);
@@ -91,14 +93,14 @@ public sealed class TrajectoryCentralBodyCache
 
             var clipped = new Vector3[i + 1];
             Array.Copy(points, clipped, i);
-            clipped[i] = a + tHit * delta;
+            clipped[i] = Vector3.LerpUnclamped(a, b, tHit);
             return clipped;
         }
 
         return points;
     }
 
-    public Vector3[] ClipToSingleOrbit(Vector3[] points, float fullTurnEpsilon)
+    public Vector3[] ClipToSingleOrbit(Vector3[] points, float fullTurnEpsilon, bool closeLoop = true)
     {
         if (points == null || points.Length < 3 || !IsReady)
             return points;
@@ -141,10 +143,10 @@ public sealed class TrajectoryCentralBodyCache
                 float cutRadius = Mathf.Lerp(radiusA.magnitude, radiusB.magnitude, fraction);
 
                 Vector3 cutPosition = center + cutDirection * cutRadius;
-                var output = new Vector3[i + 2];
+                var output = new Vector3[closeLoop ? i + 2 : i + 1];
                 Array.Copy(points, output, i);
                 output[i] = cutPosition;
-                output[i + 1] = points[0];
+                if (closeLoop) output[i + 1] = points[0];
                 return output;
             }
 

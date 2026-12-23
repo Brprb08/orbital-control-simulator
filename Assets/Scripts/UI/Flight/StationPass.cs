@@ -8,17 +8,14 @@ internal sealed class StationPass
     {
         internal readonly double3 Position;
         internal readonly double Elevation, Altitude;
-        internal readonly float Limit;
         internal readonly bool Linked;
 
         internal Point(CoverageAnalysis.Report report, double3 position)
         {
             Position = position;
-            double distance = math.length(position);
-            Altitude = (distance - report.Radius) * SimulationUnits.KilometersPerUnit;
-            Limit = report.Mask.Limit((float)distance, report.Radius);
-            Linked = math.dot(position, report.Station) > Limit;
-            var line = position - report.Station * report.Radius;
+            Altitude = Wgs84.Height(position, report.Radius) * SimulationUnits.KilometersPerUnit;
+            Linked = report.Mask.Linked(position, report.Station, report.Radius);
+            var line = position - Wgs84.Surface(report.Station, report.Radius);
             Elevation = math.degrees(math.asin(math.clamp(math.dot(line, report.Station) / math.length(line), -1, 1)));
         }
     }
@@ -29,11 +26,11 @@ internal sealed class StationPass
     internal readonly Point[] Samples = new Point[129];
     internal readonly double Low, High;
     private readonly CoverageAnalysis.Report report;
+    private CoastPath path;
 
     internal Point At(double seconds)
     {
-        var path = report.Paths[Member];
-        if (!KeplerPropagator.TryPropagateUniversal(path.Position, path.Velocity, report.Mu, seconds, out var r, out _))
+        if (!path.At(report.Mu, seconds, out var r))
             return default;
         double angle = math.radians(BodyPhysicsStepper.EarthRotationRate * seconds);
         double c = Math.Cos(angle), s = Math.Sin(angle);
@@ -44,6 +41,7 @@ internal sealed class StationPass
     {
         report = result;
         Member = result.Serving[index] - 1;
+        path = result.Paths[Member];
         const int step = CoverageAnalysis.StationStep;
         int first = index, last = index;
         // A handoff need not be a loss of visibility for the previous satellite.

@@ -10,6 +10,8 @@ using Object = UnityEngine.Object;
 internal sealed partial class GroundTrackMap
 {
     private readonly SimContext ctx;
+    private string ForecastModel => (ctx.EnableJ2 ? "J2 gravity" : "Point gravity") +
+        (ctx.DisableDrag ? "" : " + drag");
     private readonly RectTransform root, frame;
     private readonly Transform timePanel, timeParent;
     private readonly int timeIndex;
@@ -36,7 +38,9 @@ internal sealed partial class GroundTrackMap
     private readonly List<int> counts = new();
     private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
     private int coverage = 1;
-    private float nextRefresh;
+    private float nextRefresh, nextLive;
+    private int fleetVersion;
+    private readonly GroundTrackPlot liveLayer;
     private const string Cyan = "<color=#72E7FF>";
     public bool IsOpen => root && root.gameObject.activeSelf;
 
@@ -46,8 +50,7 @@ internal sealed partial class GroundTrackMap
         timePanel = controls;
         timeParent = controls.parent;
         timeIndex = controls.GetSiblingIndex();
-        foreach (var light in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
-            if (light.type == LightType.Directional && light.isActiveAndEnabled) { sun = light; break; }
+        sun = context.Sky?.Sun ?? SimulationSky.FindSun();
         root = Box(canvas.transform, "Ground Track", 0, 0, 0, 0);
         root.anchorMin = Vector2.zero;
         root.anchorMax = Vector2.one;
@@ -72,6 +75,8 @@ internal sealed partial class GroundTrackMap
         heatLayer = Box(map, "Visibility density", 0, 0, 1536, 768).gameObject.AddComponent<RawImage>();
         heatLayer.raycastTarget = false;
         plot = Box(map, "Tracks", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
+        liveLayer = Box(plot.rectTransform, "Live fleet", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
+        plot.AttachLiveLayer(liveLayer);
         plot.Picked = Pick;
         plot.StationClicked = SelectStation;
         for (int i = -2; i <= 2; i++)
@@ -177,6 +182,7 @@ internal sealed partial class GroundTrackMap
 
     private void FilterBodies()
     {
+        fleetVersion = ctx.BodyService.MembershipVersion;
         fleet.Clear();
         foreach (var body in ctx.BodyService.Bodies)
             if (body && body.isActiveAndEnabled && !body.isReferenceOrbit && body.CompareTag("Satellite"))
@@ -258,18 +264,17 @@ internal sealed partial class GroundTrackMap
         nextRefresh = 0;
     }
 
-    private void UpdateLinks()
+    private void UpdateLinks(bool labels = true)
     {
         clearStations.interactable = plot.Sites.Count > 0;
         int total = 0;
         for (int i = 0; i < plot.Sites.Count; i++)
         {
             Vector3 up = plot.Sites[i];
-            int count = 0;
-            for (int j = 0; j < plot.Positions.Count; j++)
-                if (Vector3.Dot(plot.Positions[j], up) > plot.Limits[j]) count++;
+            int count = plot.LinkCount(i);
             counts[i] = count;
             total += count;
+            if (!labels) continue;
             var p = GroundTrackPlot.Project(up);
             var label = stationLabels[i];
             label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(p.x, -716, 716), p.y + (p.y > 343 ? -30 : 30));
@@ -281,11 +286,40 @@ internal sealed partial class GroundTrackMap
         linkButton.text = plot.Links == 0 ? "All stations" : plot.Links == 1 ? (linkMode == 0 ? "Selected (auto)" : "Selected station") : "Hidden";
     }
 
+    private void RefreshLive(NBody central, Quaternion local)
+    {
+        plot.ResetPositions(Mask, central.radius);
+        var mask = Mask;
+
+        foreach (var body in bodies)
+        {
+            var point = local * (Vector3)(float3)(body.state.position - central.state.position);
+            plot.AddPosition(point);
+        }
+        plot.BeamLimit = mask.Beam(plot.Caps[plot.Selected].magnitude, central.radius);
+        liveLayer.SetVerticesDirty();
+    }
+
     public void Tick()
     {
-        if (Time.unscaledTime < nextRefresh) return;
-        nextRefresh = Time.unscaledTime + .1f;
+        float now = Time.unscaledTime;
         var central = ctx.BodyService.CentralBody;
+        if (now + .0005f < nextRefresh)
+        {
+            if (now + .0005f < nextLive || !central || ctx.TimeController.ActiveTimeScale <= 0) return;
+            nextLive = Mathf.Max(nextLive + 1f / 30, now + .001f);
+            // Membership can change between forecast samples. Refilter before
+            // touching any removed body or reusing its selection index.
+            if (fleetVersion == ctx.BodyService.MembershipVersion && !bodies.Exists(b => !b))
+            {
+                RefreshLive(central, Quaternion.Inverse(central.transform.rotation));
+                UpdateLinks(false);
+                return;
+            }
+        }
+        nextRefresh = nextRefresh > 0 && nextRefresh <= now + .0005f && now - nextRefresh < .05f
+            ? nextRefresh + .1f : now + .1f;
+        nextLive = nextRefresh - 2f / 30;
         if (!central) { Toggle(); return; }
         // Leave the top-right corner for the unchanged time controls.
         float scale = Mathf.Min(1f, Mathf.Min(root.rect.width / 1720, root.rect.height / 1100));
@@ -300,13 +334,7 @@ internal sealed partial class GroundTrackMap
         if (coverage == 2 && bodies.Count > GroundTrackPlot.FleetLimit) coverage = 0;
         plot.Coverage = coverage;
         plot.Selected = bodies.IndexOf(selected);
-        plot.Positions.Clear();
-        foreach (var body in bodies)
-            plot.Positions.Add(local * (Vector3)(float3)(body.state.position - central.state.position));
-        plot.Radius = central.radius;
-        plot.Limits.Clear();
-        foreach (var point in plot.Positions)
-            plot.Limits.Add(Mask.Limit(point.magnitude, central.radius));
+        RefreshLive(central, local);
         RefreshCommunications();
         heatLayer.enabled = coverage == 3;
         if (heatLayer.enabled) heatLayer.texture = plot.RefreshHeatmap();
@@ -322,28 +350,32 @@ internal sealed partial class GroundTrackMap
         double inverseAxis = 2 / math.length(position) - math.lengthsq(velocity) / mu;
         double period = inverseAxis > 0 ? 2 * Math.PI / Math.Sqrt(mu * inverseAxis * inverseAxis * inverseAxis) : 0;
         var current = plot.Positions[plot.Selected];
-        double altitude = (current.magnitude - central.radius) * SimulationUnits.KilometersPerUnit;
-        telemetry.text = $"{Cyan}SUBSATELLITE POINT</color>    {GroundTrackPlot.Coordinates(current)}\nAltitude  {altitude:N1} km     /     Speed  {math.length(velocity) * SimulationUnits.KilometersPerUnit:F2} km/s";
+        double altitude = Wgs84.Height(position) * SimulationUnits.KilometersPerUnit;
+        telemetry.text = $"{Cyan}SUBSATELLITE POINT</color>    {GroundTrackPlot.Coordinates(plot.Caps[plot.Selected])}\nWGS84 altitude  {altitude:N1} km     /     Speed  {math.length(velocity) * SimulationUnits.KilometersPerUnit:F2} km/s";
         string contact = "";
         plot.Track.Clear();
         plot.Now = 0;
         double span = Math.Min(period, 86400);
+        var path = new CoastPath(position, velocity, selected);
         bool TryPosition(double dt, out Vector3 point)
         {
             point = default;
-            if (!KeplerPropagator.TryPropagateUniversal(position, velocity, mu, dt, out var inertial, out _)
-                || math.length(inertial) <= central.radius) return false;
+            if (!path.At(mu, dt, out var inertial)
+                || Wgs84.Inside(inertial, central.radius)) return false;
             // The visual globe rotates by negative yaw, so undo that motion here.
             point = Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate * (float)dt, Vector3.up)
                 * (local * (Vector3)(float3)inertial);
             return true;
         }
-        bool visible = site.HasValue && Vector3.Dot(current, site.Value) > plot.Limits[plot.Selected];
+        bool visible = site.HasValue && plot.IsLinked(plot.ActiveSite, plot.Selected);
+        var up = site.GetValueOrDefault().ToDouble3();
+        var surface = Wgs84.Surface(up, central.radius);
         if (span > 0)
         {
             for (int i = -GroundTrackPlot.Samples; i <= GroundTrackPlot.Samples * 2; i++)
             {
                 double dt = span * i / GroundTrackPlot.Samples;
+                if (i == 0) path = new CoastPath(position, velocity, selected);
                 if (!TryPosition(dt, out var fixedPoint))
                 {
                     if (i >= 0) break;
@@ -351,9 +383,9 @@ internal sealed partial class GroundTrackMap
                     continue;
                 }
                 if (i == 0) plot.Now = plot.Track.Count;
-                plot.Track.Add(GroundTrackPlot.Project(fixedPoint));
+                plot.Track.Add(GroundTrackPlot.ProjectSatellite(fixedPoint));
                 if (site.HasValue && i > 0 && contact.Length == 0 &&
-                    (Vector3.Dot(fixedPoint, site.Value) > Mask.Limit(fixedPoint.magnitude, central.radius)) != visible)
+                    Mask.Linked(fixedPoint.ToDouble3(), up, surface) != visible)
                 {
                     // Refine the crossing of the active coverage boundary.
                     double lo = dt - span / GroundTrackPlot.Samples, hi = dt;
@@ -361,7 +393,7 @@ internal sealed partial class GroundTrackMap
                     {
                         double mid = (hi + lo) * .5;
                         if (!TryPosition(mid, out var sample)) break;
-                        if ((Vector3.Dot(sample, site.Value) > Mask.Limit(sample.magnitude, central.radius)) == visible) lo = mid;
+                        if (Mask.Linked(sample.ToDouble3(), up, surface) == visible) lo = mid;
                         else hi = mid;
                     }
                     contact = (visible ? "Loss in ~" : "Link in ~") + UIHelpers.FormatCountdown(hi);
@@ -370,21 +402,21 @@ internal sealed partial class GroundTrackMap
         }
         double secondsPerPoint = span / GroundTrackPlot.Samples;
         legend.text = plot.Track.Count == 0 ? "Bound orbit required for track projection" :
-            $"<color=#FFCD73>Selected</color>       <color=#D8A7FF>Fleet</color>       {Cyan}Solid   +{UIHelpers.FormatCountdown((plot.Track.Count - 1 - plot.Now) * secondsPerPoint)}</color>       Dashed   -{UIHelpers.FormatCountdown(plot.Now * secondsPerPoint)}       /       Two-body estimate, excludes burns and drag";
+            $"<color=#FFCD73>Selected</color>       <color=#D8A7FF>Fleet</color>       {Cyan}Solid   +{UIHelpers.FormatCountdown((plot.Track.Count - 1 - plot.Now) * secondsPerPoint)}</color>       Dashed   -{UIHelpers.FormatCountdown(plot.Now * secondsPerPoint)}       /       {ForecastModel}, excludes burns";
         if (scope == Scope.Single && plot.Track.Count > 0)
         {
-            double angle = Math.Acos(Math.Clamp(plot.Limits[plot.Selected] / (double)current.magnitude, 0, 1));
+            double angle = Math.Acos(Math.Clamp(plot.Limits[plot.Selected] / (double)plot.Caps[plot.Selected].magnitude, 0, 1));
             double reach = angle * central.radius * SimulationUnits.KilometersPerUnit;
-            legend.text = $"<color=#FFCD73>Link radius  {reach:N0} km  ({angle * Mathf.Rad2Deg:F1}\u00b0)</color>       {Cyan}Solid  /  Future</color>       Dashed  /  Past       Two-body estimate, excludes burns and drag";
+            legend.text = $"<color=#FFCD73>Link radius  {reach:N0} km  ({angle * Mathf.Rad2Deg:F1}\u00b0)</color>       {Cyan}Solid  /  Future</color>       Dashed  /  Past       {ForecastModel}, excludes burns";
         }
         if (coverage == 3)
             legend.text = "LINKS AVAILABLE      <color=#A5B4D2>0</color>       <color=#718FFF>1</color>       <color=#42BEFF>2-3</color>       <color=#37E9B8>4-5</color>       <color=#FFCB58>6-8</color>       <color=#FF7967>9+</color>         /         Beam and elevation limits applied";
         if (site.HasValue)
         {
-            var line = current - central.radius * site.Value;
+            var line = current - Wgs84.Site(site.Value, central.radius);
             float elevation = 90 - Vector3.Angle(line, site.Value);
-            string reason = visible ? "Linked" : Vector3.Dot(current, site.Value) <= central.radius
-                ? "Below horizon" : Vector3.Dot(current, site.Value) <= plot.BeamLimit ? "Outside beam" : "Below min elevation";
+            string reason = visible ? "Linked" : Vector3.Dot(line, site.Value) <= 0
+                ? "Below horizon" : !Mask.InBeam(current, line) ? "Outside beam" : "Below min elevation";
             station.text = $"<color=#79FFD2>GS{stationIds[plot.ActiveSite]:00}   /   {counts[plot.ActiveSite]} links</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
         }
         else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";

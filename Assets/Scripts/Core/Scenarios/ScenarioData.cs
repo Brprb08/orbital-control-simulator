@@ -8,6 +8,8 @@ using System.Linq;
 public sealed class ScenarioData
 {
     public int saveVersion;
+    // Absent flags in older saves preserve point gravity and enabled drag.
+    public bool enableJ2, disableDrag;
     public ScenarioPlan plan;
     public Workspace workspace;
     public sealed class Workspace
@@ -17,6 +19,9 @@ public sealed class ScenarioData
     }
     public string name, createdUtc, modifiedUtc, gameVersion, selectedId;
     public double simulationSeconds;
+    // Absolute UTC at the saved instant. Zero identifies pre-astronomy saves.
+    public long utcTicks;
+    public bool sidereal, dynamicSun;
     public int step, cameraMode;
     public bool paused;
     public float warp, distance;
@@ -62,8 +67,7 @@ public sealed class ScenarioData
         public Site[] stations = Array.Empty<Site>();
     }
 
-    internal static bool TextOK(string s, int limit) => !string.IsNullOrWhiteSpace(s) && s.Length <= limit &&
-        !s.Any(c => char.IsControl(c) || c == '<' || c == '>');
+    internal static bool TextOK(string s, int limit) => SimulationLimits.ValidText(s, limit);
     private static bool Range(double n, double max, double min = 0) => n >= min && n <= max;
     private static bool Vector(float[] v, int size, bool unit = true) =>
         v != null && v.Length == size && v.All(x => Math.Abs(x) < 1e7) &&
@@ -72,7 +76,7 @@ public sealed class ScenarioData
 
     private static bool Valid(Layout g) => g != null && TextOK(g.id, 100) && TextOK(g.name, 100) &&
         g.planes > 0 && g.slots > 0 && (long)g.planes * g.slots <= SimulationLimits.MaxSatellites &&
-        Range(g.massKg, 1e12, .00001) && Range(g.fuelKg, 1e12) && Range(g.eccentricity, .999999999) &&
+        SimulationLimits.ValidMasses(g.massKg, g.fuelKg) && Range(g.eccentricity, .999999999) &&
         Range(g.axisM * (1 - g.eccentricity), 4e8, 6378000) && g.axisM * (1 + g.eccentricity) <= 4e8 &&
         Range(g.inclinationDeg,180) && Range(Math.Abs(g.raanDeg),1e7) && Range(Math.Abs(g.spreadDeg),1e7) &&
         Range(Math.Abs(g.anomalyDeg),1e7) && Range(Math.Abs(g.perigeeDeg),1e7);
@@ -82,11 +86,11 @@ public sealed class ScenarioData
         if (c == null || !TextOK(c.id,100) || !TextOK(c.name,128)) return "invalid name or identifier";
         if (!Range(Length(c.positionM), 4.01e8, 6378100)) return "position outside simulation bounds";
         if (!Range(Length(c.velocityMps), 1e7)) return "invalid velocity";
-        if (!Range(c.dryKg,1e12,.00001) || !Range(c.fuelKg,1e12) || !Range(c.deltaVMps,1e15)) return "invalid mass, fuel or delta-v";
-        if (!Range(c.radiusM,301,1) || !Range(c.dragAreaM2,1e12) || !Range(c.dragCoefficient,1e6) ||
+        if (!SimulationLimits.ValidMasses(c.dryKg,c.fuelKg) || !Range(c.deltaVMps,1e15)) return "invalid mass, fuel or delta-v";
+        if (!Range(c.radiusM,301,1) || !Range(c.dragAreaM2,SimulationLimits.MaxDragAreaM2) || !Range(c.dragCoefficient,1e6) ||
             !Range(c.density,1e16)) return "invalid size or drag";
-        if (!Range(c.thrustN,NBody.MaxThrustNewtons) || !Range(c.ispS,1e10,.0001) ||
-            !Range(c.throttle,1e6) || !Range(c.thrustN*c.throttle,NBody.MaxThrustNewtons)) return "invalid engine";
+        if (!Range(c.thrustN,NBody.MaxThrustNewtons) || !Range(c.ispS,SimulationLimits.MaxIspSeconds,SimulationLimits.MinIspSeconds) ||
+            !Range(c.throttle,SimulationLimits.MaxThrustScale) || !Range(c.thrustN*c.throttle,NBody.MaxThrustNewtons)) return "invalid engine";
         if (!Vector(c.rotation,4) || !Vector(c.direction,3,false) || !Range(c.pointing,8) ||
             !Range(c.slew,1e6) || !Range(c.roll,1)) return "invalid attitude";
         return null;
@@ -97,7 +101,9 @@ public sealed class ScenarioData
     {
         if (saveVersion == 1) { plan=null; saveVersion=2; }
         if (saveVersion != 2) throw new InvalidDataException($"Unsupported scenario version {saveVersion}.");
-        if (!TextOK(name,80) || !Range(simulationSeconds,1e13) || step < 0 || !Range(warp,250,.0001) ||
+        if (utcTicks < 0 || utcTicks > DateTime.MaxValue.Ticks)
+            throw new InvalidDataException("Invalid simulation UTC.");
+        if (!TextOK(name,80) || !Range(simulationSeconds,1e13) || step < 0 || !Range(warp,TimeController.MaxWarp,.0001) ||
             !Vector(earthRotation,4) || !Range(cameraMode,2) || !Vector(pivotRotation,4) ||
             !Vector(cameraRotation,4) || !Vector(cameraPosition,3,false) || !Range(distance,1e7,.001))
             throw new InvalidDataException("Invalid scenario header, clock or camera.");

@@ -21,6 +21,7 @@ public class PlacementUIController
 
     private PlacementMode placementMode = PlacementMode.Manual;
     private bool wasFree;
+    internal bool IsConstellation => placementMode == PlacementMode.Constellation;
 
     public PlacementUIController(UIReferences.Placement refs, ObjectPlacementManager objectPlacementManager)
     {
@@ -64,6 +65,11 @@ public class PlacementUIController
 
     private void RefreshButtonLabel()
     {
+        var randomLabel = refs.randomSatelliteButton != null
+            ? refs.randomSatelliteButton.GetComponentInChildren<TMP_Text>(true) : null;
+        if (randomLabel)
+            randomLabel.text = IsConstellation ? "Place Random Constellation" : "Place Random Satellite";
+
         TMP_Text txt = refs.placementModeButton != null
             ? refs.placementModeButton.GetComponentInChildren<TMP_Text>()
             : null;
@@ -72,8 +78,8 @@ public class PlacementUIController
 
         txt.text = placementMode switch
         {
-            PlacementMode.Manual => "Cartesian\n<size=85%><color=#A7D9F4>Next  TLE</color></size>",
-            PlacementMode.TLE => "TLE\n<size=85%><color=#A7D9F4>Next  Kepler</color></size>",
+            PlacementMode.Manual => "Cartesian\n<size=85%><color=#A7D9F4>Next  TLE / GP</color></size>",
+            PlacementMode.TLE => "TLE / GP\n<size=85%><color=#A7D9F4>Next  Kepler</color></size>",
             PlacementMode.Kepler => "Kepler\n<size=85%><color=#A7D9F4>Next  Constellation</color></size>",
             PlacementMode.Constellation => "Constellation\n<size=85%><color=#A7D9F4>Next  Cartesian</color></size>",
             _ => txt.text

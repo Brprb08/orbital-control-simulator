@@ -12,7 +12,7 @@ public static class OrbitalCalculations
     private const double MinimumRadiusUnits = 1.0;
     private const double MinimumSpeedUnits = 1e-12;
     private const double MinimumAngularMomentum = 1e-12;
-    private const double SmallEccentricity = 5e-6;
+    internal const double SmallEccentricity = 5e-6;
     private const double CircularEccentricity = 1e-6;
     private const double TwoPi = 2.0 * Math.PI;
 
@@ -361,6 +361,18 @@ public static class OrbitalCalculations
             periapsisDirection.y * (relativePosition.y / radiusMagnitude) +
             periapsisDirection.z * (relativePosition.z / radiusMagnitude)
         );
+    }
+
+    // First-order secular approximation evaluated at the current osculating elements.
+    internal static bool TryJ2NodeRate(OrbitalParameters orbit, out double degreesPerDay)
+    {
+        degreesPerDay = 0;
+        double p = orbit.semiMajorAxis * (1.0 - (double)orbit.eccentricity * orbit.eccentricity);
+        if (!orbit.isValid || !(p > 0) || !(orbit.orbitalPeriod > 0) ||
+            orbit.inclination < .001f || orbit.inclination > 179.999f) return false;
+        degreesPerDay = -PhysicsConstants.EarthJ2Scale / (p * p) * (360.0 * 86400 / orbit.orbitalPeriod)
+            * Math.Cos(orbit.inclination * Math.PI / 180);
+        return double.IsFinite(degreesPerDay);
     }
 
     public static OrbitalParameters TryParams(NBody body, BodyService svc)

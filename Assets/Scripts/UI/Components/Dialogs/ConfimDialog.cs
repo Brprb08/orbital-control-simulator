@@ -28,11 +28,14 @@ public class ConfirmDialog : MonoBehaviour
     private void Confirm()
     {
         panel.SetActive(false);
-        onConfirm?.Invoke();
+        var action = onConfirm;
+        onConfirm = null;
+        action?.Invoke();
     }
 
     private void Cancel()
     {
+        onConfirm = null;
         panel.SetActive(false);
     }
 }

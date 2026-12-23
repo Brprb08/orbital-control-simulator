@@ -12,9 +12,9 @@ public partial class ManeuverNodeManager
         var orbit = central == null ? default : OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, body.state.position, body.state.velocity);
         ResolveOrbitSamples(orbit, 0f, out int steps, out float dt);
-        if (central != null && trajectoryRenderer.ShowingKeplerOrbit)
+        if (central != null && (trajectoryRenderer.ShowingKeplerOrbit || body.J2Scale != 0))
         {
-            var points = SampleKeplerOrbit(body.state.position, body.state.velocity,
+            var points = SampleOrbit(new CoastPath(body.state.position, body.state.velocity, body),
                 PhysicsConstants.GDouble * central.TotalMassKilograms, steps, dt);
             if (points != null)
             {
@@ -26,8 +26,8 @@ public partial class ManeuverNodeManager
         body.ComputePredictionForNodes(steps, dt, onComplete);
     }
 
-    private static bool RequiresDragCoast(NBody body) =>
-        body != null && body.dragCoefficient > 0f && body.DragAreaSquareUnits > 0;
+    private static bool RequiresNumericalCoast(NBody body) =>
+        body != null && (body.J2Scale != 0 || (body.EffectiveDrag > 0f && body.DragAreaSquareUnits > 0));
 
     private void RequestPostBurnNodeSnapshot(
         ManeuverNode precedingNode,
@@ -48,32 +48,16 @@ public partial class ManeuverNodeManager
             central.TotalMassKilograms, central.state.position, startPos, startVel);
         // Only open or invalid trajectories need a fixed prediction window.
         ResolveOrbitSamples(orbit, 12000f, out int steps, out float dt);
-        if (RequiresDragCoast(precedingNode.targetBody))
-        {
-            var body = precedingNode.targetBody;
-            var work = new TrajectoryMatchedPredictionWorkItem(startPos, startVel,
-                precedingNode.predictedPostBurnMassKg, body.dragCoefficient,
-                (float)body.DragAreaSquareUnits, mu, steps, dt, steps + 1);
-            var prediction = TrajectoryMatchedPredictor.Predict(work);
-            var coastPoints = new List<Vector3>(prediction.Points.Length + 1) { startPos.ToVector3() };
-            coastPoints.AddRange(prediction.Points);
-            onComplete?.Invoke(coastPoints, precedingNode.predictedBurnEndTime, prediction.SampleDeltaTime);
-            return;
-        }
-
-        onComplete?.Invoke(SampleKeplerOrbit(startPos, startVel, mu, steps, dt),
-            precedingNode.predictedBurnEndTime, dt);
+        var path = new CoastPath(startPos, startVel, precedingNode.targetBody, precedingNode.predictedPostBurnMassKg);
+        onComplete?.Invoke(SampleOrbit(path, mu, steps, dt), precedingNode.predictedBurnEndTime, dt);
     }
 
-    private static List<Vector3> SampleKeplerOrbit(double3 startPos, double3 startVel, double mu,
-        int steps, float dt)
+    private static List<Vector3> SampleOrbit(CoastPath path, double mu, int steps, float dt)
     {
         var points = new List<Vector3>(steps + 1);
         for (int i = 0; i <= steps; i++)
         {
-            if (!KeplerPropagator.TryPropagateUniversal(startPos, startVel, mu,
-                i * (double)dt, out double3 position, out _))
-                return null;
+            if (!path.At(mu, i * (double)dt, out var position)) return null;
             points.Add(position.ToVector3());
         }
         return points;

@@ -62,7 +62,7 @@ public class CameraInfoUIController : MonoBehaviour
         if (velocityText != null)
             velocityText.text = $"Velocity:<pos=49%><color=#F1F8FF>{body.velocity.magnitude * SimulationUnits.MetersPerUnit:F2} m/s</color>";
         if (altitudeText != null)
-            altitudeText.text = $"Altitude:<pos=49%><color=#F1F8FF>{(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km</color>";
+            altitudeText.text = $"Altitude: <size=75%>WGS84</size><pos=49%><color=#F1F8FF>{(float)body.altitude * SimulationUnits.KilometersPerUnit:F3} km</color>";
         if (trackingObjectNameText != null)
         {
             trackingObjectNameText.richText = false;

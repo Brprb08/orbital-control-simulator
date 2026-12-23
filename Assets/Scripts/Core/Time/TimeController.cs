@@ -19,7 +19,8 @@ public class TimeController : MonoBehaviour
     private BodyRuntimeCoordinator bodyRuntimeCoordinator;
     private BodyService bodyService;
     private TimeUI timeUI;
-    private float satelliteMaxTimeScale = 250f;
+    public const float MaxWarp = 2500f;
+    private float satelliteMaxTimeScale = MaxWarp;
     private bool temporaryMaxTimeScaleActive;
     private float temporaryMaxTimeScale = float.PositiveInfinity;
     private float temporaryTimeScaleRestoreValue = 1f;
@@ -69,12 +70,11 @@ public class TimeController : MonoBehaviour
 
     public static float MaxTimeScaleForSatelliteCount(int satelliteCount)
     {
-        // One 20 ms base step per warp unit. Keep coasting batches at or
-        // below 75,000 body-substeps to leave time for rendering and UI.
-        if (satelliteCount <= 250) return 250f;
-        if (satelliteCount <= 500) return 150f;
-        if (satelliteCount <= 750) return 100f;
-        return 75f;
+        // Dense fleets spend more time subdividing potential close approaches.
+        if (satelliteCount <= 100) return MaxWarp;
+        if (satelliteCount <= 250) return 2000f;
+        if (satelliteCount <= 500) return 1000f;
+        return 500f;
     }
 
     private void OnBodyMembershipChanged()

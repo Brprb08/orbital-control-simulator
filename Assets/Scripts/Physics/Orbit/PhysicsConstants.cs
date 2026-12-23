@@ -11,6 +11,9 @@ public static class PhysicsConstants
     public const double GDouble = 6.67430e-23;
     public const float G = (float)GDouble;
     public const double EarthMuMeters = 3.986004418e14;
+    // Unnormalized degree-two zonal coefficient. The equatorial radius is in world units.
+    public const double EarthJ2 = 1.08262668e-3;
+    public const double EarthJ2Scale = 1.5 * EarthJ2 * EarthRadiusUnits * EarthRadiusUnits;
     public const double EarthRadiusMeters = 6378137.0;
     public const double EarthRadiusUnits = EarthRadiusMeters / SimulationUnits.MetersPerUnit;
 

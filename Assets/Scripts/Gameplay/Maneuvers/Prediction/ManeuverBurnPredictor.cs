@@ -30,7 +30,7 @@ internal sealed class ManeuverBurnPredictor
 
     internal Prediction Predict(
         ManeuverNode node, NBody central, double currentTime,
-        double burnStartTime, double burnDuration, bool useExactPreview, bool useAnalyticCoast)
+        double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast)
     {
         var body = node.targetBody;
         const float scheduleDt = BodyRuntimeCoordinator.BaseSimulationStep;
@@ -64,7 +64,7 @@ internal sealed class ManeuverBurnPredictor
         fuelMassBuffer[0] = node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms;
         specificImpulseBuffer[0] = body.SpecificImpulseSeconds;
         finiteFuelBuffer[0] = (byte)(body.UnlimitedPropellant ? 0 : 1);
-        dragCoefficientBuffer[0] = useExactPreview ? body.dragCoefficient : 0f;
+        dragCoefficientBuffer[0] = useExactPreview ? body.EffectiveDrag : 0f;
         dragAreaBuffer[0] = useExactPreview ? (float)body.DragAreaSquareUnits : 0f;
         latchedParityBuffer[0] = 0;
         double propulsiveDeltaVWorld = 0.0;
@@ -80,7 +80,7 @@ internal sealed class ManeuverBurnPredictor
             normalSignBuffer[0] = normalSign;
             isThrustingBuffer[0] = (byte)(thrustWorld.sqrMagnitude > 0f ? 1 : 0);
 
-            // Subdivide coast/burn segments at the same maximum step as live flight.
+            // Preserve the live fixed-step fallback for editors with the older DLL.
             const float dtMax = BodyRuntimeCoordinator.BaseSimulationStep;
             float totalDt = (float)segmentDt;
             int substeps = Mathf.Max(1, Mathf.CeilToInt(totalDt / dtMax));
@@ -100,7 +100,7 @@ internal sealed class ManeuverBurnPredictor
                 totalDt,
                 substeps,
                 deltaVBuffer,
-                dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer
+                dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer, body.J2Scale
             );
             massBuffer[0] = dryMassBuffer[0] + fuelMassBuffer[0];
             propulsiveDeltaVWorld += deltaVBuffer[0];
@@ -111,30 +111,14 @@ internal sealed class ManeuverBurnPredictor
 
         if (useExactPreview)
         {
-            // Long coasts use Kepler propagation; failed propagation falls back to native integration.
             double coastSeconds = System.Math.Max(0, burnStartTime - currentTime);
-            if (useAnalyticCoast)
+            if (useProjectedCoast && new CoastPath(position, velocity, body, massBuffer[0])
+                .At(mu, coastSeconds, out var p, out var v))
             {
-                if (KeplerPropagator.TryPropagateUniversal(
-                        position,
-                        velocity,
-                        mu,
-                        coastSeconds,
-                        out double3 propagatedPos,
-                        out double3 propagatedVel))
-                {
-                    position = propagatedPos;
-                    velocity = propagatedVel;
-                }
-                else
-                {
-                    IntegrateOneSegment(coastSeconds, Vector3.zero, 0);
-                }
+                position = p;
+                velocity = v;
             }
-            else
-            {
-                IntegrateOneSegment(coastSeconds, Vector3.zero, 0);
-            }
+            else IntegrateOneSegment(coastSeconds, Vector3.zero, 0);
         }
 
         double3 startPosition = position, startVelocity = velocity;
@@ -148,11 +132,12 @@ internal sealed class ManeuverBurnPredictor
 
         double remainingBurn = burnDuration;
         // Recompute orbital burn direction each step as the spacecraft moves.
-        while (remainingBurn > 1e-6f)
+        while (remainingBurn > 0)
         {
             Vector3 burnPosition = new Vector3((float)position.x, (float)position.y, (float)position.z);
             Vector3 burnVelocity = new Vector3((float)velocity.x, (float)velocity.y, (float)velocity.z);
             float burnChunkDt = (float)System.Math.Min(scheduleDt, remainingBurn);
+            if (!(burnChunkDt > 0)) break;
 
             if (ManeuverBurnMath.TryBuildBurnCommand(
                     node.burnType,

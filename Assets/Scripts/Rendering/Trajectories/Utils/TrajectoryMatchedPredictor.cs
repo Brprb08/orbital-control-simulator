@@ -12,6 +12,7 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
     public float DragCoefficient { get; }
     public float CrossSectionArea { get; }
     public double Mu { get; }
+    public double J2Scale { get; }
     public int Steps { get; }
     public float DeltaTime { get; }
     public int MaxOutputPoints { get; }
@@ -25,7 +26,7 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
         double mu,
         int steps,
         float deltaTime,
-        int maxOutputPoints)
+        int maxOutputPoints, double j2Scale = 0)
     {
         StartPosition = startPosition;
         StartVelocity = startVelocity;
@@ -33,6 +34,7 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
         DragCoefficient = dragCoefficient;
         CrossSectionArea = crossSectionArea;
         Mu = mu;
+        J2Scale = j2Scale;
         Steps = Mathf.Max(1, steps);
         DeltaTime = Mathf.Max(1e-5f, deltaTime);
         MaxOutputPoints = Mathf.Max(2, maxOutputPoints);
@@ -126,11 +128,10 @@ public static class TrajectoryMatchedPredictor
             targetSeconds > MaxEncounterHorizonSeconds ||
             !ValidEncounterBody(a) ||
             !ValidEncounterBody(b) ||
-            a.Mu != b.Mu)
+            a.Mu != b.Mu || a.J2Scale != b.J2Scale)
             return false;
 
-        // Never allow the search-specific coast step to be more accurate
-        // than the normal native step, or absurdly large.
+        // Older plugins need a bounded fixed step for search and validation.
         float coastStepDt = math.clamp(
             maxCoastStepDt,
             MaxNativeStepDt,
@@ -172,7 +173,7 @@ public static class TrajectoryMatchedPredictor
             {
                 if (!math.all(math.isfinite(p[i])) ||
                     !math.all(math.isfinite(v[i])) ||
-                    math.length(p[i]) <= PhysicsConstants.EarthRadiusUnits)
+                    Wgs84.Inside(p[i]))
                     return false;
             }
 
@@ -227,7 +228,7 @@ public static class TrajectoryMatchedPredictor
                 // A vector burn has a fixed world-space command. Batch its
                 // native substeps instead of marshaling the same command 50
                 // times per simulated second. Orbital directions still refresh
-                // every 0.02 s, and all native integration steps stay <= 0.02 s.
+                // every 0.02 s. Adaptive steps cannot cross command boundaries.
                 double remaining = step;
 
                 while (remaining > 1e-10)
@@ -280,7 +281,7 @@ public static class TrajectoryMatchedPredictor
                         dry,
                         fuel,
                         isp,
-                        finite);
+                        finite, a.J2Scale);
 
                     masses[0] =
                         dry[0] + fuel[0];
@@ -290,8 +291,8 @@ public static class TrajectoryMatchedPredictor
             }
             else
             {
-                // Coast:
-                // this is where we're allowed to reduce search accuracy.
+                // Legacy plugins use the requested subdivision count. The adaptive
+                // solver chooses its own steps inside the same encounter interval.
                 thrust[0] = Vector3.zero;
                 signs[0] = 0;
                 burning[0] = 0;
@@ -301,7 +302,7 @@ public static class TrajectoryMatchedPredictor
                     (int)Math.Ceiling(
                         step / coastStepDt));
 
-                NativePhysics.BatchTwoBodyIntegrateMuEx(
+                NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(
                     p,
                     v,
                     masses,
@@ -314,7 +315,7 @@ public static class TrajectoryMatchedPredictor
                     2,
                     a.Mu,
                     (float)step,
-                    substeps);
+                    substeps, null, null, null, null, null, a.J2Scale);
             }
 
             time += step;
@@ -481,7 +482,7 @@ public static class TrajectoryMatchedPredictor
                 return new EncounterTimeline("Invalid or overlapping maneuver sequence.");
         }
         if (!double.IsFinite(horizonSeconds) || horizonSeconds < 60 || horizonSeconds > MaxEncounterHorizonSeconds ||
-            !ValidEncounterBody(a) || !ValidEncounterBody(b) || a.Mu != b.Mu)
+            !ValidEncounterBody(a) || !ValidEncounterBody(b) || a.Mu != b.Mu || a.J2Scale != b.J2Scale)
             return new EncounterTimeline("Invalid prediction state or window.");
         if (burn.Enabled && (!double.IsFinite(burn.Start) || !double.IsFinite(burn.Duration) || burn.Duration <= 0 ||
             !float.IsFinite(burn.Thrust) || burn.Thrust < 0 || !double.IsFinite(burn.DryMass) || burn.DryMass <= 0 ||
@@ -530,23 +531,23 @@ public static class TrajectoryMatchedPredictor
                         Vector3.zero, burn.Thrust, ref velocityCache, ref normalCache, out thrust[0], out signs[0]);
                     burning[0] = thrust[0].sqrMagnitude > 0 ? (byte)1 : (byte)0;
                     NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(positions, velocities, masses, thrust, cd, areas,
-                        signs, burning, parity, 2, a.Mu, dt, 1, deltaV, dry, fuel, isp, finite);
+                        signs, burning, parity, 2, a.Mu, dt, 1, deltaV, dry, fuel, isp, finite, a.J2Scale);
                     masses[0] = dry[0] + fuel[0];
                     remaining -= dt;
                 }
                 return;
             }
             thrust[0] = Vector3.zero; signs[0] = 0; burning[0] = 0;
-            NativePhysics.BatchTwoBodyIntegrateMuEx(positions, velocities, masses, thrust, cd, areas,
+            NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(positions, velocities, masses, thrust, cd, areas,
                 signs, burning, parity, 2, a.Mu, (float)seconds,
-                Math.Max(1, (int)Math.Ceiling(seconds / coastStep)));
+                Math.Max(1, (int)Math.Ceiling(seconds / coastStep)), null, null, null, null, null, a.J2Scale);
         }
 
         bool AboveSurface(double3[] positions, double3[] velocities)
         {
             for (int i = 0; i < 2; i++)
                 if (!math.all(math.isfinite(positions[i])) || !math.all(math.isfinite(velocities[i])) ||
-                    math.length(positions[i]) <= PhysicsConstants.EarthRadiusUnits)
+                    Wgs84.Inside(positions[i]))
                     return false;
             return true;
         }
@@ -662,12 +663,12 @@ public static class TrajectoryMatchedPredictor
             body.state.position,
             body.state.velocity,
             body.state.mass,
-            body.dragCoefficient,
+            body.EffectiveDrag,
             (float)body.DragAreaSquareUnits,
             muUnity,
             request.Steps,
             request.DeltaTime,
-            request.MaxOutputPoints
+            request.MaxOutputPoints, body.J2Scale
         );
         return true;
     }
@@ -682,7 +683,9 @@ public static class TrajectoryMatchedPredictor
         // Equal intervals keep the last timestamp accurate for non-divisible horizons.
         int outputCount = Mathf.Min(workItem.Steps, workItem.MaxOutputPoints);
         float chunkDt = (float)((double)workItem.Steps * workItem.DeltaTime / outputCount);
-        int substeps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / MaxNativeStepDt));
+        int fineSteps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / MaxNativeStepDt));
+        bool adaptive = workItem.DragCoefficient > 0 && workItem.CrossSectionArea > 0 && chunkDt <= 60f;
+        double nextStep = 10;
 
         double3[] positions = { workItem.StartPosition };
         double3[] velocities = { workItem.StartVelocity };
@@ -698,22 +701,27 @@ public static class TrajectoryMatchedPredictor
         for (int i = 0; i < outputCount; i++)
         {
             cancellation.ThrowIfCancellationRequested();
-
-            NativePhysics.BatchTwoBodyIntegrateMuEx(
-                positions,
-                velocities,
-                masses,
-                thrusts,
-                dragCoeffs,
-                areas,
-                normalSigns,
-                isThrusting,
-                latchedParity,
-                1,
-                workItem.Mu,
-                chunkDt,
-                substeps
-            );
+            if (adaptive)
+            {
+                try
+                {
+                    nextStep = NativePhysics.PreviewDragCoast(ref positions[0], ref velocities[0],
+                        workItem.Mu, chunkDt, workItem.Mass, workItem.DragCoefficient,
+                        workItem.CrossSectionArea, workItem.J2Scale, nextStep);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    // An open Unity editor can retain the previous plugin until restart.
+                    adaptive = false;
+                }
+            }
+            if (!adaptive || nextStep <= 0)
+            {
+                NativePhysics.BatchTwoBodyIntegrateMuEx(positions, velocities, masses, thrusts,
+                    dragCoeffs, areas, normalSigns, isThrusting, latchedParity, 1, workItem.Mu,
+                    chunkDt, fineSteps, workItem.J2Scale);
+                nextStep = 1;
+            }
             cancellation.ThrowIfCancellationRequested();
 
             result[i] = new Vector3(

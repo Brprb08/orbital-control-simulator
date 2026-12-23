@@ -16,15 +16,12 @@ static class FrameUtils
     /// <returns>Converted position vector in Unity space.</returns>
     public static Vector3 EciToUnity(Vector3d rEci_m, double metersPerUnit)
     {
-        double uPerM = 1.0 / Math.Max(1e-9, metersPerUnit);
-
-        // Axis remapping: Unity.Y = ECI.Z, Unity.Z = ECI.Y
-        return new Vector3(
-            (float)(rEci_m.x * uPerM),
-            (float)(rEci_m.z * uPerM),
-            (float)(rEci_m.y * uPerM)
-        );
+        return EciToSimulation(rEci_m, metersPerUnit).ToVector3();
     }
+
+    // Preserve double precision when inserting a propagated TEME state.
+    internal static Unity.Mathematics.double3 EciToSimulation(Vector3d value, double metersPerUnit) =>
+        new Unity.Mathematics.double3(value.x, value.z, value.y) * (1.0 / Math.Max(1e-9, metersPerUnit));
 
     /// <summary>
     /// Converts an ECI velocity vector (in meters per second) to Unity world space coordinates.

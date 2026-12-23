@@ -1,8 +1,14 @@
 using System;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("EditModeTesting")]
+
 public class SimContext
 {
+    internal bool EnableJ2 { get; set; }
+    internal bool DisableDrag { get; set; }
+    internal double J2Scale => EnableJ2 && !IsMission ? PhysicsConstants.EarthJ2Scale : 0;
     internal ScenarioMenu Scenarios { get; set; }
+    internal SimulationSky Sky { get; set; }
     public bool IsMission { get; internal set; }
     public bool IsMissionReview { get; internal set; }
     public BodyService BodyService { get; set; }

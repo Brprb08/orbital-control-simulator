@@ -23,6 +23,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
 
     [Header("Tracking State (read-only)")]
     [SerializeField] private List<NBody> _bodies = new();
+    private readonly HashSet<NBody> knownBodies = new();
     [Tooltip("Index used when cycling through satellites; clamped as needed.")]
     [SerializeField] private int _currentIndex;
 
@@ -111,6 +112,8 @@ public class CameraController : MonoBehaviour, ICameraTracker
     public void RefreshBodiesList()
     {
         _bodies = _bodyService?.GetSatellites()?.ToList() ?? new List<NBody>();
+        knownBodies.Clear();
+        knownBodies.UnionWith(_bodies);
 
         if (_state.CurrentBody != null)
         {
@@ -351,7 +354,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     {
         if (body == null) return;
         if (!body.CompareTag(SatelliteTag)) return;
-        if (_bodies.Contains(body)) return;
+        if (!knownBodies.Add(body)) return;
 
         _bodies.Add(body);
 
@@ -363,6 +366,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     {
         if (body == null) return;
 
+        knownBodies.Remove(body);
         _bodies.Remove(body);
 
         if (_state.CurrentBody == body)

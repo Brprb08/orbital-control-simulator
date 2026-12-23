@@ -28,7 +28,8 @@ internal sealed class OrbitEdit
         Earth = ctx.BodyService.CentralBody;
         Group = group;
         Mu = PhysicsConstants.GDouble * Earth.TotalMassKilograms * Unit * Unit * Unit;
-        RadiusKm = Earth.radius * Unit / 1000;
+        // Orbital element inputs reference the equatorial radius at every latitude.
+        RadiusKm = PhysicsConstants.EarthRadiusMeters / SimulationUnits.MetersPerKilometer;
         if (group == null) Members.Add(target);
         else foreach (var plane in group.Planes) Members.AddRange(plane.Members);
     }
@@ -125,8 +126,11 @@ internal sealed class OrbitEdit
         return focus;
     }
 
-    private NBody Reform()
+    // The forecast and commit must reuse the same spacecraft in each slot.
+    internal NBody[] AssignSlots(out List<NBody> spare)
     {
+        spare = new List<NBody>(Members);
+        if (Group == null) return new[] { Target };
         var slots = new Dictionary<(int, int), NBody>();
         foreach (var body in Members)
         {
@@ -134,7 +138,6 @@ internal sealed class OrbitEdit
             slots.Add((meta.planeIndex, meta.slotIndex), body);
         }
         var assigned = new NBody[Draft.Count];
-        var spare = new List<NBody>(Members);
         foreach (var item in Draft)
             if (slots.TryGetValue((item.PlaneIndex, item.SlotIndex), out var same))
             {
@@ -142,6 +145,20 @@ internal sealed class OrbitEdit
                 spare.Remove(same);
             }
 
+        for (int i = 0; i < assigned.Length && spare.Count > 0; i++)
+        {
+            if (assigned[i]) continue;
+            var reuse = spare.Contains(ctx.CameraTracker.CurrentBody) ? ctx.CameraTracker.CurrentBody :
+                spare.Contains(Target) ? Target : spare[0];
+            assigned[i] = reuse;
+            spare.Remove(reuse);
+        }
+        return assigned;
+    }
+
+    private NBody Reform()
+    {
+        var assigned = AssignSlots(out var spare);
         // Reuse displaced members before creating anything, even at the fleet limit.
         var spawner = ctx.ObjectPlacementManager.OrbitSpawner;
         spawner.BeginBulkSpawn();
@@ -151,15 +168,8 @@ internal sealed class OrbitEdit
             {
                 int i = item.MemberIndex - 1;
                 var spawn = item.Spawn;
-                if (!assigned[i] && spare.Count > 0)
-                {
-                    var reuse = spare.Contains(ctx.CameraTracker.CurrentBody) ? ctx.CameraTracker.CurrentBody :
-                        spare.Contains(Target) ? Target : spare[0];
-                    assigned[i] = reuse;
-                    spare.Remove(reuse);
-                }
                 if (!assigned[i])
-                    assigned[i] = spawner.SpawnSatellite(spawn.Name, spawn.Position, (float)spawn.Mass,
+                    assigned[i] = spawner.SpawnSatellite(spawn.Name, spawn.Position, spawn.Mass,
                         spawn.Velocity, false, fuelMassKg: spawn.FuelMassKg);
                 var body = assigned[i];
                 body.name = spawn.Name;

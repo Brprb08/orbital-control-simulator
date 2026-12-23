@@ -41,7 +41,6 @@ public sealed class TrajectoryPreviewModule
     private const int LONG_PREVIEW_MAX_STEPS = 100000;
 
     private const float BASE_DT = 7f;
-    private const float NEAR_CIRCULAR_UNITS_THRESHOLD = 0.5f;
     private const int ANALYTIC_ORBIT_SAMPLES = 768;
 
     private readonly Vector3[] apogeeLinePoints = new Vector3[2];
@@ -185,7 +184,7 @@ public sealed class TrajectoryPreviewModule
                 line.UpdateLine(clipped, smoothClosedLoop && singleOrbit);
                 previewDirty = false;
             },
-            coalesceKey: "ManeuverPreview");
+            coalesceKey: "ManeuverPreview", j2Scale: (float)ctx.J2Scale);
     }
 
     /// <summary>
@@ -323,7 +322,7 @@ public sealed class TrajectoryPreviewModule
                     var clipped = clipper(points);
                     line.UpdateLine(clipped);
                 },
-                coalesceKey: "ManeuverPreview");
+                coalesceKey: "ManeuverPreview", j2Scale: (float)ctx.J2Scale);
 
             yield return new WaitForSecondsRealtime(tick);
         }
@@ -355,7 +354,8 @@ public sealed class TrajectoryPreviewModule
         bool hasPerigee = orbit.perigeeRadius > 0f;
         bool hasApogee = orbit.apogeeRadius > 0f;
         bool nearCircular = hasApogee &&
-            Mathf.Abs(orbit.apogeeRadius - orbit.perigeeRadius) < NEAR_CIRCULAR_UNITS_THRESHOLD;
+            (orbit.eccentricity <= OrbitalCalculations.SmallEccentricity ||
+             Mathf.Abs(orbit.apogeeRadius - orbit.perigeeRadius) < TrajectoryRenderer.NearCircularUnitsThreshold);
 
         DrawApsides(
             center + orbit.apogeePosition,

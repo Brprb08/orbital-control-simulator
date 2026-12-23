@@ -7,6 +7,30 @@ using System;
 public class BodyService : MonoBehaviour, IBodyService
 {
     private readonly List<NBody> _bodies = new();
+    private readonly HashSet<NBody> registered = new();
+    private readonly List<NBody> predictionSources = new();
+    private int sourceFrame = -1;
+    internal int MembershipVersion { get; private set; }
+
+    // A bulk spawn runs Start for the entire fleet in one frame. Scan names once,
+    // preserving the existing per-body snapshot and central-body ordering.
+    internal List<NBody> PredictionSourcesFor(NBody owner)
+    {
+        if (sourceFrame != Time.frameCount)
+        {
+            predictionSources.Clear();
+            foreach (var body in _bodies)
+            {
+                if (!body) continue;
+                if (body.isCentralBody) predictionSources.Insert(0, body);
+                else if (body.name == "Moon") predictionSources.Add(body);
+            }
+            sourceFrame = Time.frameCount;
+        }
+        var result = new List<NBody>(predictionSources);
+        result.Remove(owner);
+        return result;
+    }
     public IReadOnlyList<NBody> Bodies => _bodies;
     public NBody CentralBody => _central;
     public int SatelliteCount { get; private set; }
@@ -42,7 +66,8 @@ public class BodyService : MonoBehaviour, IBodyService
 
     private void FixedUpdate()
     {
-        if (DrivePhysics)
+        // Unity may still dispatch queued ticks when warp drops just before a pause.
+        if (DrivePhysics && (ctx?.TimeController == null || ctx.TimeController.ActiveTimeScale > 0))
         {
             float stepDt = ctx?.TimeController != null
                 ? ctx.TimeController.SimulationStepSeconds
@@ -55,7 +80,7 @@ public class BodyService : MonoBehaviour, IBodyService
 
     public void Register(NBody body)
     {
-        if (!body || _bodies.Contains(body)) return;
+        if (!body || registered.Contains(body)) return;
         if (ctx == null) { Debug.LogError("[BodyService] ctx is NULL at Register!"); return; }
         bool satellite = CountsTowardLimit(body);
         if (satellite && RemainingSatelliteSlots == 0)
@@ -68,6 +93,9 @@ public class BodyService : MonoBehaviour, IBodyService
         SatelliteSizing.ApplyVisualScale(body);
 
         _bodies.Add(body);
+        registered.Add(body);
+        MembershipVersion++;
+        sourceFrame = -1;
         if (satellite) SatelliteCount++;
         if (body.isCentralBody) { _central = body; }
 
@@ -94,6 +122,9 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body) return;
         if (!_bodies.Remove(body)) return;
+        registered.Remove(body);
+        MembershipVersion++;
+        sourceFrame = -1;
         if (CountsTowardLimit(body)) SatelliteCount--;
 
         if (body == _central) { _central = null; }

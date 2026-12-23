@@ -139,7 +139,7 @@ public static class TrajectoryPredictionPlanner
             effectiveDeltaTime,
             epoch,
             refreshInterval,
-            useMatchedBackend,
+            useMatchedBackend || body.J2Scale != 0,
             useMatchedBackend ? TrajectoryPredictionBackend.NativeMatched : TrajectoryPredictionBackend.GpuGravity,
             ResolveMaxOutputPoints(useMatchedBackend, isFinalPass: false)
         );
@@ -193,7 +193,7 @@ public static class TrajectoryPredictionPlanner
             effectiveDeltaTime,
             epoch,
             refreshInterval,
-            useMatchedBackend,
+            useMatchedBackend || body.J2Scale != 0,
             useMatchedBackend ? TrajectoryPredictionBackend.NativeMatched : TrajectoryPredictionBackend.GpuGravity,
             ResolveMaxOutputPoints(useMatchedBackend, isFinalPass: true)
         );
@@ -303,7 +303,7 @@ public static class TrajectoryPredictionPlanner
         if (body == null || centralBody == null || !orbitalParameters.isValid)
             return false;
 
-        if (!(body.dragCoefficient > 0f))
+        if (!(body.EffectiveDrag > 0f))
             return false;
 
         float periapsisAltitudeKm = (orbitalParameters.perigeeRadius - centralBody.radius) * SimulationUnits.KilometersPerUnit;

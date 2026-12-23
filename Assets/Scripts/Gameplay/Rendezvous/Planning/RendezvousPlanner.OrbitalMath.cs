@@ -145,6 +145,15 @@ public static partial class RendezvousPlanner
         return math.all(math.isfinite(departureVelocity)) && math.all(math.isfinite(arrivalVelocity));
     }
 
+    // Radius alone proves clearance above the equatorial bounding sphere.
+    // Within it, measure clearance along the local WGS84 normal.
+    internal static double ClearanceDeficit(double3 position)
+    {
+        const double bound = PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits;
+        return math.lengthsq(position) >= bound * bound ? 0 :
+            Math.Max(0, MinimumTransferAltitudeUnits - Wgs84.Height(position));
+    }
+
     private static double TransferArcPenalty(
         double3 startPosition,
         double3 transferVelocity,
@@ -157,14 +166,14 @@ public static partial class RendezvousPlanner
         // the same percentage means thousands of kilometers of pointless overshoot.
         double overshootFactor = endpointMaximum > 2000 ? 1.08 : 10.0;
         double maximumAllowed = endpointMaximum * overshootFactor + 10;
-        double minimumAllowed = PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits; // 20 km safety floor.
+
         for (int i = 1; i < 32; i++)
         {
             if (!KeplerPropagator.TryPropagateUniversal(startPosition, transferVelocity, mu, flightTime * i / 32.0, out var position, out _))
                 return 1000;
             double radius = math.length(position);
-            if (radius < minimumAllowed)
-                return 1000 + minimumAllowed - radius;
+            double deficit = ClearanceDeficit(position);
+            if (deficit > 0) return 1000 + deficit;
             if (radius > maximumAllowed)
                 return Math.Max(0, radius / maximumAllowed - 1);
         }
@@ -183,7 +192,7 @@ public static partial class RendezvousPlanner
             targetMaximum = Math.Max(targetMaximum, math.length(sample.B));
             if (i == 0)
                 controlledInitial = math.length(sample.A);
-            if (math.length(sample.A) < PhysicsConstants.EarthRadiusUnits + MinimumTransferAltitudeUnits)
+            if (ClearanceDeficit(sample.A) > 0)
                 return false;
         }
 

@@ -162,7 +162,7 @@ public class ManeuverPreviewController : MonoBehaviour
         bool useExactPreview = node.hasPredictionSeed || !interactionActive && !useSampledBurnStart;
         var prediction = burnPredictor.Predict(
             node, central, currentTime, burnStartTime, burnDuration,
-            useExactPreview, coastMode == PreviewCoastMode.Analytic);
+            useExactPreview, coastMode == PreviewCoastMode.Projected);
         Vector3 posAfterBurn = prediction.Position.ToVector3();
         Vector3 velAfterBurn = prediction.Velocity.ToVector3();
 
@@ -268,7 +268,7 @@ public class ManeuverPreviewController : MonoBehaviour
     private enum PreviewCoastMode
     {
         ExactNative,
-        Analytic,
+        Projected,
         Sampled
     }
 
@@ -282,10 +282,7 @@ public class ManeuverPreviewController : MonoBehaviour
         if (node == null)
             return PreviewCoastMode.ExactNative;
 
-        if (node.hasPredictionSeed)
-            return node.targetBody != null && node.targetBody.dragCoefficient > 0f &&
-                node.targetBody.DragAreaSquareUnits > 0
-                ? PreviewCoastMode.ExactNative : PreviewCoastMode.Analytic;
+        if (node.hasPredictionSeed) return PreviewCoastMode.Projected;
 
         float tolerance = Mathf.Max(0.001f, scheduleDt * 0.5f);
         if (resolvedBurnTime > node.burnTime + tolerance)
@@ -304,7 +301,7 @@ public class ManeuverPreviewController : MonoBehaviour
 
         double coastSeconds = System.Math.Max(0, scheduledStartTime - currentTime);
         return coastSeconds <= maxFinalizedAnalyticCoastSeconds
-            ? PreviewCoastMode.Analytic
+            ? PreviewCoastMode.Projected
             : PreviewCoastMode.Sampled;
     }
 

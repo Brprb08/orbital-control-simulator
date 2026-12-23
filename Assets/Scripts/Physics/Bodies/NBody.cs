@@ -58,8 +58,9 @@ public class NBody : MonoBehaviour
     [HideInInspector]
     public float atmosphericDensity0 = 1.225e9f;
 
+    internal const float DefaultDragCoefficient = 2.2f;
     [Tooltip("Dimensionless drag coefficient")]
-    public float dragCoefficient = 2.2f;
+    public float dragCoefficient = DefaultDragCoefficient;
 
     [SerializeField, Min(0f), InspectorName("Drag Area Override (m²)")]
     [Tooltip("Effective projected drag area, independent of radius. 0 = automatic: 2 m² at 500 kg dry mass, scaled by (dry mass / 500)^(2/3). Set before Play; fuel consumption does not change area.")]
@@ -82,7 +83,8 @@ public class NBody : MonoBehaviour
     public bool TrySetDragAreaSquareMeters(float areaOrZeroForAutomatic)
     {
         if (isCentralBody || !CanEditFlightConfiguration ||
-            !float.IsFinite(areaOrZeroForAutomatic) || areaOrZeroForAutomatic < 0f)
+            !float.IsFinite(areaOrZeroForAutomatic) || areaOrZeroForAutomatic < 0f ||
+            areaOrZeroForAutomatic > SimulationLimits.MaxDragAreaM2)
             return false;
         if (dragAreaSquareMeters == areaOrZeroForAutomatic)
             return true;
@@ -122,6 +124,8 @@ public class NBody : MonoBehaviour
     public double DeliveredDeltaVMetersPerSecond => cumulativeDeltaVUsed * SimulationUnits.MetersPerKilometer;
     public event Action<NBody> FlightConfigurationChanged;
 
+    internal double J2Scale => _ctx?.J2Scale ?? 0;
+    internal float EffectiveDrag => _ctx?.DisableDrag == true && !_ctx.IsMission ? 0 : dragCoefficient;
     internal bool MissionEngineLocked => _ctx?.IsMission == true;
     public bool CanEditFlightConfiguration
     {
@@ -186,8 +190,9 @@ public class NBody : MonoBehaviour
     {
         if (isCentralBody || !CanEditFlightConfiguration ||
             !float.IsFinite(thrustNewtons) || thrustNewtons < 0f || thrustNewtons > MaxThrustNewtons ||
-            !float.IsFinite(ispSeconds) || ispSeconds <= 0f ||
-            !float.IsFinite(scale) || scale < 0f || thrustNewtons * scale > MaxThrustNewtons)
+            !float.IsFinite(ispSeconds) || ispSeconds < SimulationLimits.MinIspSeconds ||
+            ispSeconds > SimulationLimits.MaxIspSeconds || !float.IsFinite(scale) ||
+            scale < 0f || scale > SimulationLimits.MaxThrustScale || thrustNewtons * scale > MaxThrustNewtons)
             return false;
         bool changed = engineThrustNewtons != thrustNewtons || specificImpulseSeconds != ispSeconds || thrustScale != scale;
         engineThrustNewtons = thrustNewtons;
@@ -199,7 +204,6 @@ public class NBody : MonoBehaviour
     }
 
     [Header("Constants")]
-    private const double EarthRadiusUnits = PhysicsConstants.EarthRadiusUnits;
 
     [Header("Flags")]
     public bool isReferenceOrbit = false;
@@ -261,7 +265,6 @@ public class NBody : MonoBehaviour
             Debug.Log($"[NBODY]: {gameObject.name} is the central body and will not move.");
         }
 
-        Debug.Log($"[NBODY]: {gameObject.name} Start Pos: {transform.position}, Vel: {velocity}");
 
         // A restored state already has full double precision. The transform is only a render proxy.
         if (!RestoredState) state = new OrbitalState(
@@ -277,20 +280,7 @@ public class NBody : MonoBehaviour
         _attitudeController = GetComponent<AttitudeController>();
 
         // Build the list of attractors used by GPU prediction.
-        var allBodies = _bodyService != null ? _bodyService.Bodies : null;
-        _relevantBodies = new List<NBody>();
-        if (allBodies != null)
-        {
-            for (int i = 0; i < allBodies.Count; i++)
-            {
-                var body = allBodies[i];
-                if (body == null || body == this)
-                    continue;
-
-                if (body.isCentralBody || body.name == "Moon")
-                    _relevantBodies.Add(body);
-            }
-        }
+        _relevantBodies = _bodyService != null ? _bodyService.PredictionSourcesFor(this) : new List<NBody>();
     }
 
     /// <summary>
@@ -448,7 +438,7 @@ public class NBody : MonoBehaviour
             otherBodyMasses: otherMasses,
             dt: deltaTime,
             steps: steps,
-            coalesceKey: coalesceKey,
+            coalesceKey: coalesceKey, j2Scale: (float)J2Scale,
             onComplete: positionsArray =>
             {
                 if (positionsArray == null)
@@ -470,14 +460,14 @@ public class NBody : MonoBehaviour
     }
 
     /// <summary>
-    /// Altitude above the central body's mean radius (sim units).
+    /// Altitude above the WGS84 ellipsoid (sim units).
     /// </summary>
     public double altitude
     {
         get
         {
-            double rUnits = math.length(state.position);
-            return rUnits - EarthRadiusUnits;
+            var earth = _bodyService?.CentralBody;
+            return Wgs84.Height(earth == null ? state.position : state.position - earth.state.position);
         }
     }
 

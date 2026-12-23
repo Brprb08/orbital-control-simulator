@@ -91,10 +91,12 @@ public class CameraMovement : MonoBehaviour
     internal bool RotatedThisFrame { get; private set; }
     internal bool ZoomedThisFrame { get; private set; }
 
+    private void OnDisable() => isRightMouseHeld = false;
+
     void Update()
     {
         RotatedThisFrame = ZoomedThisFrame = false;
-        if (simulation?.UIRoot?.GroundTrackOpen == true)
+        if (simulation?.UIRoot?.GroundTrackOpen == true || simulation?.UIRoot?.FlightPickerOpen == true)
         {
             isRightMouseHeld = false;
             return;
@@ -111,7 +113,7 @@ public class CameraMovement : MonoBehaviour
                 isRightMouseHeld = true;
             }
 
-            if (Input.GetMouseButtonUp(1))
+            if (!Input.GetMouseButton(1))
             {
                 isRightMouseHeld = false;
             }
@@ -317,11 +319,9 @@ public class CameraMovement : MonoBehaviour
     /// </summary>
     void HandleZoom()
     {
-        if (NodeDragHandle.ConsumedWheel || UIHelpers.IsPointerOverTMPDropdown())
-            return;
-
         float scroll = Input.GetAxis("Mouse ScrollWheel");
-        if (Mathf.Abs(scroll) <= 0.01f) return;
+        if (Mathf.Abs(scroll) <= 0.01f || NodeDragHandle.ConsumedWheel ||
+            UIHelpers.IsPointerOverTMPDropdown()) return;
         ZoomedThisFrame = true;
 
         NBody zoomBody = inEarthFocus ? earthFocusBody : focusBody;

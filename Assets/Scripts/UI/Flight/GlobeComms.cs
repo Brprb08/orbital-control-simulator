@@ -20,7 +20,6 @@ public sealed class GlobeComms : MonoBehaviour
     private Camera view;
     private Mesh mesh, cone;
     private Material beamTint, groupTint, rimTint;
-    private readonly float[] limits = new float[SimulationLimits.MaxSatellites];
     private Material stationMaterial, linkMaterial;
     private const int LinkLimit = 256;
     private readonly List<Vector3> vertices = new(4 * (LinkLimit + 64 * 5));
@@ -119,8 +118,6 @@ public sealed class GlobeComms : MonoBehaviour
         if (display == Display.Links)
         {
             int count = CollectEndpoints(origin);
-            for (int j = 0; j < count; j++)
-                limits[j] = map.Mask.Limit(endpoints[j].magnitude, radius);
 
             // Give the selected station priority. If the network is too dense,
             // show only that station rather than dropping arbitrary other sites.
@@ -131,11 +128,13 @@ public sealed class GlobeComms : MonoBehaviour
             {
                 int i = (focus + k) % sites;
                 var normal = normals[i];
-                var start = normal * radius;
+                var stationUp = normal.ToDouble3();
+                var surface = Wgs84.Surface(stationUp, radius);
+                var start = surface.ToVector3();
                 for (int j = 0; j < count; j++)
                 {
                     var end = endpoints[j];
-                    if (Vector3.Dot(normal, end) <= limits[j]) continue;
+                    if (!map.Mask.Linked(end.ToDouble3(), stationUp, surface)) continue;
                     if (vertices.Count >= 4 * LinkLimit) { dense = true; break; }
                     var side = Vector3.Cross(end - start, eye - start).normalized * pixel;
                     float a = Vector3.Dot(start - eye, forward);
@@ -159,8 +158,8 @@ public sealed class GlobeComms : MonoBehaviour
         for (int i = 0; i < sites; i++)
         {
             var normal = normals[i];
-            if (Vector3.Dot(normal, eye) <= radius) continue;
-            var center = normal * radius;
+            var center = Wgs84.Site(normal, radius);
+            if (Vector3.Dot(normal, eye - center) <= 0) continue;
             float depth = Vector3.Dot(center - eye, forward);
             if (depth <= view.nearClipPlane) continue;
             float size = depth * pixel * (i == map.FocusStation ? 14 : 10);
@@ -211,6 +210,8 @@ public sealed class GlobeComms : MonoBehaviour
     {
         if (!body || !body.isActiveAndEnabled || body.isCentralBody || body.isReferenceOrbit) return;
         var offset = body.RenderPosition - origin;
+        offset.y /= (float)Wgs84.AxisRatio;
+        var globe = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(1, (float)Wgs84.AxisRatio, 1));
         float distance = offset.magnitude;
         if (distance <= radius) return;
         if (!cone)
@@ -244,7 +245,7 @@ public sealed class GlobeComms : MonoBehaviour
         var axis = offset / distance;
         float c = map.Mask.Beam(distance, radius) / distance;
         float width = radius * Mathf.Sqrt(Mathf.Max(0, 1 - c * c));
-        var matrix = Matrix4x4.TRS(body.RenderPosition, Quaternion.LookRotation(-axis),
+        var matrix = globe * Matrix4x4.TRS(offset, Quaternion.LookRotation(-axis),
             new Vector3(width, width, distance - radius * c));
         Graphics.DrawMesh(cone, matrix, secondary ? groupTint : beamTint, 0, view, 0, null, ShadowCastingMode.Off, false);
         c = map.Mask.Limit(distance, radius) / distance;
@@ -254,7 +255,7 @@ public sealed class GlobeComms : MonoBehaviour
         float outer = radius * c;
         float inner = Mathf.Sqrt(radius * radius - .97f * .97f * width * width);
         float lift = Mathf.Min(radius * .002f, (distance - radius) * .1f);
-        matrix = Matrix4x4.TRS(origin + axis * (inner + lift), Quaternion.LookRotation(-axis),
+        matrix = globe * Matrix4x4.TRS(axis * (inner + lift), Quaternion.LookRotation(-axis),
             new Vector3(width, width, inner - outer));
         Graphics.DrawMesh(cone, matrix, rimTint, 0, view, 1, null, ShadowCastingMode.Off, false);
     }

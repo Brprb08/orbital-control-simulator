@@ -51,7 +51,7 @@ public partial class ManeuverNodeManager
         var startPosition = precedingNode?.predictedPostBurnPosition ?? body.state.position;
         var startVelocity = precedingNode?.predictedPostBurnVelocity ?? body.state.velocity;
         bool analytic = precedingNode == null ? trajectoryRenderer.ShowingKeplerOrbit
-            : !RequiresDragCoast(body);
+            : !RequiresNumericalCoast(body);
         int requestGeneration = ++nodeSnapshotGeneration;
         System.Action<List<Vector3>, double, float> onSnapshot = (traj, startTime, usedDt) =>
         {

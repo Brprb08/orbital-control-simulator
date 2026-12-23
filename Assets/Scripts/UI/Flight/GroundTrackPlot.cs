@@ -14,10 +14,73 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal readonly List<Vector2> OriginalTrack = new();
     internal int Selected, Now, Coverage;
     internal float Radius, BeamLimit;
+    internal CoverageMask Mask;
+    internal readonly List<Vector3> Caps = new();
+
+    internal void ResetPositions(CoverageMask mask, float radius)
+    {
+        foreach (var row in linkRows) row.Samples = -1;
+        Mask = mask;
+        Radius = radius;
+        Positions.Clear();
+        Caps.Clear();
+        Limits.Clear();
+    }
+
+    internal void AddPosition(Vector3 position)
+    {
+        Positions.Add(position);
+        var cap = Wgs84.CoverageVector(position.ToDouble3(), Radius).ToVector3();
+        Caps.Add(cap);
+        Limits.Add(Mask.Limit(cap.magnitude, Radius));
+    }
     internal bool ShowBeam;
     internal readonly List<float> Limits = new();
     internal Vector3 Sun;
     internal readonly List<Vector3> Sites = new();
+
+    // One row per station. Counts, map lines and analysis share one snapshot.
+    private sealed class LinkRow
+    {
+        internal Vector3 Up;
+        internal float Radius;
+        internal Unity.Mathematics.double3 Surface;
+        internal bool[] Visible = Array.Empty<bool>();
+        internal int Count;
+        internal int Samples = -1;
+    }
+
+    private readonly List<LinkRow> linkRows = new();
+
+    private LinkRow LinksAt(int index)
+    {
+        while (linkRows.Count <= index) linkRows.Add(new LinkRow());
+        var row = linkRows[index];
+        var up = Sites[index];
+        if (!row.Up.Equals(up) || row.Radius != Radius)
+        {
+            row.Up = up;
+            row.Radius = Radius;
+            row.Surface = Wgs84.Surface(up.ToDouble3(), Radius);
+            row.Samples = -1;
+        }
+        if (row.Samples == Positions.Count) return row;
+        if (row.Visible.Length < Positions.Count)
+            row.Visible = new bool[Mathf.NextPowerOfTwo(Positions.Count)];
+        var normal = up.ToDouble3();
+        row.Count = 0;
+        for (int j = 0; j < Positions.Count; j++)
+        {
+            bool visible = Mask.Linked(Positions[j].ToDouble3(), normal, row.Surface);
+            row.Visible[j] = visible;
+            if (visible) row.Count++;
+        }
+        row.Samples = Positions.Count;
+        return row;
+    }
+
+    internal int LinkCount(int station) => LinksAt(station).Count;
+    internal bool IsLinked(int station, int satellite) => LinksAt(station).Visible[satellite];
     internal int ActiveSite = -1;
     internal int Links;
     internal Action<int, bool> StationClicked;
@@ -34,9 +97,14 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     private static readonly Color32 Ink = new(2, 12, 29, 245);
 
     // HighPolyEarth UVs place Greenwich on local -X and 90 E on -Z.
-    internal static Vector2 Project(Vector3 p) => new(
-        Mathf.Atan2(-p.z, -p.x) * (Width / (2 * Mathf.PI)),
-        Mathf.Atan2(p.y, Mathf.Sqrt(p.x * p.x + p.z * p.z)) * (Height / Mathf.PI));
+    internal static Vector2 ProjectSatellite(Vector3 p) => Project(Wgs84.Normal(p.ToDouble3()).ToVector3());
+
+    internal static Vector2 Project(Vector3 p)
+    {
+        return new Vector2(
+            Mathf.Atan2(-p.z, -p.x) * (Width / (2 * Mathf.PI)),
+            Mathf.Atan2(p.y, Mathf.Sqrt(p.x * p.x + p.z * p.z)) * (Height / Mathf.PI));
+    }
 
     private static Vector3 Direction(Vector2 point)
     {
@@ -65,7 +133,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         float limit = 16 * 16;
         for (int i = 0; i < Positions.Count; i++)
         {
-            var delta = Project(Positions[i]) - p;
+            var delta = Project(Caps[i]) - p;
             if (delta.sqrMagnitude >= limit) continue;
             limit = delta.sqrMagnitude;
             closest = i;
@@ -81,7 +149,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         float sin = Mathf.Sin(lat), cos = Mathf.Max(0, Mathf.Cos(lat));
         for (int i = 0; i < Positions.Count; i++)
         {
-            float threshold = Limits[i] - Positions[i].y * sin;
+            float threshold = Limits[i] - Caps[i].y * sin;
             float scale = horizontal[i] * cos;
             if (threshold >= scale) continue;
             if (threshold < -scale || scale < 1e-6f)
@@ -110,7 +178,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         }
         longitudes.Clear();
         horizontal.Clear();
-        foreach (var pos in Positions)
+        foreach (var pos in Caps)
         {
             // Pixel centers, not grid intersections.
             longitudes.Add((Project(pos).x / Width + .5f) * Columns - .5f);
@@ -157,31 +225,60 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
                 bool active = i == ActiveSite;
                 if (active != (pass == 1) || (!active && Links == 1)) continue;
                 var start = Project(Sites[i]);
+                var visible = LinksAt(i).Visible;
                 for (int j = 0; j < Positions.Count; j++)
                 {
-                    if (Vector3.Dot(Positions[j], Sites[i]) <= Limits[j]) continue;
+                    if (!visible[j]) continue;
                     bool tracked = j == Selected;
                     var tint = tracked ? Gold : new Color32(137, 255, 211, active ? (byte)245 : (byte)155);
                     float width = tracked ? 4 : active ? 2.8f : 2;
-                    var end = Project(Positions[j]);
+                    var end = Project(Caps[j]);
                     Segment(mesh, start, end, width + 2, new Color32(1, 15, 32, 165));
                     Segment(mesh, start, end, width, tint);
                 }
             }
     }
 
+    private GroundTrackPlot liveLayer, source;
+    private const int columns = 96, rows = 48;
+    private static readonly Vector3[] twilightDirections = BuildTwilightDirections();
+
+    private static Vector3[] BuildTwilightDirections()
+    {
+        var directions = new Vector3[(columns + 1) * (rows + 1)];
+        for (int y = 0; y <= rows; y++)
+            for (int x = 0; x <= columns; x++)
+                directions[y * (columns + 1) + x] = Direction(GridPoint(x, y));
+        return directions;
+    }
+
+    private static Vector2 GridPoint(int x, int y) =>
+        new(Width * (x / (float)columns - .5f), Height * (y / (float)rows - .5f));
+
+    internal void AttachLiveLayer(GroundTrackPlot layer)
+    {
+        liveLayer = layer;
+        layer.source = this;
+        layer.raycastTarget = false;
+    }
+
     protected override void OnPopulateMesh(VertexHelper mesh)
     {
         mesh.Clear();
+        if (source)
+        {
+            source.DrawLive(mesh);
+            return;
+        }
         if (Positions.Count == 0) return;
         // Soft twilight band, sampled in Earth-fixed space.
-        const int columns = 96, rows = 48;
+        bool lit = Sun != Vector3.zero;
         for (int y = 0; y <= rows; y++)
         {
             for (int x = 0; x <= columns; x++)
             {
-                var p = new Vector2(Width * (x / (float)columns - .5f), Height * (y / (float)rows - .5f));
-                float night = Sun == Vector3.zero ? 0 : Mathf.Clamp01(.5f - Vector3.Dot(Sun, Direction(p)) * 5);
+                var p = GridPoint(x, y);
+                float night = lit ? Mathf.Clamp01(.5f - Vector3.Dot(Sun, twilightDirections[mesh.currentVertCount]) * 5) : 0;
                 var tint = new Color32(2, 14, 36, (byte)(40 + (Coverage == 3 ? 44 : 155) * night));
                 int n = mesh.currentVertCount;
                 mesh.AddVert(p, tint, Vector2.zero);
@@ -195,22 +292,6 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         for (int y = -384; y <= 384; y += 128)
             Line(mesh, new Vector2(-768,y), new Vector2(768,y), y == 0 ? 2 : 1, new Color32(176, 221, 247, 72));
 
-        if (Coverage == 2 && Positions.Count <= FleetLimit)
-        {
-            // Stay below Unity's UI mesh limit even for a 1000-satellite fleet.
-            int count = Mathf.Max(1, Positions.Count - 1);
-            int resolution = Mathf.Min(64, 7700 / count);
-            for (int i = 0; i < Positions.Count; i++)
-                if (i != Selected) Footprint(mesh, Positions[i], Limits[i], resolution, new Color32(195, 147, 255, 98), 1.5f);
-        }
-        if (Coverage == 1 || Coverage == 2)
-        {
-            if (ShowBeam && BeamLimit < Limits[Selected])
-                Footprint(mesh, Positions[Selected], BeamLimit, 144, new Color32(93, 221, 255, 220), 2, true);
-            Footprint(mesh, Positions[Selected], Limits[Selected], 144, new Color32(255, 211, 109, 230), 2);
-        }
-
-        DrawLinks(mesh);
         for (int i = 1; i < OriginalTrack.Count; i += 2)
             Segment(mesh, OriginalTrack[i-1], OriginalTrack[i], 3, new Color32(255, 203, 128, 190));
         for (int i = 1; i < Track.Count; i++)
@@ -230,10 +311,33 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             Line(mesh, p - t * 7 + side, tip, 4, Aqua);
             Line(mesh, p - t * 7 - side, tip, 4, Aqua);
         }
+        // Orbit editor previews still use a single graphic.
+        if (!liveLayer) DrawLive(mesh);
+    }
+
+    private void DrawLive(VertexHelper mesh)
+    {
+        if (Positions.Count == 0) return;
+        if (Coverage == 2 && Positions.Count <= FleetLimit)
+        {
+            // Stay below Unity's UI mesh limit even for a 1000-satellite fleet.
+            int count = Mathf.Max(1, Positions.Count - 1);
+            int resolution = Mathf.Min(64, 7700 / count);
+            for (int i = 0; i < Positions.Count; i++)
+                if (i != Selected) Footprint(mesh, Caps[i], Limits[i], resolution, new Color32(195, 147, 255, 98), 1.5f);
+        }
+        if (Coverage == 1 || Coverage == 2)
+        {
+            if (ShowBeam && BeamLimit < Limits[Selected])
+                Footprint(mesh, Caps[Selected], BeamLimit, 144, new Color32(93, 221, 255, 220), 2, true);
+            Footprint(mesh, Caps[Selected], Limits[Selected], 144, new Color32(255, 211, 109, 230), 2);
+        }
+
+        DrawLinks(mesh);
         for (int i = 0; i < Positions.Count; i++)
         {
             if (i == Selected) continue;
-            var point = Project(Positions[i]);
+            var point = Project(Caps[i]);
             Diamond(mesh, point, 8, Ink);
             Diamond(mesh, point, 5, new Color32(220, 169, 255, 255));
         }
@@ -246,7 +350,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             Line(mesh, p - Vector2.right * 10, p + Vector2.right * 10, 4, mint);
             Line(mesh, p - Vector2.up * 10, p + Vector2.up * 10, 4, mint);
         }
-        var center = Project(Positions[Selected]);
+        var center = Project(Caps[Selected]);
         Diamond(mesh, center, 19, Ink);
         Diamond(mesh, center, 15, Gold);
         Diamond(mesh, center, 8, Ink);

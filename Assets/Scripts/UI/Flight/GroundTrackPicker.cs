@@ -66,9 +66,12 @@ internal sealed partial class GroundTrackMap
             options[i] = Button("Option " + i, 0, 0, 430, () =>
             {
                 bool onMap = IsOpen;
-                var select = choices[matches[page * options.Length + row]].choose;
+                int index = matches[page * options.Length + row];
+                var select = choices[index].choose;
+                var source = DropdownCurrent ? dropdown : null;
                 ClosePicker();
-                select();
+                if (source) source.value = index;
+                else select?.Invoke();
                 nextRefresh = 0;
                 if (onMap)
                 {
@@ -88,6 +91,8 @@ internal sealed partial class GroundTrackMap
 
     private void ClosePicker()
     {
+        dropdown = null;
+        firstOption = null;
         pickerBlock.gameObject.SetActive(false);
         pickerBlock.SetParent(frame, false);
         pickerBlock.localScale = Vector3.one;
@@ -98,18 +103,49 @@ internal sealed partial class GroundTrackMap
 
     internal bool FlightPickerOpen => !IsOpen && pickerBlock.gameObject.activeSelf;
 
-    internal void FindMember()
+    private TMP_Dropdown dropdown;
+    private TMP_Dropdown.OptionData firstOption;
+
+    // Both controllers replace the option objects on rebuild. Reject a stale
+    // list even when a replacement fleet has exactly the same names and size.
+    private bool DropdownCurrent => dropdown && dropdown.isActiveAndEnabled &&
+        dropdown.IsInteractable() && dropdown.options.Count == choices.Count &&
+        ReferenceEquals(firstOption, dropdown.options[0]);
+
+    internal void CheckDropdown()
     {
-        var constellation = GroupOf(ctx.CameraTracker.CurrentBody);
-        if (ctx.ThrustController.IsThrusting) return;
+        if (firstOption != null && (!DropdownCurrent || Input.GetKeyDown(KeyCode.Escape))) ClosePicker();
+    }
+
+    internal void OpenDropdown(TMP_Dropdown source, string title)
+    {
+        if (IsOpen || Editing || source.options.Count == 0) return;
+        PrepareFlightPicker();
+        pickerHeader.text = title;
+        dropdown = source;
+        firstOption = source.options[0];
+        for (int i = 0; i < source.options.Count; i++)
+            choices.Add((source.options[i].text, null));
+        OpenPicker(0);
+    }
+
+    private void PrepareFlightPicker()
+    {
         CloseFlightCommunications();
         pickerBlock.SetParent(root.parent, false);
         var canvas = (RectTransform)root.parent;
         pickerBlock.localScale = Vector3.one * Mathf.Min(canvas.rect.width / 1720, canvas.rect.height / 1040);
         pickerBlock.SetAsLastSibling();
         menu = MapMenu.Satellite;
-        pickerHeader.text = "Find satellite";
         choices.Clear();
+    }
+
+    internal void FindMember()
+    {
+        var constellation = GroupOf(ctx.CameraTracker.CurrentBody);
+        if (ctx.ThrustController.IsThrusting) return;
+        PrepareFlightPicker();
+        pickerHeader.text = "Find satellite";
         void Add(NBody body)
         {
             if (!body || !body.isActiveAndEnabled || body.isReferenceOrbit || !body.CompareTag("Satellite")) return;

@@ -6,6 +6,75 @@ using UnityEngine;
 
 public class PhysicsBatchTests
 {
+    [TestCase(200, 0, false, 0)]
+    [TestCase(300, 0, true, 0)]
+    [TestCase(400, 0, true, 1)]
+    [TestCase(120, -0.03, true, 0)]
+    [TestCase(600, 0, true, 2)]
+    public void AdaptiveFlightMatchesFixedReference(int altitude, double inward, bool j2, int burn)
+    {
+        const double mu = 398.6004418;
+        double scale = j2 ? PhysicsConstants.EarthJ2Scale : 0;
+        double radius = PhysicsConstants.EarthRadiusUnits + altitude / 10.0;
+        var p = new[] { new double3(radius, 0, 0) };
+        var v = new[] { new double3(inward, 0, Math.Sqrt(mu / radius)) };
+        var referenceP = (double3[])p.Clone();
+        var referenceV = (double3[])v.Clone();
+        var dry = new[] { 500d };
+        var fuel = new[] { burn == 1 ? 1d : 100d };
+        var tank = (double[])fuel.Clone();
+        var mass = new[] { dry[0] + fuel[0] };
+        var thrust = new[] { burn == 0 ? Vector3.zero : burn == 1 ? Vector3.forward : Vector3.up };
+        var cd = new[] { 2.2f };
+        var area = new[] { 2e-8f };
+        var sign = new sbyte[] { (sbyte)(burn == 2 ? 1 : 0) };
+        var active = new byte[] { (byte)(burn == 0 ? 0 : 1) };
+        var latch = new sbyte[1];
+        var isp = new[] { 300d };
+        var finite = new byte[] { 1 };
+        var dv = new double[1];
+        var referenceDv = new double[1];
+        double worst = 0;
+        int ticks = altitude == 120 ? 70 : burn == 0 ? 1200 : 12;
+        for (int i = 0; i < ticks; ++i)
+        {
+            NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(p, v, mass, thrust, cd, area, sign,
+                active, latch, 1, mu, 5f, 250, dv, dry, fuel, isp, finite, scale);
+            NativePhysics.IntegrateEarthFixed(referenceP, referenceV, mass, thrust, cd, area, sign,
+                active, latch, 1, mu, 5f, 250, referenceDv, dry, tank, isp, finite, scale);
+            worst = Math.Max(worst, math.distance(p[0], referenceP[0]) * SimulationUnits.MetersPerUnit);
+            Assert.AreEqual(tank[0], fuel[0], 1e-8);
+            Assert.AreEqual(referenceDv[0], dv[0], 1e-10);
+            Assert.Less(math.distance(v[0], referenceV[0]) * SimulationUnits.MetersPerUnit, .001);
+        }
+        TestContext.WriteLine($"Maximum position difference {worst:G6} m");
+        Assert.Less(worst, .05);
+        if (burn != 0) Assert.AreEqual(0, fuel[0]);
+    }
+
+    [Test]
+    public void SweptEarthGraze([Values(5f, 10f, 20f, 50f)] float seconds, [Values(40, 120)] int clearanceMetres)
+    {
+        using var rig = SimTestBootstrap.CreateBasic(1);
+        var runtime = rig.Root.AddComponent<BodyRuntimeCoordinator>();
+        rig.Ctx.BodyRuntimeCoordinator = runtime;
+        runtime.Initialize(rig.Ctx);
+        rig.Earth.trueMass = 5.972e24;
+        rig.Earth.radius = (float)PhysicsConstants.EarthRadiusUnits;
+        var sat = rig.Satellites[0];
+        sat.trueMass = 100;
+        sat.radius = .002f;
+        sat.dragCoefficient = 0;
+        sat.state = new NBody.OrbitalState(new double3(rig.Earth.radius + sat.radius + clearanceMetres / 10000.0,0,0),
+            new double3(-.003,0,1), (float)rig.Earth.trueMass, 100, sat.radius, 0, Vector3.zero);
+        var stepper = typeof(BodyService).GetField("physicsStepper", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(rig.BodyService);
+        var step = (Action<float>)Delegate.CreateDelegate(typeof(Action<float>), stepper, "Step");
+        step(seconds);
+        // Closest approach is about 77 m below the starting radius, near t=5 s.
+        Assert.AreEqual(clearanceMetres == 40 ? 0 : 1, rig.BodyService.SatelliteCount);
+        Assert.IsTrue(rig.Earth != null);
+    }
+
     [Test]
     public void MixedBatchMatchesSingleBodyIntegrationExactly()
     {

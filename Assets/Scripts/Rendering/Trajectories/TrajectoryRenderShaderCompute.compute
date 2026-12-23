@@ -3,6 +3,7 @@ StructuredBuffer<float>  bodyMasses;
 
 uint numOtherBodies; 
 float gravitationalConstant;
+float j2Scale;
 
 float3 ComputeAcceleration(float3 position, float thisMass)
 {
@@ -22,13 +23,21 @@ float3 ComputeAcceleration(float3 position, float thisMass)
 
         float forceMag = (gravitationalConstant * (thisMass * bodyMasses[i])) / distSq;
         forceMag = min(forceMag, maxForce);
-        totalForce += normalize(dir) * forceMag;
+        float3 force = normalize(dir) * forceMag;
+        if (j2Scale != 0 && i == 0)
+        {
+            float q = j2Scale / distSq;
+            float k = 1.0 - 5.0 * dir.y * dir.y / distSq;
+            force *= 1.0 + q * float3(k, k + 2.0, k);
+        }
+        totalForce += force;
     }
     
     return totalForce / thisMass;
 }
 
 #pragma kernel RungeKutta
+
 
 float3 initialPosition;
 float3 initialVelocity;
@@ -58,7 +67,7 @@ void RungeKutta(uint3 id : SV_DispatchThreadID)
             if (steps - i <= lodFactor) break;
         }
 
-        // RK2 (midpoint) for state y = [pos, vel]
+        // Classical RK4 for position and velocity.
         // k1 at current state
         float3 k1_pos = vel;
         float3 k1_vel = ComputeAcceleration(pos, thisMass);
@@ -71,9 +80,11 @@ void RungeKutta(uint3 id : SV_DispatchThreadID)
         float3 k2_pos = v_mid;
         float3 k2_vel = ComputeAcceleration(p_mid, thisMass);
 
-        // advance with k2
-        pos += deltaTime * k2_pos;
-        vel += deltaTime * k2_vel;
-
+        float3 k3_pos = vel + 0.5f * deltaTime * k2_vel;
+        float3 k3_vel = ComputeAcceleration(pos + 0.5f * deltaTime * k2_pos, thisMass);
+        float3 k4_pos = vel + deltaTime * k3_vel;
+        float3 k4_vel = ComputeAcceleration(pos + deltaTime * k3_pos, thisMass);
+        pos += (deltaTime / 6.0f) * (k1_pos + 2.0f * (k2_pos + k3_pos) + k4_pos);
+        vel += (deltaTime / 6.0f) * (k1_vel + 2.0f * (k2_vel + k3_vel) + k4_vel);
     }
 }

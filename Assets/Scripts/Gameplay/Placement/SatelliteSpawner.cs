@@ -16,6 +16,18 @@ public class SatelliteSpawner : MonoBehaviour
     private bool pendingBodyListRefresh;
     private bool pendingTrajectoryRefresh;
 
+    internal CoastPath PreviewCoast(Unity.Mathematics.double3 position, Unity.Mathematics.double3 velocity,
+        PlacementSpawnBuilder.SpawnData spawn)
+    {
+        var template = spherePrefab.GetComponent<NBody>();
+        float drag = ctx.DisableDrag ? 0 : template ? template.dragCoefficient : NBody.DefaultDragCoefficient;
+        double area = template && template.ConfiguredArea > 0 ? template.ConfiguredArea :
+            NBody.DefaultDragAreaSquareMeters(spawn.Mass);
+        return new CoastPath(position, velocity, spawn.Mass + spawn.FuelMassKg, ctx.J2Scale, drag,
+            (float)(area / (SimulationUnits.MetersPerUnit * SimulationUnits.MetersPerUnit)));
+    }
+
+    internal System.DateTime PlacementUtc => ctx?.Sky?.Utc ?? System.DateTime.UtcNow;
     public int SatelliteCount => satelliteCount;
     public int NextSatelliteIndex => satelliteCount + 1;
     public int RemainingSatelliteSlots => ctx.BodyService.RemainingSatelliteSlots;
@@ -33,11 +45,13 @@ public class SatelliteSpawner : MonoBehaviour
     /// <summary>
     /// Spawn a fully initialized NBody satellite.
     /// </summary>
-    public NBody SpawnSatellite(string name, Vector3 position, float mass, Vector3 initialVelocity, bool trackAfterSpawn,
+    public NBody SpawnSatellite(string name, Vector3 position, double mass, Vector3 initialVelocity, bool trackAfterSpawn,
         bool isGhost = false, double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
     {
         if (RemainingSatelliteSlots == 0) return null;
-        if (!NBody.IsValidMassComposition(mass, fuelMassKg))
+        if (!SimulationLimits.ValidText(name, 128))
+            throw new System.ArgumentException("Invalid satellite name.", nameof(name));
+        if (!SimulationLimits.ValidMasses(mass, fuelMassKg))
             throw new System.ArgumentException("Invalid satellite dry/fuel mass.");
         satelliteCount++;
 
@@ -68,7 +82,7 @@ public class SatelliteSpawner : MonoBehaviour
     /// Manual placeholders retain prefab camera/body flags; entered dry/fuel masses always win.
     /// </summary>
     internal static NBody InitializeSatellite(
-        GameObject satellite, float mass, Vector3 radiusMeters, Vector3 initialVelocity,
+        GameObject satellite, double mass, Vector3 radiusMeters, Vector3 initialVelocity,
         bool preserveExistingBodyProperties = false, double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
     {
         var body = satellite.GetComponent<NBody>();

@@ -64,13 +64,16 @@ public class AttitudeController : MonoBehaviour
         UpdateEnabledForTracking();
     }
 
-    private void OnDestroy()
+    private void OnDestroy() => UnbindTrackingEvents();
+
+    internal void UnbindTrackingEvents()
     {
         if (cameraTracker == null || !trackingEventsBound)
             return;
 
         cameraTracker.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
         cameraTracker.OnModeChanged -= HandleCameraModeChanged;
+        trackingEventsBound = false;
     }
 
     private void BindTrackingEvents()

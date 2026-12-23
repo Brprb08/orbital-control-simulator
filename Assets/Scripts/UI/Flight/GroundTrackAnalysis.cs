@@ -113,7 +113,7 @@ internal sealed partial class GroundTrackMap
         analysis.SetParent(frame, false);
     }
 
-    private void InvalidateAnalysis()
+    internal void InvalidateAnalysis()
     {
         if (!Analyzing) return;
         StopForecast();
@@ -141,20 +141,13 @@ internal sealed partial class GroundTrackMap
         double mean = 0;
         for (int i = 0; i < p.Positions.Count; i++)
         {
-            var pos = p.Positions[i];
+            var pos = p.Caps[i];
             areaGrid.Add(pos.ToDouble3(), p.Limits[i]);
             mean += Math.Max(0, 1 - p.Limits[i] / (double)pos.magnitude) * .5;
         }
-        foreach (var up in p.Sites)
-        {
-            bool linked = false;
-            for (int i = 0; i < p.Positions.Count; i++)
-                if (Vector3.Dot(p.Positions[i], up) > p.Limits[i]) { linked = true; break; }
-            if (linked) active++;
-        }
-        if (p.ActiveSite >= 0)
-            for (int i = 0; i < p.Positions.Count; i++)
-                if (Vector3.Dot(p.Positions[i], p.Sites[p.ActiveSite]) > p.Limits[i]) focusLinks++;
+        for (int i = 0; i < p.Sites.Count; i++)
+            if (p.LinkCount(i) > 0) active++;
+        if (p.ActiveSite >= 0) focusLinks = p.LinkCount(p.ActiveSite);
         var area = areaGrid.Measure();
         double covered = p.Positions.Count == 1 ? mean : area.One;
         string title = Editing ? (changed ? "Proposed" : edit.Group != null ? "Saved design" : "Current") :
@@ -176,14 +169,19 @@ internal sealed partial class GroundTrackMap
         displayedAge = -1;
         var earthBody = ctx.BodyService.CentralBody;
         var local = Quaternion.Inverse(earthBody.transform.rotation);
-        var paths = new CoverageAnalysis.Orbit[p.Positions.Count];
+        var paths = new CoastPath[p.Positions.Count];
+        var assigned = Editing ? edit.AssignSlots(out _) : null;
         pathNames = new string[paths.Length];
         for (int i = 0; i < paths.Length; i++)
         {
             pathNames[i] = Editing ? (edit.Group == null ? edit.Target.name : edit.Draft[i].Spawn.Name) : bodies[i].name;
             var velocity = Editing ? edit.Draft[i].Spawn.Velocity :
                 (bodies[i].state.velocity - earthBody.state.velocity).ToVector3();
-            paths[i] = new CoverageAnalysis.Orbit(p.Positions[i].ToDouble3(), (local * velocity).ToDouble3());
+            var craft = Editing ? assigned[i] : bodies[i];
+            var r = p.Positions[i].ToDouble3();
+            var v = (local * velocity).ToDouble3();
+            paths[i] = craft ? new CoastPath(r, v, craft) :
+                ctx.ObjectPlacementManager.OrbitSpawner.PreviewCoast(r, v, edit.Draft[i].Spawn);
         }
         var sites = new double3[p.Sites.Count];
         for (int i = 0; i < sites.Length; i++) sites[i] = p.Sites[i].ToDouble3();
@@ -220,7 +218,7 @@ internal sealed partial class GroundTrackMap
             lastCount = p.Positions.Count;
             lastSites = p.Sites.Count;
             lastFocus = p.ActiveSite;
-            method.text = $"Two-body estimate. No burns or drag. Earth sampled every {CoverageAnalysis.AreaStep(hours) / 60} min.\n" +
+            method.text = $"{ForecastModel}. No burns. Earth sampled every {CoverageAnalysis.AreaStep(hours) / 60} min.\n" +
                 "Station samples every 30 s. Short gaps or passes may be missed.\nContinuous coverage means linked at every sample.";
             LaunchForecast(p, now);
         }

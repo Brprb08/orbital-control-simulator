@@ -109,7 +109,7 @@ internal sealed partial class GroundTrackMap
             string length = inspected.AlreadyUp || inspected.StillUp ? "Time in window" : "Pass duration";
             passBounds.text = $"{rise}      {loss}\n{length}   {Stamp(inspected.End - inspected.Start)}   /   Forecast offsets";
             elevationInfo.text = $"{Cyan}ELEVATION</color>    0-90\u00b0       Peak   {inspected.Peak:F1}\u00b0";
-            altitudeInfo.text = $"<color=#FFCA5D>ALTITUDE</color>     {inspected.Low:N1} - {inspected.High:N1} km";
+            altitudeInfo.text = $"<color=#FFCA5D>WGS84 ALTITUDE</color>     {inspected.Low:N1} - {inspected.High:N1} km";
         }
         pinned = click;
         passCard.gameObject.SetActive(true);
@@ -148,16 +148,13 @@ internal sealed partial class GroundTrackMap
         passMap.SetParent(analysis.parent, false);
         passMap.gameObject.SetActive(true);
         analysis.SetAsLastSibling();
-        predicted.Positions.Clear();
-        predicted.Positions.Add(point.Position.ToVector3());
-        predicted.Limits.Clear();
-        predicted.Limits.Add(point.Limit);
-        predicted.Radius = forecast.Radius;
+        predicted.ResetPositions(forecast.Mask, forecast.Radius);
+        predicted.AddPosition(point.Position.ToVector3());
         predicted.Sites.Clear();
         predicted.Sites.Add(forecast.Station.ToVector3());
         predicted.Track.Clear();
         foreach (var sample in inspected.Samples)
-            predicted.Track.Add(GroundTrackPlot.Project(sample.Position.ToVector3()));
+            predicted.Track.Add(GroundTrackPlot.ProjectSatellite(sample.Position.ToVector3()));
         predicted.SetVerticesDirty();
         PlaceBanner();
         previewBanner.text = $"{Cyan}PASS PREVIEW</color>   /   +{Stamp(t)}   /   <color=#FFCA5D>Gold ring</color>   Usable coverage";

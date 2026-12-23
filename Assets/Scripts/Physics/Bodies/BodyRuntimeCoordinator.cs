@@ -217,7 +217,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         double collisionThreshold = Math.Max(0.0, body.radius) + Math.Max(0.0, earth.radius);
         double collisionThresholdSq = collisionThreshold * collisionThreshold;
 
-        if (distanceSq < collisionThresholdSq)
+        if (distanceSq < collisionThresholdSq && Wgs84.Inside(offset, earth.radius, Math.Max(0, body.radius)))
         {
             Debug.Log($"[NBODY]: [COLLISION] {body.name} collided with Earth");
             HandleCollision(body, earth);
@@ -274,7 +274,6 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             RetargetBeforeRemoval(remove);
 
             bodyService.Deregister(remove);
-            Destroy(remove.gameObject);
 
             _pendingRemovals.RemoveAt(i);
             _pendingRemovalSet.Remove(remove);
@@ -282,6 +281,15 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             removedAny = true;
 
             Debug.Log($"[GRAVITY]: Removed {remove.name} due to collision.");
+            // Edit Mode has no end-of-frame destruction queue.
+            if (Application.isPlaying) Destroy(remove.gameObject);
+            else
+            {
+                // Edit Mode can skip OnDestroy. Retargeting the next body raises camera events.
+                if (remove.TryGetComponent<AttitudeController>(out var attitude))
+                    attitude.UnbindTrackingEvents();
+                DestroyImmediate(remove.gameObject);
+            }
         }
 
         if (removedAny) ctx.BodyDropdownManager?.UpdateDropdownSelection();
@@ -289,19 +297,22 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     public void RemoveSatellite()
     {
-        confirmDialog.Show("Are you sure you want to remove this satellite?", () =>
+        var target = ctx.CameraTracker?.CurrentBody;
+        if (!CanRemove(target)) return;
+        confirmDialog.Show($"Remove {target.name}?", () =>
         {
-            ActuallyRemoveSatellite();
+            // Impact cleanup can retarget the camera while the dialog is open.
+            if (CanRemove(target)) ActuallyRemoveSatellite(target);
         });
     }
 
-    private void ActuallyRemoveSatellite()
-    {
-        var tracker = ctx.CameraTracker;
-        NBody currentBody = tracker != null ? tracker.CurrentBody : null;
-        if (currentBody == null)
-            return;
+    private bool CanRemove(NBody target) =>
+        target && !target.isCentralBody && target.CompareTag("Satellite") &&
+        target == ctx.CameraTracker?.CurrentBody && !IsPendingRemoval(target) &&
+        bodyService.Bodies.Contains(target);
 
+    private void ActuallyRemoveSatellite(NBody currentBody)
+    {
         currentBody.ForceStopBurnEffects();
         ClearNodeStateForBody(currentBody);
 

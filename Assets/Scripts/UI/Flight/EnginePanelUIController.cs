@@ -61,9 +61,9 @@ public sealed class EnginePanelUIController : IDisposable
             refs.enginePresetDropdown.onValueChanged.AddListener(SelectPreset);
         }
         BindInput(refs.engineThrustInputField, ApplyThrust, $"Thrust must be 0 to {NBody.MaxThrustNewtons:N0} N including scale.");
-        BindInput(refs.engineIspInputField, ApplyIsp, "Enter a positive specific impulse.");
-        BindInput(refs.engineMassInputField, ApplyMass, "Enter a valid, positive dry mass.");
-        BindInput(refs.engineFuelMassInputField, ApplyFuel, "Enter a valid, nonnegative fuel mass.");
+        BindInput(refs.engineIspInputField, ApplyIsp, "Enter 0.0001 to 1e10 s of specific impulse.");
+        BindInput(refs.engineMassInputField, ApplyMass, "Enter 0.00001 to 1e12 kg of dry mass.");
+        BindInput(refs.engineFuelMassInputField, ApplyFuel, "Enter 0 to 1e12 kg of fuel.");
         if (refs.engineUnlimitedFuelToggle != null)
             refs.engineUnlimitedFuelToggle.onValueChanged.AddListener(SetUnlimitedFuel);
         RefreshSelection();
@@ -190,10 +190,12 @@ public sealed class EnginePanelUIController : IDisposable
 
     private bool ApplyThrust(double value) => value >= 0 && value <= NBody.MaxThrustNewtons &&
         body.TryConfigurePropulsion((float)value, body.SpecificImpulseSeconds, body.ThrustScale);
-    private bool ApplyIsp(double value) => value <= float.MaxValue &&
+    private bool ApplyIsp(double value) => value >= 0.0001 && value <= SimulationLimits.MaxIspSeconds &&
         body.TryConfigurePropulsion(body.EngineThrustNewtons, (float)value, body.ThrustScale);
-    private bool ApplyMass(double value) => value > 1e-6 && value <= float.MaxValue && body.TrySetMassKilograms(value);
-    private bool ApplyFuel(double value) => body.TrySetFuelMassKilograms(value);
+    private bool ApplyMass(double value) => SimulationLimits.ValidMasses(value, body.FuelMassKilograms) &&
+        body.TrySetMassKilograms(value);
+    private bool ApplyFuel(double value) => SimulationLimits.ValidMasses(body.DryMassKilograms, value) &&
+        body.TrySetFuelMassKilograms(value);
 
     private void SetUnlimitedFuel(bool unlimited)
     {
@@ -228,7 +230,7 @@ public sealed class EnginePanelUIController : IDisposable
         if (refs.engineUnlimitedFuelToggle != null)
             refs.engineUnlimitedFuelToggle.SetIsOnWithoutNotify(body.UnlimitedPropellant);
         SetInput(refs.engineThrustInputField, body.EngineThrustNewtons.ToString("G9", Numbers), force);
-        SetInput(refs.engineIspInputField, body.SpecificImpulseSeconds.ToString("G9", Numbers), force);
+        SetInput(refs.engineIspInputField, body.SpecificImpulseSeconds.ToString("R", Numbers), force);
         SetInput(refs.engineMassInputField, body.DryMassKilograms.ToString("G17", Numbers), force);
         SetInput(refs.engineFuelMassInputField, body.FuelMassKilograms.ToString("G17", Numbers), force);
         if (refs.enginePresetDropdown != null)

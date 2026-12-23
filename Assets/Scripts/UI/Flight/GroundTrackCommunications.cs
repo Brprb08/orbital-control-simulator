@@ -1,9 +1,10 @@
 using System;
 using TMPro;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
 
-// A circular nadir beam and a uniform station elevation mask on a spherical planet.
+// A circular nadir beam and a uniform station elevation mask on WGS84.
 internal readonly struct CoverageMask
 {
     private readonly double sinBeam, cosBeam, sinElevation, cosElevation;
@@ -16,6 +17,23 @@ internal readonly struct CoverageMask
         sinElevation = Math.Sin(elevation * Math.PI / 180);
         cosElevation = Math.Cos(elevation * Math.PI / 180);
     }
+
+    internal bool Linked(Vector3 p, Vector3 up, float radius) =>
+        Linked(p.ToDouble3(), up.ToDouble3(), radius);
+
+    internal bool Linked(double3 p, double3 up, float radius) =>
+        Linked(p, up, Wgs84.Surface(up, radius));
+
+    internal bool Linked(double3 p, double3 up, double3 site)
+    {
+        var line = p - site;
+        double length = math.length(line);
+        return math.dot(line, up) > sinElevation * length &&
+            math.dot(p, line) > cosBeam * math.length(p) * length;
+    }
+
+    internal bool InBeam(Vector3 p, Vector3 line) =>
+        Vector3.Dot(p, line) > cosBeam * p.magnitude * line.magnitude;
 
     // Compare satellite dot stationUp with distance * cos(geocentric coverage angle).
     // A beam wider than the apparent disc stops at the geometric horizon.
@@ -124,7 +142,7 @@ internal sealed partial class GroundTrackMap
         }
         if (Time.unscaledTime<nextCommsRefresh) return;
         nextCommsRefresh=Time.unscaledTime+.1f;
-        float distance=(body.RenderPosition-earth.RenderPosition).magnitude;
+        float distance = (float)(earth.radius + Wgs84.Height(body.state.position - earth.state.position, earth.radius));
         RefreshCommsLabels(distance,earth.radius,Mask.Beam(distance,earth.radius),Mask.Limit(distance,earth.radius));
     }
 
@@ -177,7 +195,7 @@ internal sealed partial class GroundTrackMap
 
     private void RefreshCommunications()
     {
-        float distance = plot.Positions[plot.Selected].magnitude;
+        float distance = plot.Caps[plot.Selected].magnitude;
         plot.BeamLimit = Mask.Beam(distance, plot.Radius);
         if (panel.gameObject.activeSelf)
             RefreshCommsLabels(distance,plot.Radius,plot.BeamLimit,plot.Limits[plot.Selected]);

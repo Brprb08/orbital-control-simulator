@@ -40,7 +40,7 @@ public class TrajectoryComputeController : MonoBehaviour
         public string Key;
         public Vector3 StartPos;
         public Vector3 StartVel;
-        public float BodyMass;
+        public float BodyMass, J2Scale;
         public Vector3[] OtherBodyPositions;
         public float[] OtherBodyMasses;
         public float DeltaTime;
@@ -71,7 +71,7 @@ public class TrajectoryComputeController : MonoBehaviour
         float dt,
         int steps,
         Action<Vector3[]> onComplete,  // callback once data is ready
-        string coalesceKey = null
+        string coalesceKey = null, float j2Scale = 0
     )
     {
         if (shuttingDown)
@@ -105,7 +105,7 @@ public class TrajectoryComputeController : MonoBehaviour
             Key = string.IsNullOrEmpty(coalesceKey) ? Guid.NewGuid().ToString("N") : coalesceKey,
             StartPos = startPos,
             StartVel = startVel,
-            BodyMass = bodyMass,
+            BodyMass = bodyMass, J2Scale = j2Scale,
             OtherBodyPositions = otherBodyPositions,
             OtherBodyMasses = otherBodyMasses,
             DeltaTime = dt,
@@ -190,6 +190,7 @@ public class TrajectoryComputeController : MonoBehaviour
         trajectoryComputeShader.SetVector("initialPosition", startPos);
         trajectoryComputeShader.SetVector("initialVelocity", startVel);
         trajectoryComputeShader.SetFloat("mass", bodyMass);
+        trajectoryComputeShader.SetFloat("j2Scale", queuedRequest.J2Scale);
         trajectoryComputeShader.SetBuffer(kernelIndex, "bodyPositions", bodyPositionsBuffer);
         trajectoryComputeShader.SetBuffer(kernelIndex, "bodyMasses", bodyMassesBuffer);
         trajectoryComputeShader.SetBuffer(kernelIndex, "outTrajectory", outputTrajectoryBuffer);
