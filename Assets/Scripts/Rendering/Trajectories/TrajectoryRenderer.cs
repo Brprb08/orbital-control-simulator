@@ -290,6 +290,16 @@ public class TrajectoryRenderer : MonoBehaviour
         MarkOrbitDirty();
     }
 
+    internal void RefreshEditedOrbit()
+    {
+        InvalidatePredictionWork();
+        ClearPreManeuverOrbit();
+        latestPrediction.Clear();
+        latestPredictionBody = null;
+        RequestFullOrbitPass();
+        RequestPredictionRefresh();
+    }
+
     public void RequestFullOrbitPass()
     {
         fullPassRequested = true;
@@ -628,7 +638,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (lines == null || trackedBody == null)
             return;
 
-        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsImpactHeld(trackedBody))
+        if (ctx?.UIRoot?.HideCurrentOrbit == true || (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsImpactHeld(trackedBody)))
         {
             lines.ApplyEffectiveVisibility(false, false, false, false, false);
             return;

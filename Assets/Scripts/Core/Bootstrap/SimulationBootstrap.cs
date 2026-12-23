@@ -23,9 +23,15 @@ public sealed class SimulationBootstrap : MonoBehaviour
         }
 
         bool mission = MissionSession.Prepare(gameObject.scene);
+        if (!mission) ScenarioTransition.Prepare(gameObject.scene);
         ctx = SimContextFactory.Create(references);
         ctx.IsMission = mission;
         BootstrapSequence.Initialize(ctx, references, gameObject);
         references.uIRoot.References.Missions?.Initialize(ctx, references.satelliteSpawner);
+        if (!mission)
+        {
+            ctx.Scenarios = gameObject.AddComponent<ScenarioMenu>();
+            ctx.Scenarios.Initialize(ctx, references.satelliteSpawner);
+        }
     }
 }

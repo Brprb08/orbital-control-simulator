@@ -79,6 +79,13 @@ public sealed class ConstellationRegistry : MonoBehaviour
             }
         }
 
+        // Preserve references held by the map and navigation when editing a layout.
+        if (constellationById.TryGetValue(id, out var existing))
+        {
+            existing.ReplaceLayout(definition, planes);
+            Changed?.Invoke();
+            return existing;
+        }
         var record = new ConstellationRecord(id, definition, planes);
         constellations.Add(record);
         constellationById[id] = record;

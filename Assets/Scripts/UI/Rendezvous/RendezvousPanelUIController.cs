@@ -313,6 +313,18 @@ public sealed class RendezvousPanelUIController : IDisposable
         RefreshSelection();
     }
 
+    internal void RestoreFlight(NBody candidate,RendezvousPlanner.Result plan,double epoch)
+    {
+        SetMissionTarget(candidate);
+        open = true;
+        // Bind before installing the schedule. The first tick cancels plans on a target change.
+        planPanel.Tick(controlled,target,gameplayVisible);
+        planPanel.RestoreFlight(plan,epoch);
+        ApplyVisibility();
+        RebuildOptions();
+        modeChanged?.Invoke();
+    }
+
     internal void SetMissionTarget(NBody candidate)
     {
         RefreshSelection();

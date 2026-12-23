@@ -12,6 +12,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
     private readonly Matrix4x4[] memberMatrices = new Matrix4x4[MaxInstancesPerBatch];
 
+    private SimContext simulation;
     private ConstellationRegistry registry;
     private CameraController cameraController;
     private Camera mainCamera;
@@ -22,6 +23,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
     public void Initialize(SimContext ctx)
     {
+        simulation = ctx;
         registry = ctx.ConstellationRegistry;
         cameraController = ctx.CameraController;
         mainCamera = Camera.main;
@@ -59,7 +61,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
         if (mainCamera == null)
             mainCamera = Camera.main;
 
-        if (activeConstellation == null || mainCamera == null)
+        if (simulation?.UIRoot?.HideCurrentOrbit == true || activeConstellation == null || mainCamera == null)
             return;
 
         EnsureRenderResources();

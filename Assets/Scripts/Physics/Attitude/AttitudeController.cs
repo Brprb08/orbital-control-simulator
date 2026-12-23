@@ -173,6 +173,7 @@ public class AttitudeController : MonoBehaviour
 
     public void SetMode(PointingMode newMode)
     {
+        if (mode != newMode) ctx?.Scenarios?.Modified();
         if (newMode == PointingMode.HoldCurrent) CaptureHoldFromCurrent();
         else holdValid = false;
 

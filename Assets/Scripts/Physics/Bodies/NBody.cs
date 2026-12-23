@@ -248,6 +248,11 @@ public class NBody : MonoBehaviour
         }
     }
 
+    internal void RecordThrustChange() => _ctx?.Scenarios?.Modified();
+    internal string ScenarioId { get; set; } = Guid.NewGuid().ToString("N");
+    internal float ConfiguredArea => dragAreaSquareMeters;
+    internal bool RestoredState { get; set; }
+
     private void Start()
     {
         if (isCentralBody)
@@ -258,7 +263,8 @@ public class NBody : MonoBehaviour
 
         Debug.Log($"[NBODY]: {gameObject.name} Start Pos: {transform.position}, Vel: {velocity}");
 
-        state = new OrbitalState(
+        // A restored state already has full double precision. The transform is only a render proxy.
+        if (!RestoredState) state = new OrbitalState(
             new double3(transform.position.x, transform.position.y, transform.position.z),
             new double3(velocity.x, velocity.y, velocity.z),
             0f,

@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// Version 2 wire format. Distances are SI, axes are the simulator's inertial X/Y/Z.
+// Never put Unity objects in these records. IO and validation run on a worker.
+public sealed class ScenarioData
+{
+    public int saveVersion;
+    public ScenarioPlan plan;
+    public string name, createdUtc, modifiedUtc, gameVersion, selectedId;
+    public double simulationSeconds;
+    public int step, cameraMode;
+    public bool paused;
+    public float warp, distance;
+    public float[] earthRotation, pivotRotation, cameraRotation, cameraPosition;
+    public Craft[] satellites;
+    public Layout[] constellations;
+    public Communications communications;
+
+    public sealed class Craft
+    {
+        public string id, name, group;
+        public double[] positionM, velocityMps;
+        public double dryKg, fuelKg, deltaVMps;
+        public float radiusM, thrustN, ispS, throttle, dragAreaM2, dragCoefficient, density;
+        public bool unlimited, departed, snap;
+        public int plane, slot, pointing;
+        public float[] rotation, direction;
+        public float slew, roll;
+    }
+
+    public sealed class Layout
+    {
+        public string id, name;
+        public int planes, slots, phase;
+        public double massKg, fuelKg, axisM, eccentricity, inclinationDeg, perigeeDeg, raanDeg, spreadDeg, anomalyDeg;
+
+        internal ConstellationDefinition Definition() => new(name, massKg, axisM, eccentricity,
+            inclinationDeg, perigeeDeg, raanDeg, spreadDeg, planes, slots, phase, anomalyDeg, fuelKg);
+    }
+
+    public sealed class Site
+    {
+        public int id;
+        public float[] normal;
+    }
+
+    public sealed class Communications
+    {
+        public float beamDeg = 180, elevationDeg;
+        public int cones, links, layer = 1, globe, focus = -1, nextId = 1, scope;
+        public bool beamOutline;
+        public string selectedId;
+        public Site[] stations = Array.Empty<Site>();
+    }
+
+    internal static bool TextOK(string s, int limit) => !string.IsNullOrWhiteSpace(s) && s.Length <= limit &&
+        !s.Any(c => char.IsControl(c) || c == '<' || c == '>');
+    private static bool Range(double n, double max, double min = 0) => n >= min && n <= max;
+    private static bool Vector(float[] v, int size, bool unit = true) =>
+        v != null && v.Length == size && v.All(x => Math.Abs(x) < 1e7) &&
+        (!unit || Math.Abs(v.Sum(x => x * x) - 1) < .002);
+    private static double Length(double[] v) => v?.Length == 3 ? Math.Sqrt(v.Sum(x => x*x)) : double.NaN;
+
+    private static bool Valid(Layout g) => g != null && TextOK(g.id, 100) && TextOK(g.name, 100) &&
+        g.planes > 0 && g.slots > 0 && (long)g.planes * g.slots <= SimulationLimits.MaxSatellites &&
+        Range(g.massKg, 1e12, .00001) && Range(g.fuelKg, 1e12) && Range(g.eccentricity, .999999999) &&
+        Range(g.axisM * (1 - g.eccentricity), 4e8, 6378000) && g.axisM * (1 + g.eccentricity) <= 4e8 &&
+        Range(g.inclinationDeg,180) && Range(Math.Abs(g.raanDeg),1e7) && Range(Math.Abs(g.spreadDeg),1e7) &&
+        Range(Math.Abs(g.anomalyDeg),1e7) && Range(Math.Abs(g.perigeeDeg),1e7);
+
+    private static string Invalid(Craft c)
+    {
+        if (c == null || !TextOK(c.id,100) || !TextOK(c.name,128)) return "invalid name or identifier";
+        if (!Range(Length(c.positionM), 4.01e8, 6378100)) return "position outside simulation bounds";
+        if (!Range(Length(c.velocityMps), 1e7)) return "invalid velocity";
+        if (!Range(c.dryKg,1e12,.00001) || !Range(c.fuelKg,1e12) || !Range(c.deltaVMps,1e15)) return "invalid mass, fuel or delta-v";
+        if (!Range(c.radiusM,301,1) || !Range(c.dragAreaM2,1e12) || !Range(c.dragCoefficient,1e6) ||
+            !Range(c.density,1e16)) return "invalid size or drag";
+        if (!Range(c.thrustN,NBody.MaxThrustNewtons) || !Range(c.ispS,1e10,.0001) ||
+            !Range(c.throttle,1e6) || !Range(c.thrustN*c.throttle,NBody.MaxThrustNewtons)) return "invalid engine";
+        if (!Vector(c.rotation,4) || !Vector(c.direction,3,false) || !Range(c.pointing,8) ||
+            !Range(c.slew,1e6) || !Range(c.roll,1)) return "invalid attitude";
+        return null;
+    }
+
+    // Called on a detached snapshot only. Loading may recover individual records.
+    internal List<string> Validate()
+    {
+        if (saveVersion == 1) { plan=null; saveVersion=2; }
+        if (saveVersion != 2) throw new InvalidDataException($"Unsupported scenario version {saveVersion}.");
+        if (!TextOK(name,80) || !Range(simulationSeconds,1e13) || step < 0 || !Range(warp,250,.0001) ||
+            !Vector(earthRotation,4) || !Range(cameraMode,2) || !Vector(pivotRotation,4) ||
+            !Vector(cameraRotation,4) || !Vector(cameraPosition,3,false) || !Range(distance,1e7,.001))
+            throw new InvalidDataException("Invalid scenario header, clock or camera.");
+        if (satellites == null || constellations == null || satellites.Length > SimulationLimits.MaxSatellites ||
+            constellations.Length > SimulationLimits.MaxSatellites)
+            throw new InvalidDataException("Missing or oversized satellite or constellation list.");
+        var issues = new List<string>();
+        var groups = new Dictionary<string,Layout>();
+        foreach (var layout in constellations)
+            if (!Valid(layout) || !groups.TryAdd(layout.id,layout))
+                issues.Add("Invalid or duplicate constellation design skipped.");
+        var ids = new HashSet<string>();
+        var slots = new HashSet<(string,int,int)>();
+        var keep = new List<Craft>();
+        foreach (var c in satellites)
+        {
+            string reason = Invalid(c);
+            if (reason != null || !ids.Add(c.id))
+            {
+                issues.Add($"{(TextOK(c?.name,128) ? c.name : "Satellite")} skipped - {reason ?? "duplicate ID"}.");
+                continue;
+            }
+            if (!string.IsNullOrEmpty(c.group) && (!groups.TryGetValue(c.group,out var g) ||
+                c.plane < 0 || c.slot < 0 || c.plane >= g.planes || c.slot >= g.slots ||
+                !slots.Add((c.group,c.plane,c.slot))))
+            {
+                c.group = null;
+                issues.Add($"{c.name} kept as an independent satellite. Invalid slot.");
+            }
+            keep.Add(c);
+        }
+        if (keep.Count == 0 && satellites.Length > 0) throw new InvalidDataException("No valid satellites remain.");
+        satellites = keep.ToArray();
+        var used = new HashSet<string>(keep.Select(c => c.group));
+        constellations = groups.Values.Where(g => used.Contains(g.id)).ToArray();
+        if (selectedId != null && !ids.Contains(selectedId))
+        {
+            selectedId = null;
+            issues.Add("Tracked satellite unavailable. Camera selection reset.");
+        }
+        var comm = communications;
+        if (comm == null || comm.stations == null || comm.stations.Length > 64 || !Range(comm.beamDeg,180,1) ||
+            !Range(comm.elevationDeg,89) || !Range(comm.cones,2) || !Range(comm.links,2) ||
+            !Range(comm.layer,3) || !Range(comm.globe,2) || !Range(comm.scope,2))
+            throw new InvalidDataException("Invalid communications settings.");
+        var sites = new HashSet<int>();
+        comm.stations = comm.stations.Where(s =>
+        {
+            if (s != null && s.id > 0 && s.id < 100000000 && Vector(s.normal,3) && sites.Add(s.id)) return true;
+            issues.Add("Invalid or duplicate ground station skipped.");
+            return false;
+        }).ToArray();
+        if (!sites.Contains(comm.focus)) comm.focus = comm.stations.FirstOrDefault()?.id ?? -1;
+        comm.nextId = Math.Max(sites.Count == 0 ? 1 : sites.Max()+1, Math.Clamp(comm.nextId,1,100000000));
+        if (plan != null && !plan.Valid(ids,simulationSeconds))
+        {
+            issues.Add("Invalid schedule or missing spacecraft. Entire flight plan skipped.");
+            plan=null;
+        }
+        return issues;
+    }
+}

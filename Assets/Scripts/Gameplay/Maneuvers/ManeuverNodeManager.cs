@@ -215,6 +215,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public void ClearNode()
     {
         nodeSnapshotGeneration++;
+        if (HasRendezvousPlan || CurrentNode?.isFinalized == true) context?.Scenarios?.Modified();
         bool canceledRendezvous = HasRendezvousPlan;
         if (rendezvousBody != null) rendezvousBody.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;
         if (rendezvousTarget != null) rendezvousTarget.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;

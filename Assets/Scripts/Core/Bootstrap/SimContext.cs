@@ -2,6 +2,7 @@ using System;
 
 public class SimContext
 {
+    internal ScenarioMenu Scenarios { get; set; }
     public bool IsMission { get; internal set; }
     public bool IsMissionReview { get; internal set; }
     public BodyService BodyService { get; set; }

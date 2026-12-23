@@ -1,0 +1,385 @@
+using System;
+using System.Collections.Generic;
+using TMPro;
+using Unity.Mathematics;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+// The map inspects satellites independently of camera focus and maneuver ownership.
+internal sealed partial class GroundTrackMap
+{
+    private readonly SimContext ctx;
+    private readonly RectTransform root, frame;
+    private readonly Transform timePanel, timeParent;
+    private readonly int timeIndex;
+    internal IReadOnlyList<Vector3> Stations => plot.Sites;
+    internal int FocusStation => plot.ActiveSite;
+    private readonly RawImage earth, heatLayer;
+    private readonly GroundTrackPlot plot;
+    private readonly TMP_Text bodyName, telemetry, station, clock, footprint, legend;
+    private readonly List<NBody> bodies = new();
+    private readonly List<NBody> fleet = new();
+    private readonly List<ConstellationRecord> groups = new();
+    private readonly TMP_Text filter;
+    private enum Scope { All, Single, Constellation }
+    private Scope scope;
+    private ConstellationRecord group;
+    private readonly Light sun;
+    private NBody selected;
+    private readonly TMP_Text linkButton;
+    private readonly Button clearStations;
+    private readonly List<TMP_Text> stationLabels = new();
+    private int linkMode;
+    private int nextId = 1;
+    private readonly List<int> stationIds = new();
+    private readonly List<int> counts = new();
+    private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
+    private int coverage = 1;
+    private float nextRefresh;
+    private const string Cyan = "<color=#72E7FF>";
+    public bool IsOpen => root && root.gameObject.activeSelf;
+
+    internal GroundTrackMap(SimContext context, Canvas canvas, Transform controls)
+    {
+        ctx = context;
+        timePanel = controls;
+        timeParent = controls.parent;
+        timeIndex = controls.GetSiblingIndex();
+        foreach (var light in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+            if (light.type == LightType.Directional && light.isActiveAndEnabled) { sun = light; break; }
+        root = Box(canvas.transform, "Ground Track", 0, 0, 0, 0);
+        root.anchorMin = Vector2.zero;
+        root.anchorMax = Vector2.one;
+        root.gameObject.AddComponent<Image>().color = new Color32(3, 11, 22, 255);
+        frame = Box(root, "Map frame", 0, 0, 1720, 1040);
+        Text(frame, "GROUND TRACK", -663, 531, 210, 25, TextAlignmentOptions.MidlineLeft);
+        clock = Text(frame, "", -462, 531, 178, 17, TextAlignmentOptions.MidlineLeft);
+        Button("Analysis", -286, 531, 150, ToggleAnalysis);
+        Button("Edit Orbit", -123, 531, 154, () => OpenEditor(selected));
+        var clearLabel = Button("Clear All Stations", 272, 531, 184, ClearStations);
+        Button("Close   [M]", 441, 531, 134, Toggle);
+        filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
+        bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
+        linkButton = MenuButton("Station lines", 53, 282, MapMenu.Links);
+        footprint = MenuButton("Coverage layer", 357, 302, MapMenu.Layer);
+        clearStations = clearLabel.GetComponentInParent<Button>();
+        clearStations.image.color = new Color32(90, 35, 43, 255);
+        var map = Box(frame, "Earth", 0, 0, 1536, 768);
+        earth = map.gameObject.AddComponent<RawImage>();
+        earth.color = new Color(.73f, .84f, .94f);
+        map.gameObject.AddComponent<RectMask2D>();
+        heatLayer = Box(map, "Visibility density", 0, 0, 1536, 768).gameObject.AddComponent<RawImage>();
+        heatLayer.raycastTarget = false;
+        plot = Box(map, "Tracks", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
+        plot.Picked = Pick;
+        plot.StationClicked = SelectStation;
+        for (int i = -2; i <= 2; i++)
+        {
+            Text(frame, Coordinate(i * 30, true), -811, i * 128, 76, 16);
+            Text(frame, Coordinate(i * 60, false), i * 256, 401, 100, 16);
+        }
+        legend = Text(frame, "", 0, -415, 1536, 19);
+        telemetry = Text(frame, "", -373, -477, 790, 22, TextAlignmentOptions.MidlineLeft);
+        station = Text(frame, "", 400, -477, 736, 21, TextAlignmentOptions.MidlineRight);
+        BuildCommunications();
+        BuildPicker();
+        root.gameObject.SetActive(false);
+    }
+
+    private static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
+    {
+        var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+        rect.SetParent(parent, false);
+        rect.anchoredPosition = new Vector2(x, y);
+        rect.sizeDelta = new Vector2(w, h);
+        return rect;
+    }
+
+    private static TMP_Text Text(Transform parent, string value, float x, float y, float width, float size,
+        TextAlignmentOptions alignment = TextAlignmentOptions.Center)
+    {
+        var label = Box(parent, "Label", x, y, width, size * 2.7f).gameObject.AddComponent<TextMeshProUGUI>();
+        label.color = new Color32(211, 231, 245, 255);
+        label.alignment = alignment;
+        label.raycastTarget = false;
+        label.enableAutoSizing = true;
+        label.fontSizeMax = size;
+        label.fontSizeMin = 13;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.text = value;
+        return label;
+    }
+
+    private TMP_Text Button(string caption, float x, float y, float width, UnityEngine.Events.UnityAction click, Transform parent = null)
+    {
+        var rect = Box(parent ?? frame, caption.Length > 0 ? caption : "Coverage", x, y, width, 52);
+        var image = rect.gameObject.AddComponent<Image>();
+        image.color = new Color32(14, 54, 78, 255);
+        var button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(click);
+        return Text(rect, caption, 0, 0, width - 12, 20);
+    }
+
+    public void Toggle()
+    {
+        if (IsOpen)
+        {
+            CloseAnalysis();
+            ClosePicker();
+            panel.gameObject.SetActive(false);
+            RestoreTimePanel();
+            root.gameObject.SetActive(false);
+            return;
+        }
+        root.gameObject.SetActive(true);
+        root.SetAsLastSibling();
+        // Keep the original slider bindings and its exact screen position.
+        timePanel.SetParent(root, true);
+        if (scope == Scope.All) selected = ctx.CameraTracker.CurrentBody;
+        nextRefresh = 0;
+        Tick();
+    }
+
+    private void RestoreTimePanel()
+    {
+        if (!timePanel || !timeParent || timePanel.parent != root) return;
+        timePanel.SetParent(timeParent, true);
+        timePanel.SetSiblingIndex(timeIndex);
+    }
+
+    public void Dispose()
+    {
+        StopForecast();
+        if (pickerBlock) ClosePicker();
+        DisposeEditor();
+        RestoreTimePanel();
+        if (root) Object.Destroy(root.gameObject);
+    }
+
+    internal ConstellationRecord GroupOf(NBody body)
+    {
+        var registry = ctx.ConstellationRegistry;
+        return body && registry && registry.TryGetPlaneForBody(body, out var record, out _) ? record : null;
+    }
+
+    private void FilterBodies()
+    {
+        fleet.Clear();
+        foreach (var body in ctx.BodyService.Bodies)
+            if (body && body.isActiveAndEnabled && !body.isReferenceOrbit && body.CompareTag("Satellite"))
+                fleet.Add(body);
+
+        bodies.Clear();
+        if (fleet.Count == 0) return;
+        if (!selected || !fleet.Contains(selected)) selected = fleet[0];
+        if (scope == Scope.Constellation)
+        {
+            foreach (var body in fleet)
+                if (GroupOf(body) == group) bodies.Add(body);
+            if (bodies.Count == 0)
+            {
+                group = null;
+                scope = Scope.All;
+            }
+            else if (!bodies.Contains(selected)) selected = bodies[0];
+        }
+        if (scope == Scope.Single) bodies.Add(selected);
+        if (scope == Scope.All) bodies.AddRange(fleet);
+        filter.text = scope switch
+        {
+            Scope.Single => "Selected satellite",
+            Scope.Constellation => group.Name,
+            _ => "All satellites"
+        };
+    }
+
+    private void Pick(int index, Vector3 direction)
+    {
+        if (index >= 0 && index < bodies.Count) selected = bodies[index];
+        else
+        {
+            if (plot.Sites.Count >= 64) return;
+            plot.ActiveSite = plot.Sites.Count;
+            ctx.Scenarios?.Modified();
+            plot.Sites.Add(direction);
+            stationIds.Add(nextId++);
+            counts.Add(0);
+            var label = Text(plot.transform, "", 0, 0, 104, 17);
+            label.fontStyle = FontStyles.Bold;
+
+            stationLabels.Add(label);
+        }
+        nextRefresh = 0;
+    }
+
+    private static string Coordinate(int value, bool latitude) =>
+        Math.Abs(value) + "\u00b0" + (value == 0 ? "" : latitude ? value > 0 ? "N" : "S" : value > 0 ? "E" : "W");
+
+    private void ClearStations()
+    {
+        foreach (var label in stationLabels) Object.Destroy(label.gameObject);
+        ctx.Scenarios?.Modified();
+        stationLabels.Clear();
+        stationIds.Clear();
+        counts.Clear();
+        plot.Sites.Clear();
+        plot.ActiveSite = -1;
+        nextId = 1;
+        nextRefresh = 0;
+        Tick();
+    }
+
+    private void SelectStation(int index, bool remove)
+    {
+        if (remove)
+        {
+            ctx.Scenarios?.Modified();
+            plot.Sites.RemoveAt(index);
+            Object.Destroy(stationLabels[index].gameObject);
+            stationLabels.RemoveAt(index);
+            stationIds.RemoveAt(index);
+            counts.RemoveAt(index);
+            if (plot.ActiveSite > index || plot.ActiveSite == plot.Sites.Count) plot.ActiveSite--;
+        }
+        else plot.ActiveSite = index;
+        nextRefresh = 0;
+    }
+
+    private void UpdateLinks()
+    {
+        clearStations.interactable = plot.Sites.Count > 0;
+        int total = 0;
+        for (int i = 0; i < plot.Sites.Count; i++)
+        {
+            Vector3 up = plot.Sites[i];
+            int count = 0;
+            for (int j = 0; j < plot.Positions.Count; j++)
+                if (Vector3.Dot(plot.Positions[j], up) > plot.Limits[j]) count++;
+            counts[i] = count;
+            total += count;
+            var p = GroundTrackPlot.Project(up);
+            var label = stationLabels[i];
+            label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(p.x, -716, 716), p.y + (p.y > 343 ? -30 : 30));
+            label.color = i == plot.ActiveSite ? Color.white : new Color32(145, 255, 219, 255);
+            label.text = $"<mark=#021324EE> GS{stationIds[i]:00}  /  {count} </mark>";
+        }
+        // Dense networks keep the focused station's links and all station counts.
+        plot.Links = linkMode == 0 && total > 256 ? 1 : linkMode;
+        linkButton.text = plot.Links == 0 ? "All stations" : plot.Links == 1 ? (linkMode == 0 ? "Selected (auto)" : "Selected station") : "Hidden";
+    }
+
+    public void Tick()
+    {
+        if (Time.unscaledTime < nextRefresh) return;
+        nextRefresh = Time.unscaledTime + .1f;
+        var central = ctx.BodyService.CentralBody;
+        if (!central) { Toggle(); return; }
+        // Leave the top-right corner for the unchanged time controls.
+        float scale = Mathf.Min(1f, Mathf.Min(root.rect.width / 1720, root.rect.height / 1100));
+        frame.localScale = Vector3.one * scale;
+        frame.anchoredPosition = Vector2.down * 32 * scale;
+        if (!earth.texture && central.TryGetComponent<MeshRenderer>(out var renderer))
+            earth.texture = renderer.sharedMaterial.mainTexture;
+        FilterBodies();
+        if (bodies.Count == 0) { Toggle(); return; }
+        var local = Quaternion.Inverse(central.transform.rotation);
+        plot.Sun = sun ? local * -sun.transform.forward : Vector3.zero;
+        if (coverage == 2 && bodies.Count > GroundTrackPlot.FleetLimit) coverage = 0;
+        plot.Coverage = coverage;
+        plot.Selected = bodies.IndexOf(selected);
+        plot.Positions.Clear();
+        foreach (var body in bodies)
+            plot.Positions.Add(local * (Vector3)(float3)(body.state.position - central.state.position));
+        plot.Radius = central.radius;
+        plot.Limits.Clear();
+        foreach (var point in plot.Positions)
+            plot.Limits.Add(Mask.Limit(point.magnitude, central.radius));
+        RefreshCommunications();
+        heatLayer.enabled = coverage == 3;
+        if (heatLayer.enabled) heatLayer.texture = plot.RefreshHeatmap();
+        UpdateLinks();
+        TickAnalysis();
+        footprint.text = coverage == 3 ? "Link heatmap" : coverage == 1 ? "Selected footprint" : coverage == 2 ? "All footprints" : "None";
+        bodyName.text = selected.name;
+        string status = ctx.TimeController.ActiveTimeScale > 0 ? "LIVE" : "PAUSED";
+        clock.text = $"{Cyan}{status}</color>    /    {bodies.Count} of {fleet.Count} shown";
+        var position = selected.state.position - central.state.position;
+        var velocity = selected.state.velocity - central.state.velocity;
+        double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
+        double inverseAxis = 2 / math.length(position) - math.lengthsq(velocity) / mu;
+        double period = inverseAxis > 0 ? 2 * Math.PI / Math.Sqrt(mu * inverseAxis * inverseAxis * inverseAxis) : 0;
+        var current = plot.Positions[plot.Selected];
+        double altitude = (current.magnitude - central.radius) * SimulationUnits.KilometersPerUnit;
+        telemetry.text = $"{Cyan}SUBSATELLITE POINT</color>    {GroundTrackPlot.Coordinates(current)}\nAltitude  {altitude:N1} km     /     Speed  {math.length(velocity) * SimulationUnits.KilometersPerUnit:F2} km/s";
+        string contact = "";
+        plot.Track.Clear();
+        plot.Now = 0;
+        double span = Math.Min(period, 86400);
+        bool TryPosition(double dt, out Vector3 point)
+        {
+            point = default;
+            if (!KeplerPropagator.TryPropagateUniversal(position, velocity, mu, dt, out var inertial, out _)
+                || math.length(inertial) <= central.radius) return false;
+            // The visual globe rotates by negative yaw, so undo that motion here.
+            point = Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate * (float)dt, Vector3.up)
+                * (local * (Vector3)(float3)inertial);
+            return true;
+        }
+        bool visible = site.HasValue && Vector3.Dot(current, site.Value) > plot.Limits[plot.Selected];
+        if (span > 0)
+        {
+            for (int i = -GroundTrackPlot.Samples; i <= GroundTrackPlot.Samples * 2; i++)
+            {
+                double dt = span * i / GroundTrackPlot.Samples;
+                if (!TryPosition(dt, out var fixedPoint))
+                {
+                    if (i >= 0) break;
+                    plot.Track.Clear();
+                    continue;
+                }
+                if (i == 0) plot.Now = plot.Track.Count;
+                plot.Track.Add(GroundTrackPlot.Project(fixedPoint));
+                if (site.HasValue && i > 0 && contact.Length == 0 &&
+                    (Vector3.Dot(fixedPoint, site.Value) > Mask.Limit(fixedPoint.magnitude, central.radius)) != visible)
+                {
+                    // Refine the crossing of the active coverage boundary.
+                    double lo = dt - span / GroundTrackPlot.Samples, hi = dt;
+                    while (hi - lo > .5)
+                    {
+                        double mid = (hi + lo) * .5;
+                        if (!TryPosition(mid, out var sample)) break;
+                        if ((Vector3.Dot(sample, site.Value) > Mask.Limit(sample.magnitude, central.radius)) == visible) lo = mid;
+                        else hi = mid;
+                    }
+                    contact = (visible ? "Loss in ~" : "Link in ~") + UIHelpers.FormatCountdown(hi);
+                }
+            }
+        }
+        double secondsPerPoint = span / GroundTrackPlot.Samples;
+        legend.text = plot.Track.Count == 0 ? "Bound orbit required for track projection" :
+            $"<color=#FFCD73>Selected</color>       <color=#D8A7FF>Fleet</color>       {Cyan}Solid   +{UIHelpers.FormatCountdown((plot.Track.Count - 1 - plot.Now) * secondsPerPoint)}</color>       Dashed   -{UIHelpers.FormatCountdown(plot.Now * secondsPerPoint)}       /       Two-body estimate, excludes burns and drag";
+        if (scope == Scope.Single && plot.Track.Count > 0)
+        {
+            double angle = Math.Acos(Math.Clamp(plot.Limits[plot.Selected] / (double)current.magnitude, 0, 1));
+            double reach = angle * central.radius * SimulationUnits.KilometersPerUnit;
+            legend.text = $"<color=#FFCD73>Link radius  {reach:N0} km  ({angle * Mathf.Rad2Deg:F1}\u00b0)</color>       {Cyan}Solid  /  Future</color>       Dashed  /  Past       Two-body estimate, excludes burns and drag";
+        }
+        if (coverage == 3)
+            legend.text = "LINKS AVAILABLE      <color=#A5B4D2>0</color>       <color=#718FFF>1</color>       <color=#42BEFF>2-3</color>       <color=#37E9B8>4-5</color>       <color=#FFCB58>6-8</color>       <color=#FF7967>9+</color>         /         Beam and elevation limits applied";
+        if (site.HasValue)
+        {
+            var line = current - central.radius * site.Value;
+            float elevation = 90 - Vector3.Angle(line, site.Value);
+            string reason = visible ? "Linked" : Vector3.Dot(current, site.Value) <= central.radius
+                ? "Below horizon" : Vector3.Dot(current, site.Value) <= plot.BeamLimit ? "Outside beam" : "Below min elevation";
+            station.text = $"<color=#79FFD2>GS{stationIds[plot.ActiveSite]:00}   /   {counts[plot.ActiveSite]} links</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
+        }
+        else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";
+        if (plot.Sites.Count >= 64)
+            station.text = station.text.Replace("Right-click to remove", "64 station limit");
+        plot.SetVerticesDirty();
+    }
+}

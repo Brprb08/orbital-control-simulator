@@ -9,6 +9,7 @@ public class QuitOnEscape : MonoBehaviour
     private void Update()
     {
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
+        if (FindFirstObjectByType<ScenarioMenu>()) return;
         var selected = EventSystem.current?.currentSelectedGameObject;
         if (selected && (selected.GetComponentInParent<TMP_InputField>() ||
                          selected.GetComponentInParent<TMP_Dropdown>()))

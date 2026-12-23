@@ -13,6 +13,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
     private readonly List<ProceduralLineRenderer> planeLines = new();
     private readonly Dictionary<ConstellationPlaneRecord, Vector3[]> idealOrbitCache = new();
 
+    private SimContext simulation;
     private ConstellationRegistry registry;
     private CameraController cameraController;
     private TrajectoryRenderer trajectoryRenderer;
@@ -35,6 +36,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
 
     public void Initialize(SimContext ctx)
     {
+        simulation = ctx;
         registry = ctx.ConstellationRegistry;
         cameraController = ctx.CameraController;
         trajectoryRenderer = ctx.TrajectoryRenderer;
@@ -79,7 +81,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
         bool visible = activeConstellation != null && trajectoryRenderer != null &&
                        CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera,
                            CameraVisibilityPolicy.SelectedBody(cameraController), trajectoryRenderer.lineDisableDistance);
-        SetAllVisible(visible);
+        SetAllVisible(visible && simulation?.UIRoot?.HideCurrentOrbit != true);
     }
 
     private void OnDestroy()
@@ -98,6 +100,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
 
     private void HandleConstellationsChanged()
     {
+        idealOrbitCache.Clear();
         membershipDirty = true;
         MarkOverlayDirty();
     }

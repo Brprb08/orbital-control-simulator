@@ -10,6 +10,9 @@ public partial class ManeuverNodeManager
     private double rendezvousEpoch;
     private NBody rendezvousBody;
     private NBody rendezvousTarget;
+
+    internal bool PlanUses(NBody body) => body && (EditingNode?.targetBody == body ||
+        CurrentNode?.targetBody == body || (HasRendezvousPlan && (rendezvousBody == body || rendezvousTarget == body)));
     public enum RendezvousOutcome { Succeeded, Failed, Canceled }
     public event System.Action<RendezvousOutcome, string> RendezvousEnded;
 
@@ -126,6 +129,11 @@ public partial class ManeuverNodeManager
             !plan.MatchesFlight(current, body.state.position, body.state.velocity, target.state.position, target.state.velocity))
             return false;
 
+        return InstallSchedule(body,target,plan,epoch,replacingPlan);
+    }
+
+    private bool InstallSchedule(NBody body,NBody target,RendezvousPlanner.Result plan,double epoch,bool replacingPlan)
+    {
         var nodes = new List<ManeuverNode>();
         foreach (var burn in plan.Burns)
         {
@@ -151,6 +159,7 @@ public partial class ManeuverNodeManager
         if (replacingPlan)
             ClearNode();
         thrustController?.StopForwardThrust();
+        context.Scenarios?.Modified();
         HasRendezvousPlan = true;
         rendezvousPlan = plan;
         rendezvousEpoch = epoch;

@@ -32,6 +32,7 @@ internal sealed class MissionSession
     {
         if (current != null) return;
         current = new MissionSession(source, definition);
+        TransitionCamera.Begin();
         foreach (var root in current.roots)
         {
             if (!root.activeSelf) continue;
@@ -69,6 +70,7 @@ internal sealed class MissionSession
         try
         {
             flight.Begin(mission);
+            TransitionCamera.End();
         }
         catch (System.Exception error)
         {
@@ -85,6 +87,7 @@ internal sealed class MissionSession
 
     private void Unload(Scene scene, MissionDefinition next)
     {
+        TransitionCamera.Begin();
         flight = null;
         Time.timeScale = 0;
         SceneManager.SetActiveScene(home);
@@ -100,6 +103,7 @@ internal sealed class MissionSession
             Time.timeScale = 0;
             foreach (var root in active) if (root) root.SetActive(true);
             current = null;
+            TransitionCamera.End();
             sandbox.Close();
         };
     }

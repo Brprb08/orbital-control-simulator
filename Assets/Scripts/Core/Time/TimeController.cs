@@ -25,6 +25,9 @@ public class TimeController : MonoBehaviour
     private float temporaryTimeScaleRestoreValue = 1f;
     private bool hasTemporaryTimeScaleRestoreValue;
     private bool planningHold;
+    internal bool Paused => isPaused;
+    internal float RequestedScale => previousTimeScale;
+
     public bool IsPlanningHeld => planningHold;
     public float ActiveTimeScale => isPaused || planningHold ? 0f : previousTimeScale;
     public float SimulationStepSeconds => BaseFixedDeltaTime * previousTimeScale;
@@ -90,6 +93,7 @@ public class TimeController : MonoBehaviour
 
     private void Update()
     {
+        if (planningHold) return;
         if (EventSystem.current != null &&
             EventSystem.current.currentSelectedGameObject != null &&
             EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() != null)

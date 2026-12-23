@@ -49,6 +49,8 @@ public class ObjectPlacementManager : MonoBehaviour
     [SerializeField] private PendingSatellitePlacement _pendingPlacement = new();
 
     // Public for RandomSatelliteSpawner
+    internal SatelliteSpawner OrbitSpawner => _satelliteSpawner;
+    internal int ConstellationLimit => _maxConstellationSatellites;
     public double Mu => _mu;
     public double EarthRadiusMeters => _earthRadiusMeters;
     public double MetersPerUnit => _metersPerUnit;

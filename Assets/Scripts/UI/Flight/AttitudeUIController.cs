@@ -32,8 +32,11 @@ public class AttitudeUIController : MonoBehaviour
     private bool _haveMirror = false;
     private bool _lastNodeBurnLock;
 
+    private SimContext scenarioContext;
+
     public void Initialize(SimContext ctx)
     {
+        scenarioContext = ctx;
         this.cameraTracker = ctx.CameraTracker;
         this.thrustController = ctx.ThrustController;
     }
@@ -249,7 +252,11 @@ public class AttitudeUIController : MonoBehaviour
             return;
 
         var att = CurrentAtt;
-        if (att) att.snapAttitude = snap;
+        if (att)
+        {
+            att.snapAttitude = snap;
+            scenarioContext?.Scenarios?.Modified();
+        }
     }
 
     void SetSlew(float degs)
@@ -258,7 +265,11 @@ public class AttitudeUIController : MonoBehaviour
             return;
 
         var att = CurrentAtt;
-        if (att) att.maxSlewRateDegPerSec = degs;
+        if (att)
+        {
+            att.maxSlewRateDegPerSec = degs;
+            scenarioContext?.Scenarios?.Modified();
+        }
     }
 
     // force a full refresh (used on Start/OnEnable/body switch)

@@ -5,7 +5,14 @@ public sealed class ConstellationRecord
     private readonly List<ConstellationPlaneRecord> planes;
 
     public string Id { get; }
-    public ConstellationDefinition Definition { get; }
+    public ConstellationDefinition Definition { get; private set; }
+
+    internal void ReplaceLayout(ConstellationDefinition definition, List<ConstellationPlaneRecord> layout)
+    {
+        Definition = definition;
+        planes.Clear();
+        planes.AddRange(layout);
+    }
     public IReadOnlyList<ConstellationPlaneRecord> Planes => planes;
 
     public string Name => Definition.NamePrefix;

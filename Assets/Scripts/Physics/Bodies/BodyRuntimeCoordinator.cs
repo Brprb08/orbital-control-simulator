@@ -30,6 +30,12 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     [SerializeField] private double accumulatedSimulationTime;
     // Keep the legacy float view for UI/node storage; prediction and integration use the exact clock.
     public float simulationTime => (float)accumulatedSimulationTime;
+    internal void RestoreClock(int step, double seconds)
+    {
+        simulationStep = step;
+        accumulatedSimulationTime = seconds;
+    }
+
     public double SimulationTimeSeconds => accumulatedSimulationTime;
     public bool IsNodeBurnInProgress =>
         ctx != null &&

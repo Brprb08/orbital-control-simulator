@@ -54,7 +54,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private Vector3 nodeBurnAngularMomentumCache = Vector3.up;
     private sbyte[] latchedParityBuffer; // −1/0/+1
 
-    private const float EarthRotationRate = 360f / 86164f; // deg/sec, sidereal
+    internal const float EarthRotationRate = 360f / 86164f; // deg/sec, sidereal
     private const float AtmosphericDragCutoffUnits = PhysicsConstants.AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
 
 
@@ -617,7 +617,10 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
             double deltaV = deltaVBuffer[i];
             if (body != null && deltaV > 0.0 && double.IsFinite(deltaV))
+            {
                 body.cumulativeDeltaVUsed += deltaV * (double)SimulationUnits.KilometersPerUnit;
+                body.RecordThrustChange();
+            }
         }
     }
 

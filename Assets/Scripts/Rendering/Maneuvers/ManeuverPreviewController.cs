@@ -66,6 +66,13 @@ public class ManeuverPreviewController : MonoBehaviour
         RequestRebuild(node, interactionActive, renderLine: true, immediate: false);
     }
 
+    internal void RestoreScheduledPreview(ManeuverNode node)
+    {
+        RequestRebuild(node, interactionActive: false, renderLine: true, immediate: true);
+        trajectoryRenderer.CommitPreviewAsPlannedManeuver();
+        trajectoryRenderer.ClearPreview();
+    }
+
     public void RequestReadoutRefresh(ManeuverNode node, bool immediate = false)
     {
         RequestRebuild(node, interactionActive: false, renderLine: false, immediate: immediate);

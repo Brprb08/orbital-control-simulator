@@ -352,6 +352,18 @@ public sealed class RendezvousPlanUIController : IDisposable
         Refresh();
     }
 
+    internal void RestoreFlight(RendezvousPlanner.Result plan,double start)
+    {
+        activePlan = plan;
+        activeEpoch = start;
+        activeBurnReadouts = BuildBurnReadouts(plan);
+        var goal = plan.Goal;
+        arrivalModeDropdown?.SetValueWithoutNotify(goal.Mode == RendezvousPlanner.ArrivalMode.Intercept ? 2 :
+            goal.Mode == RendezvousPlanner.ArrivalMode.Waypoint ? 1 : 0);
+        waypointDirectionDropdown?.SetValueWithoutNotify((int)goal.Direction);
+        waypointDistanceInput?.SetTextWithoutNotify(goal.DistanceMeters.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private void Schedule()
     {
         if (AlreadyRendezvoused())
@@ -691,7 +703,7 @@ public sealed class RendezvousPlanUIController : IDisposable
                 ? activeBurnReadouts[index] : null;
             double? dv = activePlan != null && index >= 0 && index < activePlan.BurnDeltaVs.Length
                 ? activePlan.BurnDeltaVs[index] : (double?)null;
-            AppendBurn(text, index + 1, direction, node.burnTime - now, node.duration, dv);
+            AppendBurn(text, index + 1 + (activePlan?.CompletedBeforeLoad ?? 0), direction, node.burnTime - now, node.duration, dv);
             index++;
         }
         return text.ToString().TrimEnd();

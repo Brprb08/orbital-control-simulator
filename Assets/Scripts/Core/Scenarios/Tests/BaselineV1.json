@@ -1,0 +1,220 @@
+{
+  "cameraMode": 2,
+  "cameraPosition": [
+    1993.87256,
+    629.979065,
+    -1245.91
+  ],
+  "cameraRotation": [
+    0.114159979,
+    -0.480662137,
+    0.0632799044,
+    0.8671374
+  ],
+  "communications": {
+    "beamDeg": 180,
+    "beamOutline": false,
+    "cones": 0,
+    "elevationDeg": 15,
+    "focus": 2,
+    "globe": 0,
+    "layer": 1,
+    "links": 0,
+    "nextId": 3,
+    "scope": 0,
+    "selectedId": "sat0",
+    "stations": [
+      {
+        "id": 1,
+        "normal": [
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "id": 2,
+        "normal": [
+          0,
+          1,
+          0
+        ]
+      }
+    ]
+  },
+  "constellations": [
+    {
+      "anomalyDeg": 0,
+      "axisM": 8100000,
+      "eccentricity": 0,
+      "fuelKg": 100,
+      "id": "atlas",
+      "inclinationDeg": 56,
+      "massKg": 500,
+      "name": "Atlas",
+      "perigeeDeg": 0,
+      "phase": 0,
+      "planes": 1,
+      "raanDeg": 30,
+      "slots": 2,
+      "spreadDeg": 360
+    }
+  ],
+  "createdUtc": "2026-12-23T02:37:49.4924308Z",
+  "distance": 2450,
+  "earthRotation": [
+    0,
+    -0.000146057922,
+    0,
+    1
+  ],
+  "gameVersion": "0.1.0",
+  "modifiedUtc": "2026-12-23T02:37:49.4924308Z",
+  "name": "Baseline V1",
+  "paused": false,
+  "pivotRotation": [
+    -0.1141608,
+    0.480661958,
+    -0.06328035,
+    -0.8671373
+  ],
+  "satellites": [
+    {
+      "deltaVMps": 0,
+      "density": 1225000000.0,
+      "departed": false,
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "dragAreaM2": 0,
+      "dragCoefficient": 2.2,
+      "dryKg": 3000,
+      "fuelKg": 200,
+      "group": null,
+      "id": "solo",
+      "ispS": 300,
+      "name": "Elliptical",
+      "plane": 0,
+      "pointing": 0,
+      "positionM": [
+        0,
+        24530.9893987828,
+        13370984.02112831
+      ],
+      "radiusM": 10,
+      "roll": 1,
+      "rotation": [
+        0,
+        0.7071995,
+        0.7070141,
+        0
+      ],
+      "slew": 60,
+      "slot": 0,
+      "snap": false,
+      "throttle": 1,
+      "thrustN": 50000,
+      "unlimited": true,
+      "velocityMps": [
+        0,
+        6289.992104872769,
+        -8.695091015365817
+      ]
+    },
+    {
+      "deltaVMps": 0,
+      "density": 1225000000.0,
+      "departed": false,
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "dragAreaM2": 0,
+      "dragCoefficient": 2.2,
+      "dryKg": 500,
+      "fuelKg": 100,
+      "group": "atlas",
+      "id": "sat0",
+      "ispS": 300,
+      "name": "Atlas P01-01",
+      "plane": 0,
+      "pointing": 0,
+      "positionM": [
+        7013706.719865612,
+        3256.7812822296833,
+        4051901.944791656
+      ],
+      "radiusM": 20,
+      "roll": 1,
+      "rotation": [
+        -0.158939034,
+        -0.482412755,
+        -0.688866735,
+        0.5171837
+      ],
+      "slew": 60,
+      "slot": 0,
+      "snap": false,
+      "throttle": 1,
+      "thrustN": 50000,
+      "unlimited": true,
+      "velocityMps": [
+        -1964.309388793646,
+        5815.680535143188,
+        3395.479252819716
+      ]
+    },
+    {
+      "deltaVMps": 0,
+      "density": 1225000000.0,
+      "departed": false,
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "dragAreaM2": 0,
+      "dragCoefficient": 2.2,
+      "dryKg": 500,
+      "fuelKg": 100,
+      "group": "atlas",
+      "id": "sat1",
+      "ispS": 300,
+      "name": "Atlas P01-02",
+      "plane": 0,
+      "pointing": 0,
+      "positionM": [
+        3355627.1228329036,
+        4750668.72779313,
+        5637456.267326631
+      ],
+      "radiusM": 20,
+      "roll": 1,
+      "rotation": [
+        -3.77489471e-08,
+        0,
+        0,
+        1
+      ],
+      "slew": 60,
+      "slot": 1,
+      "snap": false,
+      "throttle": 1,
+      "thrustN": 50000,
+      "unlimited": true,
+      "velocityMps": [
+        -5684.082959539614,
+        4110.312831575351,
+        -80.36790217447593
+      ]
+    }
+  ],
+  "saveVersion": 1,
+  "selectedId": "sat0",
+  "simulationSeconds": 3.899999912828207,
+  "step": 195,
+  "warp": 1
+}

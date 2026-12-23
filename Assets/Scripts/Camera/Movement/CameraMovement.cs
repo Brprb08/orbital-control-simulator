@@ -78,10 +78,12 @@ public class CameraMovement : MonoBehaviour
     private float pitch = 20f;
     public float sensitivity = 100f;
 
+    private SimContext simulation;
     private bool isRightMouseHeld = false;
     /// <summary>Initializes references from the simulation context.</summary>
     public void Initialize(SimContext ctx)
     {
+        simulation = ctx;
         mainCamera = GetComponentInChildren<Camera>();
     }
 
@@ -92,6 +94,11 @@ public class CameraMovement : MonoBehaviour
     void Update()
     {
         RotatedThisFrame = ZoomedThisFrame = false;
+        if (simulation?.UIRoot?.GroundTrackOpen == true)
+        {
+            isRightMouseHeld = false;
+            return;
+        }
         if (!isFreeCamMode)
         {
             if (Input.GetMouseButtonDown(1))

@@ -487,7 +487,7 @@ public sealed class MissionConsole : MonoBehaviour
         MissionSession.Leave(retry ? flight.Mission : null);
     }
 
-    private void Notify(string message)
+    internal void Notify(string message)
     {
         notice.text = message;
         notice.gameObject.SetActive(true);

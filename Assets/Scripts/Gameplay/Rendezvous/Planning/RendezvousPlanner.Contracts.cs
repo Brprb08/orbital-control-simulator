@@ -136,6 +136,7 @@ public static partial class RendezvousPlanner
         public Result[] Candidates;
         public Burn[] Burns;
         public double[] BurnDeltaVs;
+        internal int CompletedBeforeLoad;
         public Timeline Prediction, CoastReference;
         public double ArrivalSeconds, SeparationMeters, RelativeSpeed, DeltaV, FuelKg;
         public ArrivalGoal Goal;

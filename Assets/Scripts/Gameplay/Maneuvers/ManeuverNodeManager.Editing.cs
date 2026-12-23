@@ -132,6 +132,7 @@ public partial class ManeuverNodeManager
         BuildNodeFixedStepSchedule(node);
 
         node.isFinalized = true;
+        context.Scenarios?.Modified();
         node.marker.transform.SetParent(null, true);
         node.pinnedWorldPosition = node.marker.transform.position;
         node.isPinned = true;

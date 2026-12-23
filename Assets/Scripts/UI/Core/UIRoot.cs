@@ -18,6 +18,13 @@ public class UIRoot : MonoBehaviour
     private TutorialUIController tutorialUI;
     private PlacementUIController placementUI;
     private UnityEngine.UI.Button displayButton;
+    private UnityEngine.UI.Button mapButton, editOrbitButton;
+    private GroundTrackMap groundTrack;
+    private UnityEngine.UI.Button commsButton, conesButton, findMember;
+    private TMPro.TMP_Text coneCaption;
+    private GlobeComms comms;
+    internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
+    public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
     private bool displayExpanded = true;
     private FlightUIController flightUI;
     private CameraModeUIController cameraModeUI;
@@ -85,6 +92,44 @@ public class UIRoot : MonoBehaviour
 
         var attitude = FlightHud.ApplyLayout(refs);
         flightUI.SetAttitudeButton(attitude);
+        mapButton = Instantiate(refs.flight.burnControlButton, refs.trajectory.toggleOptionsPanel.transform.parent);
+        mapButton.name = "Btn_GroundTrack";
+        FlightHud.Fit(mapButton, 224, 42, -270, 475);
+        var mapLabel = mapButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        if (mapLabel) mapLabel.text = "Ground Track   [M]";
+        buttons.Bind(mapButton, ToggleMap);
+        editOrbitButton = Instantiate(mapButton, mapButton.transform.parent);
+        editOrbitButton.name = "Btn_EditOrbit";
+        FlightHud.Fit(editOrbitButton, 174, 42, 222, 475);
+        editOrbitButton.GetComponentInChildren<TMPro.TMP_Text>(true).text = "Edit Orbit";
+        buttons.Bind(editOrbitButton, () =>
+        {
+            EnsureMap();
+            groundTrack.OpenEditor(cameraTracker.CurrentBody);
+        });
+        conesButton = Instantiate(mapButton, mapButton.transform.parent);
+        conesButton.name = "Btn_Cones";
+        FlightHud.Fit(conesButton, 214, 42, 428, 475);
+        findMember = Instantiate(mapButton, mapButton.transform.parent);
+        findMember.name = "Btn_FindMember";
+        FlightHud.Fit(findMember, 220, 38, 810, -139);
+        findMember.GetComponentInChildren<TMPro.TMP_Text>(true).text = "Find satellite";
+        buttons.Bind(findMember, () =>
+        {
+            EnsureMap();
+            groundTrack.FindMember();
+        });
+        coneCaption = conesButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        buttons.Bind(conesButton, CycleCones);
+        commsButton = Instantiate(refs.flight.burnControlButton, mapButton.transform.parent);
+        commsButton.name = "Btn_GlobeComms";
+        FlightHud.Fit(commsButton, 224, 42, -506, 475);
+        commsButton.gameObject.SetActive(false);
+        buttons.Bind(commsButton, () =>
+        {
+            if (comms) comms.Cycle();
+            EventSystem.current?.SetSelectedGameObject(null);
+        });
         displayButton = FlightHud.DisplayButton(refs);
         buttons.Bind(displayButton, () =>
         {
@@ -111,9 +156,69 @@ public class UIRoot : MonoBehaviour
         RefreshAll();
     }
 
+    private void ToggleMap()
+    {
+        if (!GroundTrackOpen && (!mapButton || !mapButton.gameObject.activeInHierarchy)) return;
+        EventSystem.current?.SetSelectedGameObject(null);
+        EnsureMap();
+        groundTrack.Toggle();
+    }
+
+    internal ScenarioData.Communications CaptureCommunications() =>
+        groundTrack?.CaptureSettings(comms.DisplayMode) ?? new ScenarioData.Communications();
+
+    internal void LoadCommunications(ScenarioData.Communications data, System.Collections.Generic.Dictionary<string,NBody> bodies)
+    {
+        EnsureMap();
+        comms.DisplayMode = data.globe;
+        groundTrack.LoadSettings(data, bodies);
+    }
+
+    private void EnsureMap()
+    {
+        if (groundTrack == null)
+        {
+            groundTrack = new GroundTrackMap(ctx, mapButton.GetComponentInParent<Canvas>().rootCanvas,
+                refs.timeControls.timeControlsPanel.transform);
+            comms = gameObject.AddComponent<GlobeComms>();
+            comms.Initialize(ctx, groundTrack, commsButton.GetComponentInChildren<TMPro.TMP_Text>(true));
+        }
+    }
+
     private void LateUpdate()
     {
+        if (ctx?.Scenarios?.Open == true) return;
         flightUI?.Tick();
+        if (groundTrack != null && groundTrack.Editing)
+        {
+            groundTrack.TickEditor();
+            return;
+        }
+        bool mapKey = Input.GetKeyDown(KeyCode.M);
+        bool coneKey = Input.GetKeyDown(KeyCode.C) && !GroundTrackOpen &&
+            conesButton && conesButton.isActiveAndEnabled && conesButton.interactable;
+        if ((mapKey || coneKey) && groundTrack?.FlightPickerOpen != true && !Input.GetMouseButton(0))
+        {
+            var focus = EventSystem.current?.currentSelectedGameObject;
+            if (!focus || (!focus.GetComponentInParent<TMPro.TMP_InputField>() &&
+                !focus.GetComponentInParent<UnityEngine.UI.InputField>()))
+            {
+                if (mapKey && mapButton) ToggleMap();
+                else if (coneKey && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+                    CycleCones();
+            }
+        }
+        if (GroundTrackOpen) groundTrack.Tick();
+        if (comms)
+        {
+            if (!GroundTrackOpen) RefreshConeButton();
+            bool show = !GroundTrackOpen &&
+                (mapButton.gameObject.activeInHierarchy || (!gameplayVisible && !cameraTracker.IsFree &&
+                 !ctx.IsMission && !flightUI.Rendezvous.IsModeActive));
+            UIHelpers.SetActive(commsButton.gameObject, show && groundTrack.Stations.Count > 0);
+            show &= groundTrack.Stations.Count > 0 || groundTrack.ConeEnabled;
+            if (comms.enabled != show) comms.enabled = show;
+        }
     }
 
     private void OnDestroy()
@@ -121,6 +226,7 @@ public class UIRoot : MonoBehaviour
         UnbindCameraEvents();
         buttons.Clear();
 
+        groundTrack?.Dispose();
         timeUI?.Dispose();
         trajectoryUI?.Dispose();
         flightUI?.Dispose();
@@ -198,6 +304,18 @@ public class UIRoot : MonoBehaviour
         ApplyFlightControls(view);
     }
 
+    private void CycleCones()
+    {
+        EnsureMap();
+        groundTrack.CycleCones();
+        RefreshConeButton();
+    }
+
+    private void RefreshConeButton()
+    {
+        if (coneCaption) coneCaption.text = groundTrack?.ConeCaption ?? "Cones: Off  [C]";
+    }
+
     private void ApplyDisplayControls(Visibility view)
     {
         bool available = view.Gameplay && !view.Free;
@@ -217,6 +335,14 @@ public class UIRoot : MonoBehaviour
     private void ApplyFlightControls(Visibility view)
     {
         flightUI.Apply(view);
+        bool inspect = !view.Free && !ctx.IsMission && !ctx.IsMissionReview && !flightUI.Rendezvous.IsModeActive;
+        if (mapButton) mapButton.gameObject.SetActive(inspect);
+        if (conesButton) conesButton.gameObject.SetActive(inspect);
+        if (findMember) findMember.gameObject.SetActive(view.Flight && !ctx.IsMission && !view.BurnActive &&
+            CameraVisibilityPolicy.TryGetSelectedConstellation(cameraTracker, ctx.ConstellationRegistry, out _, out _));
+        RefreshConeButton();
+        if (editOrbitButton) editOrbitButton.gameObject.SetActive(inspect && !view.BurnActive);
+        if (GroundTrackOpen && (view.Free || (gameplayVisible && !mapButton.gameObject.activeSelf))) groundTrack.Toggle();
         tutorialController?.SetRightSide(flightUI.Rendezvous.IsModeActive ||
             (refs.flight.maneuverNodePanel && refs.flight.maneuverNodePanel.activeSelf));
         if (ctx.IsMission)
