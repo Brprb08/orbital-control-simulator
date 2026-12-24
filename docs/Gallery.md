@@ -1,47 +1,47 @@
 # Orbital Control Simulator in flight
 
-[Home](../README.md) · [Try these in the sandbox](User-Guide.md)
+[← Back to README](../README.md)
 
-These are 1920 × 1080 captures from the Unity scene. The fleet and transfer examples use custom starting conditions. Open any image for the full-size view.
+Captured in Unity at 1920 × 1080 using custom sandbox scenarios and the first mission.
 
 ## Six planes over Africa
 
 ![Illuminated Earth and six orbital planes](screenshots/atlas-over-africa.png)
 
-The blue lines are the six orbital planes of Atlas, with eight satellites per plane. The HUD is hidden here. The day–night boundary cuts across the Indian Ocean.
+Atlas has 48 satellites in six orbital planes. The HUD is hidden for this view.
 
 ## Earth view
 
 ![Atlas selected in Earth view with the compact HUD](screenshots/earth-view.png)
 
-The same constellation from the other side of the Atlantic. Look at perigee and apogee along the bottom. The small difference between them is deliberate. This setup has an eccentricity of 0.02.
+The same constellation over the Atlantic, with one plane selected and compact telemetry along the bottom.
 
 ## Two burns
 
 ![A second prograde burn being edited after the first has been placed](screenshots/maneuver-queue.png)
 
-The first burn is locked in. The second is still a draft. The gold line updates as you move the node, and the panel on the left shows what the second burn adds.
+The first burn is locked in. Move the second node and the gold line previews the new orbit.
 
 ## Rendezvous
 
 ![Kestrel's proposed transfer to Relay with two burns and a predicted pass](screenshots/rendezvous.png)
 
-Kestrel and Relay start on different orbits. Here the planner has the clock held for review. Check the predicted separation **and** relative speed before starting the plan.
+Kestrel and Relay start in different orbits. The clock stops here so you can review the two burns and check the closing speed at arrival.
 
 ## A Little Higher
 
 ![Mission target ring and burn preview from the first flight on Easy](screenshots/a-little-higher.png)
 
-The starting orbit is 400 km. A nine-second prograde burn puts the predicted apogee at about 958 km, just inside the 1,000 ± 50 km target. The preview looks good. You still have to fly it.
+A nine-second prograde burn would raise apogee from 400 km to 958 km. That just sneaks inside the mission’s 1,000 ± 50 km target.
 
 ## Ground track
 
 ![Selected Atlas satellite, its ground track and five ground stations](screenshots/ground-track.png)
 
-The gold marker is the selected spacecraft. Follow the solid line toward the next pass. The five stations share the map with the 48 Atlas satellites and five spacecraft already in the sandbox.
+The gold marker follows one Atlas satellite. The solid line shows where it’s going and the dashed line shows where it’s been.
 
 ## Coverage over six hours
 
 ![Coverage heatmap, station links and six-hour analysis panel](screenshots/coverage-analysis.png)
 
-Same fleet, different question. The colors show how many links are available at each location right now. The panel on the left samples the next six hours. Change the minimum elevation and watch what happens to the gaps.
+The colors show how many links are available right now. The panel on the left forecasts the next six hours.

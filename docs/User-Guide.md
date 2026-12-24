@@ -1,8 +1,29 @@
 # Sandbox guide
 
-[Home](../README.md) · [Installation and first flight](Getting-Started.md) · [Physics](Orbital-Mechanics.md)
+[← Back to README](../README.md)
 
-[Placement](#put-a-satellite-in-the-sandbox) · [Burns](#plan-a-burn) · [Rendezvous](#meet-another-satellite) · [Ground Track](#will-a-station-see-it) · [Missions](#missions) · [Saves](#keep-an-experiment)
+## First flight
+
+Choose **Free Cam → Cartesian**. Use these values for a first pass.
+
+| Field | Enter | What it means |
+| --- | --- | --- |
+| Position | `700,0,0` | 7,000 km from Earth's center |
+| Mass | `500` | 500 kg |
+| Radius | `2,2,2` | 2 m on each axis |
+
+Click **Place Satellite → Circularize → Set Velocity**. You should see roughly **622 km** of altitude and **7,546 m/s** of speed. A lap takes about **97 minutes** of simulation time.
+
+A heads-up on units. One Cartesian position unit is 10 km. In the Kepler and constellation forms, the same orbit takes a semi-major axis of **7,000,000 meters**. If you typed 622 into either form, you're going to have a bad time.
+
+### Raise the orbit
+
+1. Press **R** to return to 1×. Open the attitude controls and point prograde, along the direction of travel.
+2. Apply a short burst of thrust. Watch **apogee**. Most of the change shows up on the other side of the orbit.
+3. Stop thrusting, speed up and coast toward apogee. Switch to **Data / Detailed** for the countdown. Slow down again before you get there.
+4. Burn prograde near apogee. Now watch **perigee** come up. Stop as the two readings approach each other.
+
+It's pretty easy to go right past circular and end up with a new apogee on the opposite side. That's a good reason to try the same thing with a maneuver node.
 
 ## Put a satellite in the sandbox
 
@@ -30,7 +51,7 @@ OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,
 ISS (ZARYA),1998-067A,2026-12-23T12:15:03.526272,15.49964450,.0006747,51.6328,83.0428,159.0065,201.1202,0,U,25544,999,60110,.81399E-4,.4187E-4,0
 ```
 
-Set the clock close to the epoch under **Simulation → Physics → Earth & Sun** before placing it. For comparisons, check that both tools are showing the same UTC and using the same [altitude reference](Orbital-Mechanics.md). The importer runs SGP4 once to initialize the flight. It doesn't fetch updates from a tracking service.
+Set the clock close to the epoch under **Simulation → Physics → Earth & Sun** before placing it. For comparisons, check that both tools are showing the same UTC and using the same altitude reference. The importer runs SGP4 once to initialize the flight. It doesn't fetch updates from a tracking service.
 
 ## Read the orbit
 
@@ -38,7 +59,7 @@ Switch **Data** between Hidden, Compact and Detailed. Hover over a label or valu
 
 In **Simulation → Physics**, J2 starts off and drag starts on. Clear or finish any active plan before changing the model. Switching drag off leaves your area and drag coefficient intact. Try toggling one effect at a time from the same saved state.
 
-**R** returns to 1×. Manual thrust works at 30× or below. The [warp limits](Performance.md) depend on how many satellites are in the sandbox.
+**R** returns to 1×. Manual thrust works at 30× or below. The warp limits depend on how many satellites are in the sandbox.
 
 ## Plan a burn
 
@@ -49,8 +70,6 @@ In **Simulation → Physics**, J2 starts off and drag starts on. Clear or finish
 5. Let the clock reach the burn window. The engine fires automatically. Compare the resulting orbit with the preview.
 
 Sandbox craft start with unlimited fuel. Open **Engine** to configure propulsion and finite propellant. With finite fuel the spacecraft gets lighter as it burns, and the engine cuts off if the tank empties.
-
-[See a two-burn plan in the gallery](Gallery.md#two-burns).
 
 ## Meet another satellite
 
@@ -92,4 +111,8 @@ Your sandbox pauses during a mission. If you're in Rendezvous, return to **Norma
 
 **Esc** opens the simulation menu. **Ctrl+S** saves, **Ctrl+Shift+S** saves under a new name and **Ctrl+O** opens the library. Save manually when the exact instant matters. Time passing alone doesn't trigger the unsaved edits prompt.
 
-Use **Settings → Open saves folder** for local files. The [scenario notes](../Assets/Scripts/Core/Scenarios/README.md) cover JSON export, the compressed .orbit format and separate editor autosaves.
+Use **Settings → Open saves folder** for local files. Manual saves are compressed `.orbit` files. Use JSON export for an editable copy. Editor autosaves are stored separately. Stopping Play from the Unity toolbar can skip the save prompt.
+
+## Build for Windows
+
+Open **File → Build Profiles**, select Windows x86-64, include the OrbitSimulation scene and choose **Build And Run**. Keep the data folder and libraries alongside the executable.
