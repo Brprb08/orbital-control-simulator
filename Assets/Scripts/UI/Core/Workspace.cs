@@ -77,7 +77,8 @@ public partial class UIRoot
         {
             pauseOnMap=GroundTrackOpen;
             var pause=(RectTransform)refs.timeControls.pauseButton.transform;
-            if (pauseOnMap) pause.position=hud.TransformPoint(new Vector3(810,414,0));
+            // Center Pause below the UTC readout, above the map's top edge.
+            if (pauseOnMap) pause.position=hud.TransformPoint(new Vector3(760,380,0));
             else pause.anchoredPosition=pausePosition;
         }
         bool tracking=cameraTracker.Mode!=CameraMode.Free &&
