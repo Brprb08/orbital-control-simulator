@@ -6,7 +6,7 @@
 
 ## Architecture
 
-The simulator keeps flight physics, rendering and trajectory previews separate. A preview can be thrown away halfway through editing a burn. The spacecraft will keep moving.
+I keep the live flight state separate from the trajectory shown in Unity. Editing a maneuver can invalidate the whole preview without changing the spacecraft's position, velocity or fuel.
 
 | Layer | Responsibility |
 | --- | --- |
@@ -14,7 +14,7 @@ The simulator keeps flight physics, rendering and trajectory previews separate. 
 | Native C++ | Double-precision propagation, force evaluation, fuel consumption and delivered delta-v |
 | GPU compute | RK4 sampling for numerical gravity previews |
 
-Unity batches the fleet into one call to the C++ solver and reuses the same arrays each tick.
+Unity passes the fleet to the native solver in batches. I reuse the same arrays across physics ticks so each satellite doesn't need its own call into the DLL.
 
 <details>
 <summary>Where to find the flight code</summary>
@@ -29,34 +29,28 @@ The C++ implementation lives in `Assets/Plugins/Source/Dopri54Physics.cpp`. Rebu
 
 The base physics tick is 0.02 s. At 2,500×, a single call has to account for 50 seconds of flight. A five-second maneuver can start and finish inside that interval.
 
-If ignition is scheduled for 12 seconds into the tick, the sequence is **12 seconds coasting, 5 seconds firing, 33 seconds coasting**. Fire those same five seconds at the start of the tick and you end up in a different orbit.
+I handle burn timing in C#. The flight loop splits the tick at ignition and cutoff, then passes each part to the native solver. A burn scheduled 12 seconds into that tick gets 12 seconds of coasting, 5 seconds under thrust and 33 seconds of coasting afterward.
 
-Unity splits the tick at ignition and cutoff. The C++ solver then chooses a step size for each satellite. One spacecraft can coast in long steps while another takes much shorter steps as it enters the atmosphere.
+The C++ solver picks its own step size for each satellite. That keeps a single spacecraft entering the atmosphere from forcing the entire fleet to take smaller steps.
 
-**What if two satellites pass through each other between ticks?** They could be kilometers apart at both ends of the tick. The simulator first rules out pairs that couldn't have met. For the remaining pairs, it uses their starting and ending positions and velocities to estimate the paths they took and checks for contact along the way.
+For collisions, I check the path between updates. The simulator filters out pairs that can't come into contact, then uses the start and end positions and velocities to estimate the relative motion of each remaining pair. That catches crossings a position check at the end of the tick would miss.
 
 <details>
-<summary>How the solver picks a step size</summary>
+<summary>Native solver settings</summary>
 
-Dormand–Prince 5(4) gives two estimates of the spacecraft's next position and velocity. If they disagree too much, the solver retries with a shorter step before updating the spacecraft or spending any fuel.
-
-During live flight, steps are capped at 5 seconds while coasting and 0.5 seconds under thrust. The solver stops reducing a step at 2.5 milliseconds. Those checks only cover one step, which is why I also compare entire flights at different speeds.
+The native solver uses adaptive Dormand–Prince 5(4). A rejected step leaves position, velocity and fuel unchanged. In live flight, I cap steps at 5 seconds while coasting and 0.5 seconds under thrust, with a 2.5 ms floor on retries.
 
 </details>
 
 ## Forces
 
-Start with Earth's gravity and you can fly a simple two-body orbit. Turn on **J2** and **atmospheric drag** independently to see what each one changes.
+J2 and atmospheric drag are independent settings. I use the same four combinations across live flight, trajectory prediction, maneuver planning, rendezvous and Ground Track.
 
-**J2 changes the direction an orbit faces.** Earth bulges at the equator, and the extra pull from that bulge can slowly rotate an inclined orbital plane. It's the effect that makes a Sun-synchronous orbit possible.
+**J2.** The native solver and GPU predictor both calculate the correction directly from the spacecraft's position relative to Earth. Unity's Y axis points north, so both use the Y component divided by the distance from Earth's center. Neither needs a separate latitude or longitude lookup.
 
-So where does latitude come in? Unity's Y axis points north. At the equator, Y is zero. Over the North Pole, Y equals the full distance from Earth's center. The ratio between the two gives the solver the latitude information it needs. Longitude drops out because the bulge is symmetric around the spin axis.
+**Drag.** I originally skipped drag if a satellite started the tick above the atmosphere. At high time warp that missed entries partway through a tick. The solver now uses speed and a conservative estimate of gravitational acceleration to rule out crossings before skipping the calculation. For possible crossings it samples density along the path and uses velocity relative to the rotating atmosphere.
 
-**Drag depends on how fast you're moving through the air.** The atmosphere rotates with Earth. Two satellites at the same altitude and speed can experience different drag if one flies east and the other west.
-
-At high time warp, checking altitude just once per tick used to miss satellites entering the atmosphere. Now the solver skips drag only when it can rule out a crossing during the coast.
-
-**Fuel adds mass.** A lighter spacecraft gets more acceleration from the same engine. The solver updates mass during a burn and cuts the engine if the tank runs dry, even halfway through a tick.
+**Propulsion.** With finite fuel enabled, the solver updates mass throughout the burn and cuts thrust at fuel exhaustion, even if there's time left on the scheduled maneuver.
 
 <details>
 <summary>Atmosphere data and model limits</summary>
@@ -67,16 +61,9 @@ Density comes from 201 samples in PDAS Table 1 of the *U.S. Standard Atmosphere 
 
 ## Earth and frames
 
-**Why did the same ISS import give me both 414 km and 421 km?**
+An ISS import is where the altitude discrepancy showed up. Twelve minutes after the data epoch, the sim reported **414.019 km** using Earth's equatorial radius. The same position came out to **420.958 km** above the WGS84 ellipsoid.
 
-Twelve minutes after the timestamp in the orbit data, I got two answers for the same position. Subtracting Earth's equatorial radius gave me 414.019 km. Measuring height above the WGS84 ellipsoid gave me 420.958 km.
-
-Earth flattens toward the poles. Even in a perfectly circular polar orbit, the ground gets closer and farther away twice per orbit.
-
-- **HUD altitude** measures height above the WGS84 ellipsoid. Ground stations use the same shape to work out their local horizon.
-- **Apogee and perigee** use a fixed equatorial radius as the reference. Orbit design and mission targets follow that convention too.
-
-Turning off J2 changes the gravity calculation. Earth keeps its shape either way.
+I use WGS84 for HUD altitude, atmospheric density and ground station horizons, even with J2 disabled. I kept the fixed equatorial reference for apogee, perigee, orbit inputs and mission targets so a circular polar orbit still reads as circular.
 
 <details>
 <summary>Orbit imports, coordinates and time</summary>
@@ -89,7 +76,7 @@ One Unity distance unit represents 10 km. Equatorial coordinates (X, Y, Z) becom
 
 ## Prediction and planning
 
-Drawing a simple ellipse is cheap. Predicting where a spacecraft will end up after four burns, each starting from the orbit left by the last one, takes more work.
+The trajectory renderer picks a prediction method based on the forces involved and whether the preview includes a burn.
 
 | Path | Use |
 | --- | --- |
@@ -97,9 +84,9 @@ Drawing a simple ellipse is cheap. Predicting where a spacecraft will end up aft
 | GPU RK4 | Numerical gravity previews, including J2 |
 | Native propagation | Drag-sensitive coasts, finite burns and matched encounter predictions |
 
-Two satellites can reach the same point at the same time and still fly right past each other. The rendezvous planner checks relative velocity at arrival along with position, thrust and fuel. The clock holds while you review the plan.
+The maneuver planner chains up to four burns. Each node starts from the predicted state left by the previous burn. The rendezvous planner evaluates arrival position and relative velocity against the available thrust and fuel, then holds the clock while the plan is under review.
 
-**Why aren't apogee and perigee always opposite each other?** With J2 enabled, a nearly circular orbit can have small variations in radius that a single ellipse doesn't capture. The renderer can follow the predicted path and look for where the spacecraft switches from moving outward to inward, or vice versa. If it can't pin down a direction, it hides that marker.
+Near-circular orbits with J2 were a problem for the apsis markers. The altitude readouts could show a small difference while the lines still pointed in the wrong directions. In those cases the renderer can search the predicted coast for the actual high and low points in orbital radius. It hides a marker if it can't reliably place it.
 
 <details>
 <summary>When previews refresh</summary>
@@ -110,7 +97,7 @@ Near a low pass, continuous refresh switches on at 480 km and off again at 520 k
 
 ## Performance
 
-**With 1,000 satellites spread around one orbit, a physics tick took 1.49 ms.** Packing them closer together more than doubled that time. The fleet size stayed the same, but more pairs needed a closer collision check.
+Fleet spacing had a bigger impact than I expected. At 1,000 satellites, packing the same fleet closer together more than doubled the median physics time. More pairs made it through the initial collision filter.
 
 | Distribution | Median tick |
 | --- | ---: |
@@ -139,14 +126,14 @@ The simulator limits time warp as the fleet grows.
 
 ## Validation
 
-**Does time warp change where you end up?** I replayed the same four short burns at 1× and 2,500×. After 6,000 simulated seconds, the final positions differed by about a millimeter in both tests.
+**Burn timing.** I replayed the same four short burns at 1× and 2,500×. After 6,000 simulated seconds, the final positions differed by about a millimeter in both tests.
 
 | Gravity | Position | Velocity |
 | --- | ---: | ---: |
 | Central only | 1.033 mm | 1.136 µm/s |
 | Central + J2 | 1.045 mm | 1.149 µm/s |
 
-That tells me the two runs agree. They could still share the same bug. So for J2, I compared the simulated rotation rate of the orbital plane with an independent first-order prediction.
+**J2 drift.** Both replays use the same gravity code, so I also checked the simulated rotation of the orbital plane against an independent first-order prediction.
 
 | Inclination | Simulated (°/day) | First order (°/day) |
 | ---: | ---: | ---: |
@@ -154,9 +141,7 @@ That tells me the two runs agree. They could still share the same bug. So for J2
 | 90° | 0.000000 | 0.000000 |
 | 97.87377° | +0.989320 | +0.985626 |
 
-The direction reverses on opposite sides of 90°, and the polar case stays put. A sign error in the gravity code could pass the replay test and fail this one.
-
-**How close is the GPU preview?** In a 10-minute coast test, the preview differed from the reference by 5.19 m with J2 off and 2.46 m with it on. Over a full orbit, separate J2 tests saw peak sampled differences of 134 m for a circular orbit and 167 m at an eccentricity of 0.6. Those numbers depend on the trajectory.
+**GPU prediction.** In a 10-minute coast test, the preview differed from the reference by 5.19 m with J2 off and 2.46 m with it on. Over a full orbit, separate J2 tests saw peak sampled differences of 134 m for a circular orbit and 167 m at an eccentricity of 0.6. Those numbers depend on the trajectory.
 
 <details>
 <summary>Atmosphere checks and running the tests</summary>
