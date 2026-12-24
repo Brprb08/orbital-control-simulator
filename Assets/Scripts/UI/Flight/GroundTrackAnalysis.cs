@@ -40,8 +40,8 @@ internal sealed partial class GroundTrackMap
         Button("Done", 213, 330, 100, CloseAnalysis, analysis);
         analysisScope = Row(278, 20, 36);
         analysisScope.richText = false;
-        liveArea = Row(216, 22, 78);
-        liveSites = Text(analysis, "", -78, 152, 370, 19, TextAlignmentOptions.MidlineLeft);
+        liveArea = Row(215, 20, 84);
+        liveSites = Text(analysis, "", -78, 152, 370, 18, TextAlignmentOptions.MidlineLeft);
         nextStation = Button("Next station", 192, 151, 142, () =>
         {
             if (plot.Sites.Count == 0) return;
@@ -59,11 +59,17 @@ internal sealed partial class GroundTrackMap
             }, analysis).GetComponentInParent<Button>().image;
         }
         Button("Refresh forecast", 161, 87, 204, InvalidateAnalysis, analysis);
-        forecastAge = Row(34, 18, 34);
-        prediction = Row(-29, 21, 90);
-        stationStats = Row(-135, 21, 110);
-        timelineLabel = Row(-209, 18, 32);
-        method = Row(-326, 16, 69);
+        forecastAge = Row(34, 19, 30);
+        prediction = Row(-24, 19, 92);
+        stationStats = Row(-133, 20, 108);
+        timelineLabel = Row(-209, 18, 30);
+        method = Row(-326, 16, 70);
+        foreach (int y in new[] { 257, -73 })
+        {
+            var rule = Box(analysis, "Section divider", 0, y, 526, 1).gameObject.AddComponent<Image>();
+            rule.color = new Color32(86, 155, 179, 105);
+            rule.raycastTarget = false;
+        }
         BuildInspector();
         areaGrid = new CoverageAnalysis.Grid(256);
         analysis.gameObject.SetActive(false);
@@ -153,13 +159,14 @@ internal sealed partial class GroundTrackMap
         string title = Editing ? (changed ? "Proposed" : edit.Group != null ? "Saved design" : "Current") :
             scope == Scope.Constellation ? group.Name : scope == Scope.Single ? selected.name : "All satellites";
         analysisScope.text = $"{title}    /    {p.Positions.Count} in scope";
-        liveArea.text = $"{Cyan}EARTH NOW</color>     {Percent(covered)} covered      {Percent(1 - covered)} uncovered\n" +
-            $"2+ satellites   {Percent(area.Two)}       4+   {Percent(area.Four)}       Mean   {mean:F2}";
+        liveArea.text = $"{Cyan}EARTH NOW</color><pos=52%>Mean links<pos=80%>{mean:F2}\n" +
+            $"Covered<pos=28%>{Percent(covered)}<pos=52%>Uncovered<pos=80%>{Percent(1 - covered)}\n" +
+            $"2+ satellites<pos=28%>{Percent(area.Two)}<pos=52%>4+ satellites<pos=80%>{Percent(area.Four)}";
         nextStation.gameObject.SetActive(p.Sites.Count > 1);
         liveSites.rectTransform.sizeDelta = new Vector2(p.Sites.Count > 1 ? 370 : 526, 46);
         liveSites.rectTransform.anchoredPosition = new Vector2(p.Sites.Count > 1 ? -78 : 0, 152);
         liveSites.text = p.ActiveSite < 0 ? "Place a station on the map for contact and outage times." :
-            $"{active}/{p.Sites.Count} stations online    /    GS{stationIds[p.ActiveSite]:00}    {focusLinks} links";
+            $"{active}/{p.Sites.Count} online<pos=48%>GS{stationIds[p.ActiveSite]:00}   {focusLinks} links";
     }
 
     private void LaunchForecast(GroundTrackPlot p, double now)
@@ -219,7 +226,7 @@ internal sealed partial class GroundTrackMap
             lastSites = p.Sites.Count;
             lastFocus = p.ActiveSite;
             method.text = $"{ForecastModel}. No burns. Earth sampled every {CoverageAnalysis.AreaStep(hours) / 60} min.\n" +
-                "Station samples every 30 s. Short gaps or passes may be missed.\nContinuous coverage means linked at every sample.";
+                "Stations sampled every 30 s. Short gaps or passes may be missed.\nContinuous means covered at every sample.";
             LaunchForecast(p, now);
         }
         if (job != null && job.IsCompleted)
@@ -236,7 +243,7 @@ internal sealed partial class GroundTrackMap
         displayedAge = elapsed;
         string start = elapsed == 0 ? "Starting now" : $"Started {UIHelpers.FormatCountdown(elapsed)} ago";
         if (age >= hours * 3600) start = "Window ended. Refresh forecast.";
-        forecastAge.text = $"{Cyan}{hours} H FORECAST</color>     /     {start}";
+        forecastAge.text = $"{Cyan}{hours} H FORECAST</color><pos=38%>{start}";
     }
 
     private void ShowForecast(GroundTrackPlot p)
@@ -244,14 +251,16 @@ internal sealed partial class GroundTrackMap
         if (forecast.Error != null) { prediction.text = forecast.Error; return; }
         int seconds = hours * 3600;
         string Duration(double t) => UIHelpers.FormatCountdown(Math.Round(t));
-        prediction.text = $"Mean Earth coverage   {Percent(forecast.Average)}      Low   {Percent(forecast.Minimum)}\n" +
-            $"Continuously covered area   {Percent(forecast.Continuous)}\n" +
-            $"Mean downtime per location   {Duration(seconds * (1 - forecast.Average))}";
+        prediction.text = $"Mean Earth coverage<pos=80%>{Percent(forecast.Average)}\n" +
+            $"Minimum Earth coverage<pos=80%>{Percent(forecast.Minimum)}\n" +
+            $"Continuously covered area<pos=80%>{Percent(forecast.Continuous)}\n" +
+            $"Mean downtime per location<pos=80%>{Duration(seconds * (1 - forecast.Average))}";
         if (p.ActiveSite < 0) return;
-        stationStats.text = $"{Cyan}GS{stationIds[p.ActiveSite]:00}</color>    Uptime   {Percent(1 - (double)forecast.OutageSeconds / seconds)}     /     {forecast.Gaps} gaps\n" +
-            $"Down   {Duration(forecast.OutageSeconds)}     Longest   {Duration(forecast.LongestGap)}\n" +
-            $"At least one station linked   {Percent((double)forecast.NetworkSeconds / seconds)}";
-        timelineLabel.text = $"GS{stationIds[p.ActiveSite]:00}   <color=#53E4CB>Online</color>   <color=#FF9D79>Offline</color>    /    Hover or click     0 - {hours} h";
+        stationStats.text = $"{Cyan}GS{stationIds[p.ActiveSite]:00} CONTACT</color>\n" +
+            $"Uptime<pos=28%>{Percent(1 - (double)forecast.OutageSeconds / seconds)}<pos=52%>Gaps<pos=80%>{forecast.Gaps}\n" +
+            $"Total outage<pos=28%>{Duration(forecast.OutageSeconds)}<pos=52%>Longest gap<pos=80%>{Duration(forecast.LongestGap)}\n" +
+            $"Any station linked<pos=80%>{Percent((double)forecast.NetworkSeconds / seconds)}";
+        timelineLabel.text = $"<color=#53E4CB>Online</color><pos=16%><color=#FF9D79>Offline</color><pos=38%>Hover or click<pos=80%>0 – {hours} h";
         strip.Serving = forecast.Serving;
         strip.gameObject.SetActive(true);
         strip.SetVerticesDirty();

@@ -668,19 +668,20 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     private const string Accent = "<color=#74DFFF><b>";
     private const string EndAccent = "</b></color>";
-    private const string Gap = "<size=40%>\n</size>";
-    private const string BurnHeader = Accent + "BURN<pos=32%>START IN<pos=60%>Δv m/s<pos=82%>SEC" + EndAccent;
+    private const string Gap = "<size=55%>\n</size>";
+    private const string Caption = "<size=84%><color=#9FC3D5>";
+    private const string EndCaption = "</color></size>";
 
     private static void AppendBurn(StringBuilder text, int number, string direction, double delay,
         double duration, double? deltaV)
     {
-        // Mixed-axis labels need the full width. Keep the numeric columns fixed.
-        bool mixed = direction != null && direction.Length > 11;
-        text.Append(number).Append("  ").Append(mixed ? "" : direction)
-            .Append("<pos=32%>").Append(UIHelpers.FormatCountdown(delay))
-            .Append("<pos=60%>").Append(deltaV?.ToString("N0", Numbers) ?? "-")
-            .Append("<pos=82%>").AppendLine(duration.ToString("F1", Numbers));
-        if (mixed) text.Append("<pos=6%><color=#B9D4E5>").Append(direction).AppendLine("</color>");
+        // Give mixed-axis directions the whole row, even on a four-burn plan.
+        text.Append(Gap).Append(Accent).Append("BURN ").Append(number).Append(EndAccent)
+            .Append("<pos=24%>").AppendLine(direction ?? "");
+        text.Append("In ").Append(UIHelpers.FormatCountdown(delay)).Append("<pos=37%>Δv ");
+        if (deltaV.HasValue) text.Append(deltaV.Value.ToString("N0", Numbers)).Append(" m/s");
+        else text.Append("-");
+        text.Append("<pos=74%>").Append(duration.ToString("F1", Numbers)).AppendLine(" s");
     }
 
     private string ScheduledReadout(double now)
@@ -693,7 +694,6 @@ public sealed class RendezvousPlanUIController : IDisposable
         text.AppendLine();
         if (remaining == 0) return text.Append("Coasting to arrival").ToString();
 
-        text.Append(Gap).AppendLine(BurnHeader);
         int index = activePlan == null ? 0 : activePlan.Burns.Length - remaining;
         foreach (var node in nodes.GetRendezvousSchedule())
         {
@@ -720,11 +720,10 @@ public sealed class RendezvousPlanUIController : IDisposable
         else
             text.Append("<pos=42%>").AppendLine(goal.Mode == RendezvousPlanner.ArrivalMode.Safe ? "Safe rendezvous" : goal.Mode.ToString());
 
-        text.Append(Gap).Append(Accent).Append("ARRIVAL IN<pos=32%>SEPARATION<pos=60%>RELATIVE SPEED").AppendLine(EndAccent)
+        text.Append(Gap).Append(Caption).Append("ARRIVAL IN<pos=35%>SEPARATION<pos=67%>REL. SPEED").AppendLine(EndCaption)
             .Append(UIHelpers.FormatCountdown(epoch + proposal.ArrivalSeconds - now))
-            .Append("<pos=32%>").Append(proposal.SeparationMeters.ToString("N1", Numbers)).Append(" m")
-            .Append("<pos=60%>").Append(proposal.RelativeSpeed.ToString("N2", Numbers)).AppendLine(" m/s")
-            .Append(Gap).AppendLine(BurnHeader);
+            .Append("<pos=35%>").Append(proposal.SeparationMeters.ToString("N1", Numbers)).Append(" m")
+            .Append("<pos=67%>").Append(proposal.RelativeSpeed.ToString("N2", Numbers)).AppendLine(" m/s");
         for (int i = 0; i < proposal.Burns.Length; i++)
         {
             var burn = proposal.Burns[i];
@@ -732,9 +731,9 @@ public sealed class RendezvousPlanUIController : IDisposable
                 epoch + burn.Start - now, burn.Duration, proposal.BurnDeltaVs[i]);
         }
 
-        text.Append(Gap).Append(Accent).Append("TOTAL Δv<pos=32%>FUEL<pos=60%>TRANSFER").AppendLine(EndAccent)
-            .Append(proposal.DeltaV.ToString("N1", Numbers)).Append(" m/s<pos=32%>")
-            .Append(proposal.FuelKg.ToString("N2", Numbers)).Append(" kg<pos=60%>")
+        text.Append(Gap).Append(Caption).Append("TOTAL Δv<pos=35%>FUEL<pos=67%>TRANSFER").AppendLine(EndCaption)
+            .Append(proposal.DeltaV.ToString("N1", Numbers)).Append(" m/s<pos=35%>")
+            .Append(proposal.FuelKg.ToString("N2", Numbers)).Append(" kg<pos=67%>")
             .AppendLine(UIHelpers.FormatCountdown(proposal.ArrivalSeconds - proposal.Burns[0].Start));
         var efficient = proposal.Candidates[0];
         if (!fastestSearch && proposal != efficient)
@@ -743,11 +742,11 @@ public sealed class RendezvousPlanUIController : IDisposable
             string extra = controlled.UnlimitedPropellant
                 ? (proposal.DeltaV - efficient.DeltaV).ToString("N2", Numbers) + " m/s"
                 : (proposal.FuelKg - efficient.FuelKg).ToString("N2", Numbers) + " kg";
-            text.Append(Gap).Append("vs Save fuel   ").Append(UIHelpers.FormatCountdown(lead))
-                .Append(" earlier   +").AppendLine(extra);
+            text.Append(Gap).Append("vs Save fuel<pos=35%>").Append(UIHelpers.FormatCountdown(lead))
+                .Append(" earlier<pos=74%>+").AppendLine(extra);
         }
         if (double.IsFinite(proposal.HohmannOrbitChangeDeltaV))
-            text.Append("Ideal Hohmann (orbit only)   ").Append(proposal.HohmannOrbitChangeDeltaV.ToString("N0", Numbers)).AppendLine(" m/s");
+            text.Append(Gap).Append("Ideal Hohmann (orbit only)<pos=67%>").Append(proposal.HohmannOrbitChangeDeltaV.ToString("N0", Numbers)).AppendLine(" m/s");
         text.Append(Gap).Append(intercept
             ? "<color=#FFB16B>Start Plan targets physical contact.</color>"
             : "Select Start Plan to schedule the approach.");

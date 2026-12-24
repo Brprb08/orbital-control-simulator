@@ -6,7 +6,7 @@ I used to watch SpaceX launches for the booster landings. At some point I realiz
 
 So I put a gray sphere in orbit around another gray sphere. Things got a little out of hand.
 
-![Six Atlas orbital planes crossing over Africa at the edge of daylight](docs/screenshots/atlas-over-africa.png)
+![Full orbit of Elliptical in Earth Cam with the compact flight HUD](docs/screenshots/elliptical-earth.png)
 
 [Watch the demo](https://youtu.be/w0mEL8PJFN0?si=0LpU4MF2ve1I8Ath) · [Screenshot gallery](docs/Gallery.md)
 
