@@ -4,24 +4,20 @@ A real-time orbital mechanics sandbox built in Unity 6 with a native C++ flight 
 
 I used to watch SpaceX launches for the booster landings. At some point I realized I had no idea what the payload was doing by then.
 
-So I put a gray sphere in orbit around another gray sphere. Things got a little out of hand.
+So I put a gray sphere in orbit around another gray sphere, and then never really stopped working on this.
 
 ![Full orbit of Elliptical in Earth Cam with the compact flight HUD](docs/screenshots/elliptical-earth.png)
 
 [Watch the demo](https://youtu.be/w0mEL8PJFN0?si=0LpU4MF2ve1I8Ath) · [Screenshot gallery](docs/Gallery.md)
 
-You can fly a single satellite by hand, bring in a real orbit from TLE or GP data, or put 1,000 satellites up there and see how much of Earth you can cover.
-
-When you schedule a 15-second burn, the engine actually fires for 15 simulated seconds. Gravity keeps acting, the spacecraft keeps moving, and if you only brought enough fuel for 12 seconds, well, you get 12.
+You can fly a single satellite manually, bring in a real orbit from TLE or GP data, or make a constellation and test out ground coverage.
 
 ## What I built
 
-- **Flight physics** — A double-precision C++ solver advances each satellite with adaptive Dormand–Prince 5(4) integration. You can switch J2 and atmospheric drag on independently and run smaller fleets at up to 2,500×.
-- **Trajectory prediction** — Unity draws simple orbits analytically, runs numerical previews on the GPU with RK4 and uses the native solver for burns and drag-sensitive predictions.
-- **Maneuvers and rendezvous** — Queue up to four burns, preview the resulting orbit or have the planner work out how to reach another satellite and match its velocity.
-- **Ground operations** — Build a constellation, place ground stations and forecast contact windows as Earth rotates beneath the orbits. Narrow the antenna beam and watch the gaps open up.
-
-One of my favorite tests flies the same four burns at 1× and 2,500×. After 6,000 simulated seconds, the two runs ended up about a millimeter apart. That tells me a lot about the timing code. It tells me very little about where the actual ISS will be tomorrow.
+- **Flight physics**: A double-precision C++ solver advances each satellite with adaptive Dormand–Prince 5(4) integration. You can switch J2 and atmospheric drag on independently and run smaller fleets at up to 2,500× timescale.
+- **Trajectory prediction**: Unity draws simple orbits analytically, runs numerical previews on the GPU with RK4 and uses the native solver for burns and drag-sensitive predictions.
+- **Maneuvers and rendezvous**: Queue up to four burns, preview the resulting orbit or have the planner work out how to reach another satellite and match its velocity.
+- **Ground operations** : Build a constellation, place ground stations and forecast contact windows as Earth rotates beneath the orbits. Narrow the antenna beam and the gaps open up.
 
 ## Run it
 
