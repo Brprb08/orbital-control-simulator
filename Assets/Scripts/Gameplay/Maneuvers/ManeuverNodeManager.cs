@@ -38,6 +38,9 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     public ManeuverNode CurrentNode { get; private set; }
     public bool HasNode => CurrentNode != null || draftNode != null;
+    internal bool LocksTracking => HasRendezvousPlan || EditingNode?.isFinalized==false ||
+        (context?.IsMission==true && HasNode);
+    internal int ScheduledManualCount => manualQueue.Count + (CurrentNode?.isFinalized==true ? 1 : 0);
     private readonly Queue<ManeuverNode> manualQueue = new();
     private ManeuverNode draftNode;
     private int nodeSnapshotGeneration;
@@ -57,6 +60,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     {
         if (node != CurrentNode)
             return;
+        node?.RecordCompletion();
         if (trajectoryRenderer && node != null)
             trajectoryRenderer.NotifyNodeFinished(node.targetBody);
         if (HasRendezvousPlan)
@@ -186,9 +190,10 @@ public partial class ManeuverNodeManager : MonoBehaviour
         ObserveFlightConfiguration(newBody);
         if ((HasNode || HasRendezvousPlan) && oldBody != newBody)
         {
-            ClearNode();
-            return;
+            ParkSchedule();
+            if (HasNode || HasRendezvousPlan) ClearNode();
         }
+        if (oldBody!=newBody) AttachSchedule(newBody);
 
         bool active = EditingNode != null && EditingNode.targetBody == newBody &&
                       !EditingNode.isFinalized;
@@ -196,10 +201,33 @@ public partial class ManeuverNodeManager : MonoBehaviour
         uiController?.SetNodeTimeSliderInteractable(active);
     }
 
+    internal bool UsesGroundQueue => context?.GroundControl==true;
+
+    internal bool CanCancelNow(NBody craft)
+    {
+        if (!UsesGroundQueue) return true;
+        if (!HasRendezvousPlan || craft!=rendezvousBody) return false;
+        double deadline=CurrentNode?.burnTime ?? RendezvousArrivalTime;
+        bool queued=context.Uplinks.QueueGuidance(craft,rendezvousTarget,null,0,RendezvousArrivalTime,deadline);
+        context.Scenarios?.Notify(queued ? "Rendezvous cancellation queued. Plan remains live until acknowledged." :
+            "Cancellation unavailable. Check time remaining and pending uploads.");
+        return false;
+    }
+
     public void RemoveFromEditor()
     {
         if (draftNode == null)
         {
+            if (CurrentNode?.isFinalized==true && context?.GroundControl==true && !HasRendezvousPlan)
+            {
+                var cancel=new FleetCommand {Action=FleetCommand.Kind.Cancel,Epoch=bodyRuntimeCoordinator.SimulationTimeSeconds};
+                var review=cancel.Preview(context,CurrentNode.targetBody);
+                bool sent=cancel.Apply(context,review);
+                context.Scenarios?.Notify(sent ? "Cancellation queued. Schedule stays live until acknowledged." :
+                    review.Error ?? "Cannot queue cancellation.");
+                return;
+            }
+            if (HasRendezvousPlan && !CanCancelNow(rendezvousBody)) return;
             ClearNode();
             return;
         }
@@ -215,7 +243,13 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public void ClearNode()
     {
         nodeSnapshotGeneration++;
-        if (HasRendezvousPlan || CurrentNode?.isFinalized == true) context?.Scenarios?.Modified();
+        if (!transferring && CurrentNode?.isFinalized==true && CurrentNode.targetBody)
+        {
+            CurrentNode.targetBody.CancelBatch(CurrentNode);
+            foreach(var n in manualQueue) CurrentNode.targetBody.CancelBatch(n);
+            CurrentNode.targetBody.LogCommand("Schedule canceled");
+        }
+        if (!transferring && (HasRendezvousPlan || CurrentNode?.isFinalized == true)) context?.Scenarios?.Modified();
         bool canceledRendezvous = HasRendezvousPlan;
         if (rendezvousBody != null) rendezvousBody.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;
         if (rendezvousTarget != null) rendezvousTarget.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;

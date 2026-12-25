@@ -16,8 +16,20 @@ public sealed class ScenarioPlan
     {
         public double start, duration, deltaVMps;
         public int type;
+        public string batch;
+        public int leg;
+        public bool moreInBatch;
+        public double deliveredMps;
         public float[] marker, vector;
     }
+
+    internal static ManeuverNode ManualNode(NBody body,Command b) => new() {
+        targetBody=body, batch=b.batch, leg=b.leg, moreInBatch=b.moreInBatch,
+        deliveredMps=double.IsFinite(b.deliveredMps) && b.deliveredMps>0 ? b.deliveredMps : 0, isFinalized=true, burnTime=b.start, duration=b.duration,
+        burnType=(BurnType)b.type, isPinned=true, position=ScenarioSnapshot.Vec(b.marker),
+        predictedPropulsiveDeltaVMetersPerSecond=b.deltaVMps,
+        pinnedWorldPosition=ScenarioSnapshot.Vec(b.marker), trajectorySnapshot=new List<Vector3>()
+    };
 
     internal bool Valid(HashSet<string> ids,double now)
     {
@@ -82,10 +94,12 @@ public partial class ManeuverNodeManager
         {
             var n=nodes[i];
             p.burns[i]=new ScenarioPlan.Command {
-                start=n.burnTime, duration=n.duration, type=(int)n.burnType,
+                start=n.burnTime, duration=n.duration, type=(int)n.burnType, batch=n.batch,
+                leg=n.leg, moreInBatch=n.moreInBatch, deliveredMps=n.deliveredMps,
                 marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition),
                 vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
-                deltaVMps=HasRendezvousPlan ? rendezvousPlan.BurnDeltaVs[rendezvousPlan.Burns.Length-nodes.Count+i] : 0
+                deltaVMps=HasRendezvousPlan ? rendezvousPlan.BurnDeltaVs[rendezvousPlan.Burns.Length-nodes.Count+i] :
+                    n.predictedPropulsiveDeltaVMetersPerSecond
             };
         }
         return p;
@@ -100,37 +114,22 @@ public partial class ManeuverNodeManager
             RestoreEncounter(p,body,bodies[p.target]);
             return;
         }
-        ManeuverNode previous=null;
-        foreach (var b in p.burns)
-        {
-            var node=new ManeuverNode {
-                targetBody=body, isFinalized=true, burnTime=b.start, duration=b.duration,
-                burnType=(BurnType)b.type, isPinned=true, position=ScenarioSnapshot.Vec(b.marker),
-                pinnedWorldPosition=ScenarioSnapshot.Vec(b.marker), trajectorySnapshot=new List<Vector3>()
-            };
-            if (previous==null) CurrentNode=node;
-            else
-            {
-                node.hasPredictionSeed=previous.hasPredictedPostBurnState;
-                node.predictionSeedTime=previous.predictedBurnEndTime;
-                node.predictionSeedPosition=previous.predictedPostBurnPosition;
-                node.predictionSeedVelocity=previous.predictedPostBurnVelocity;
-                node.predictionSeedMassKg=previous.predictedPostBurnMassKg;
-                node.predictionSeedFuelKg=previous.predictedPostBurnFuelKg;
-                manualQueue.Enqueue(node);
-            }
-            visualController.SetupNodeVisuals(node,false,this);
-            if (b == p.burns[p.burns.Length-1]) previewController.RestoreScheduledPreview(node);
-            else previewController.RequestReadoutRefresh(node,true);
-            previous=node;
-        }
-        uiController.SetEditingEnabled(false);
-        RefreshSetupNodeButtonState();
-        uiRoot.RefreshFlightUi();
+        foreach (var b in p.burns) body.Onboard.Enqueue(ScenarioPlan.ManualNode(body,b));
+        AttachSchedule(body);
     }
 
     // Rebuild the prediction from the restored epoch. Never run the optimizer again.
-    private void RestoreEncounter(ScenarioPlan p,NBody body,NBody target)
+    internal bool ReceiveGuidance(ScenarioData.Upload packet,NBody body,NBody target)
+    {
+        try
+        {
+            RestoreEncounter(packet.guided,body,target,packet);
+            return true;
+        }
+        catch (InvalidDataException) { return false; }
+    }
+
+    private void RestoreEncounter(ScenarioPlan p,NBody body,NBody target,ScenarioData.Upload packet=null)
     {
         double now=bodyRuntimeCoordinator.SimulationTimeSeconds;
         var request=new TrajectoryPredictionRequest(1,.02f,(float)now,5,true,TrajectoryPredictionBackend.NativeMatched,2);
@@ -160,9 +159,17 @@ public partial class ManeuverNodeManager
             FlightPositionTolerance=p.flightM, FlightSpeedTolerance=p.flightMps,
             CompletedBeforeLoad=p.completed, Prediction=timeline, CoastReference=timeline, Burns=burns, BurnDeltaVs=costs
         };
+        if (packet!=null)
+        {
+            var d=packet.departure;
+            double3 At(int i)=>new double3(d[i],d[i+1],d[i+2]);
+            if (!timeline.TrySample(burns[0].Start,out var actual) ||
+                !result.MatchesFlight(actual,At(0),At(6),At(3),At(9)))
+                throw new InvalidDataException("Departure state changed during upload.");
+        }
         var panel=uiRoot.FlightUI.Rendezvous;
         panel.RestoreFlight(target,result,now);
-        if (!InstallSchedule(body,target,result,now,false))
+        if (!InstallSchedule(body,target,result,now,packet?.replacesArrival>0))
             throw new InvalidDataException("Could not restore the scheduled rendezvous burns.");
     }
 }

@@ -33,8 +33,10 @@ public sealed class ScenarioData
     public sealed class Craft
     {
         public string id, name, group;
+        public ScenarioPlan.Command[] orders;
+        public string[] history;
         public double[] positionM, velocityMps;
-        public double dryKg, fuelKg, deltaVMps;
+        public double dryKg, fuelKg, fuelReferenceKg, deltaVMps;
         public float radiusM, thrustN, ispS, throttle, dragAreaM2, dragCoefficient, density;
         public bool unlimited, departed, snap;
         public int plane, slot, pointing;
@@ -56,15 +58,59 @@ public sealed class ScenarioData
     {
         public int id;
         public float[] normal;
+        public string name;
+        public int channels;
+        public bool disabled, localMask;
+        public float elevation;
+        public double offlineFrom, offlineUntil;
+        internal Site Copy() => (Site)MemberwiseClone();
+        internal int Capacity => channels==0 ? 1 : channels;
+    }
+
+    public sealed class Upload
+    {
+        public string id, body;
+        public int kind, pointing, station;
+        public double created, deadline, progress;
+        // Missing timing in legacy saves means a fixed ignition.
+        public int timing;
+        public double delay, amount, angle;
+        public bool byDuration;
+        public string batch;
+        internal bool Flexible => timing!=0 && timing!=(int)FleetTiming.Coordinated;
+        public float thrust, isp, scale;
+        public bool unlimited;
+        public ScenarioPlan.Command[] burns, prior;
+        public ScenarioPlan guided;
+        public string partner;
+        public double replacesArrival;
+        public double[] departure;
+
+        // Burn arrays are immutable once queued. Only station and progress change.
+        internal Upload Snapshot() => (Upload)MemberwiseClone();
     }
 
     public sealed class Communications
     {
         public float beamDeg = 180, elevationDeg;
         public int cones, links, layer = 1, globe, focus = -1, nextId = 1, scope;
-        public bool beamOutline;
+        public bool beamOutline, requireUplink;
+        public int stationBudget;
+        public Upload[] outbox;
+        public FleetOperation[] operations;
+        public string lastBatch;
+        public int batchSize, batchDelivered, batchCompleted;
+        public FleetView fleet;
         public string selectedId;
         public Site[] stations = Array.Empty<Site>();
+    }
+
+    public sealed class FleetView
+    {
+        public string body, search, groupKey;
+        public int tab, filter, sort, page;
+        public bool flat, descending;
+        public string[] expanded;
     }
 
     internal static bool TextOK(string s, int limit) => SimulationLimits.ValidText(s, limit);
@@ -149,20 +195,47 @@ public sealed class ScenarioData
             !Range(comm.elevationDeg,89) || !Range(comm.cones,2) || !Range(comm.links,2) ||
             !Range(comm.layer,3) || !Range(comm.globe,2) || !Range(comm.scope,2))
             throw new InvalidDataException("Invalid communications settings.");
+        comm.stationBudget=Math.Clamp(comm.stationBudget,0,64);
         var sites = new HashSet<int>();
         comm.stations = comm.stations.Where(s =>
         {
-            if (s != null && s.id > 0 && s.id < 100000000 && Vector(s.normal,3) && sites.Add(s.id)) return true;
+            if (s != null && s.id > 0 && s.id < 100000000 && Vector(s.normal,3) && GroundNetwork.Valid(s) && sites.Add(s.id)) return true;
             issues.Add("Invalid or duplicate ground station skipped.");
             return false;
         }).ToArray();
         if (!sites.Contains(comm.focus)) comm.focus = comm.stations.FirstOrDefault()?.id ?? -1;
         comm.nextId = Math.Max(sites.Count == 0 ? 1 : sites.Max()+1, Math.Clamp(comm.nextId,1,100000000));
+        if (comm.outbox!=null)
+        {
+            var packets=new HashSet<string>();
+            var perBody=new Dictionary<string,int>();
+            comm.outbox=comm.outbox.Where(p=>{
+                if (!GroundUplinks.Valid(p,ids,simulationSeconds) || !packets.Add(p.id))
+                { issues.Add("Invalid or duplicate uplink skipped."); return false; }
+                perBody.TryGetValue(p.body,out int count);
+                if (count>=GroundUplinks.MaxPending) { issues.Add("Excess uplink skipped."); return false; }
+                perBody[p.body]=count+1;
+                if (!sites.Contains(p.station)) p.station=0;
+                return true;
+            }).ToArray();
+        }
         if (plan != null && !plan.Valid(ids,simulationSeconds))
         {
             issues.Add("Invalid schedule or missing spacecraft. Entire flight plan skipped.");
             plan=null;
         }
+        foreach (var craft in satellites)
+        {
+            if (craft.orders!=null && (craft.id==plan?.body || craft.id==plan?.target ||
+                !new ScenarioPlan {body=craft.id,burns=craft.orders}.Valid(ids,simulationSeconds)))
+            {
+                craft.orders=null;
+                issues.Add("Conflicting or invalid onboard schedule skipped.");
+            }
+            if (craft.history!=null)
+                craft.history=craft.history.Where(s=>!string.IsNullOrEmpty(s) && s.Length<=256).Take(32).ToArray();
+        }
+        FleetJournal.Reconcile(this,issues);
         return issues;
     }
 }

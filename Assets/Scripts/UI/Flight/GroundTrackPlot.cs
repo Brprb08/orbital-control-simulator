@@ -15,6 +15,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal int Selected, Now, Coverage;
     internal float Radius, BeamLimit;
     internal CoverageMask Mask;
+    internal GroundUplinks Network;
     internal readonly List<Vector3> Caps = new();
 
     internal void ResetPositions(CoverageMask mask, float radius)
@@ -37,7 +38,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal bool ShowBeam;
     internal readonly List<float> Limits = new();
     internal Vector3 Sun;
-    internal readonly List<Vector3> Sites = new();
+    internal List<Vector3> Sites = new();
 
     // One row per station. Counts, map lines and analysis share one snapshot.
     private sealed class LinkRow
@@ -68,10 +69,11 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         if (row.Visible.Length < Positions.Count)
             row.Visible = new bool[Mathf.NextPowerOfTwo(Positions.Count)];
         var normal = up.ToDouble3();
+        StationRule? rule=Network?.Rule(index);
         row.Count = 0;
         for (int j = 0; j < Positions.Count; j++)
         {
-            bool visible = Mask.Linked(Positions[j].ToDouble3(), normal, row.Surface);
+            bool visible = (rule?.Online() ?? true) && (rule?.Mask ?? Mask).Linked(Positions[j].ToDouble3(), normal, row.Surface);
             row.Visible[j] = visible;
             if (visible) row.Count++;
         }
@@ -106,7 +108,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             Mathf.Atan2(p.y, Mathf.Sqrt(p.x * p.x + p.z * p.z)) * (Height / Mathf.PI));
     }
 
-    private static Vector3 Direction(Vector2 point)
+    internal static Vector3 Direction(Vector2 point)
     {
         float lon = point.x * (2 * Mathf.PI / Width), lat = point.y * (Mathf.PI / Height);
         return new Vector3(-Mathf.Cos(lon) * Mathf.Cos(lat), Mathf.Sin(lat), -Mathf.Sin(lon) * Mathf.Cos(lat));

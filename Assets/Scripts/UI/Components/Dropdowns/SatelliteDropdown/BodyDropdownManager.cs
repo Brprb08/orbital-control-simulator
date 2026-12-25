@@ -209,7 +209,7 @@ public class BodyDropdownManager : MonoBehaviour
         if (target == null) return;
 
         var nodes = ctx?.ManeuverNodeManager;
-        if (nodes != null && nodes.HasNode && target != cameraTracker?.CurrentBody)
+        if (nodes != null && nodes.LocksTracking && target != cameraTracker?.CurrentBody)
         {
             nodes.uiController?.ShowTrackingLockedFeedback();
             UpdateDropdownSelection();

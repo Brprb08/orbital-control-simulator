@@ -198,7 +198,8 @@ internal sealed partial class GroundTrackMap
         double mu = PhysicsConstants.GDouble * earthBody.TotalMassKilograms;
         cancelForecast = new CancellationTokenSource();
         var token = cancelForecast.Token;
-        job = Task.Run(() => CoverageAnalysis.Forecast(paths, sites, focus, mask, radius, mu, window, token), token);
+        var rules=StationRules();
+        job = Task.Run(() => CoverageAnalysis.Forecast(paths, sites, focus, mask, radius, mu, window, token,rules), token);
         forecastAge.text = $"Calculating {hours} h forecast...";
     }
 

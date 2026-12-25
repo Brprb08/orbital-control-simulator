@@ -11,7 +11,7 @@ public partial class ManeuverNodeManager
     private NBody rendezvousBody;
     private NBody rendezvousTarget;
 
-    internal bool PlanUses(NBody body) => body && (EditingNode?.targetBody == body ||
+    internal bool PlanUses(NBody body) => body && (body.Onboard.Count>0 || EditingNode?.targetBody == body ||
         CurrentNode?.targetBody == body || (HasRendezvousPlan && (rendezvousBody == body || rendezvousTarget == body)));
     public enum RendezvousOutcome { Succeeded, Failed, Canceled }
     public event System.Action<RendezvousOutcome, string> RendezvousEnded;
@@ -34,6 +34,7 @@ public partial class ManeuverNodeManager
     {
         if (!HasRendezvousPlan)
             return;
+        if (rendezvousBody) rendezvousBody.LogCommand("Rendezvous "+outcome);
         // Suppress ClearNode's cancellation notification when reporting an actual outcome.
         HasRendezvousPlan = false;
         ClearNode();
@@ -118,7 +119,8 @@ public partial class ManeuverNodeManager
         if ((HasNode && !replacingPlan) || body == null || bodyRuntimeCoordinator == null ||
             trajectoryRenderer == null || trajectoryRenderer.trackedBody != body)
             return false;
-        if (target == null || target == body || plan == null || !plan.Success)
+        if (target == null || target == body || plan == null || !plan.Success ||
+            body.Onboard.Count!=0 || target.Onboard.Count!=0)
             return false;
 
         int minimumBurnCount = plan.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept ? 1 : 2;
@@ -129,6 +131,8 @@ public partial class ManeuverNodeManager
             !plan.MatchesFlight(current, body.state.position, body.state.velocity, target.state.position, target.state.velocity))
             return false;
 
+        if (UsesGroundQueue)
+            return context.Uplinks.QueueGuidance(body,target,plan,epoch,replacingPlan ? RendezvousArrivalTime : 0);
         return InstallSchedule(body,target,plan,epoch,replacingPlan);
     }
 
@@ -161,6 +165,7 @@ public partial class ManeuverNodeManager
         thrustController?.StopForwardThrust();
         context.Scenarios?.Modified();
         HasRendezvousPlan = true;
+        body.LogCommand($"Rendezvous scheduled / {nodes.Count} burns");
         rendezvousPlan = plan;
         rendezvousEpoch = epoch;
         rendezvousBody = body;

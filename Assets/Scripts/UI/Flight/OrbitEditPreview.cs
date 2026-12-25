@@ -39,6 +39,7 @@ internal sealed partial class GroundTrackMap
     {
         var p = previewPlot;
         previewEarth.texture = earth.texture;
+        p.Network=ctx.Uplinks;
         p.Sites.Clear();
         p.Sites.AddRange(plot.Sites);
         p.ActiveSite = plot.ActiveSite;

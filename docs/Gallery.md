@@ -1,53 +1,97 @@
 # Orbital Control Simulator in flight
 
-[← Back to README](../README.md)
+[README](../README.md) · [Fleet commands](User-Guide.md#command-a-constellation) · [Ground control](#waiting-for-a-pass) · [Single spacecraft](#single-spacecraft)
 
-Captured in Unity using custom sandbox scenarios and the Switchback mission.
+## One burn, fifty orbits
 
-## Elliptical
+I called this group of 50 satellites **Atlas**. They started out on five circular paths, ten satellites to a path. All 50 fired their engines at once to speed up by 640 meters per second.
 
-![Full orbit of Elliptical in Earth Cam with the compact flight HUD](screenshots/elliptical-earth.png)
+| Before the engines fired | After they shut off |
+| --- | --- |
+| ![Five circular orbits around Earth, each shared by ten satellites](screenshots/atlas-before.png) | ![Fifty oval orbits with their high points spread around Earth](screenshots/atlas-after.png) |
 
-Earth sits at one focus of the ellipse. The compact HUD shows the altitude at each end of the orbit.
+Each burn raised the opposite side of the satellite’s orbit. Since the satellites were spread out when they fired, the high points ended up in different places.
 
-## Earth view
+For the satellite I was tracking, the lowest point of the orbit (perigee) stayed about 4,112 km above Earth. The highest point (apogee) rose to 9,975 km.
 
-![Atlas selected in Earth view with the compact HUD](screenshots/earth-view.png)
+### Maneuver preview
 
-Atlas over South America, with the tracked satellite in red and compact telemetry along the bottom.
+![A gold line shows the predicted orbit of one satellite while the editor lists the burn settings for all 50](screenshots/fleet-nodes.png)
 
-## Edit orbit
+The gold line shows where one satellite would go after the burn. The duration setting applies to all 50 satellites in the selection.
 
-![Kestrel’s current orbit in blue and the proposed orbit in gold](screenshots/edit-orbit.png)
+[Fleet maneuvers](User-Guide.md#try-a-fleet-burn) · [Burn timing](User-Guide.md#choose-where-to-burn)
 
-The gold preview takes Kestrel’s semi-major axis from 8,050 km to 11,000 km and changes its inclination from 53.1° to 37°. The blue line shows where it flies now.
+## Waiting for a pass
 
-## Two burns
+For this run I put the satellites in a lower orbit, about 2,000 km up. Eight radio stations on the ground send them commands. A satellite has to come within range of a station to receive one.
 
-![A second prograde burn being edited after the first has been placed](screenshots/maneuver-queue.png)
+![A blue cone connects the tracked satellite to its coverage area over the Americas](screenshots/earth-view.png)
 
-The first 35-second burn is locked in. The gold line shows what another 28 seconds of prograde thrust would do, all in Earth Cam.
+### Fleet overview
 
-## Rendezvous
+![The first ten satellites, with fuel levels and a station number or Offline beside each one](screenshots/fleet-overview.png)
 
-![Kestrel's proposed transfer to Relay with two burns and a predicted pass](screenshots/rendezvous.png)
+The five paths around Earth are tilted in different directions. Each lies in its own orbital plane. **Atlas P01-01** is the first satellite in plane 1. A few rows down, **P01-04** is the fourth satellite in that same plane.
 
-Kestrel and Relay start in different orbits. The clock stops here so you can review the two burns and check the closing speed at arrival.
+At the start, 23 of the 50 satellites had a radio link. In the Contact column, **GS02** means ground station 2. An **Offline** satellite can still carry out commands it already received.
 
-## Switchback
+### Upload timing
 
-![Switchback’s two target rings and a prograde burn preview over Australia](screenshots/switchback.png)
+![The same engine command has different start times depending on when each satellite can receive it](screenshots/fleet-review.png)
 
-A 13-second burn gets apogee close to the 1,600 km target. There’s still the other end of the orbit to bring down to 400 km, plus a 4° plane change.
+I chose **Upon receipt**, so each satellite could start its burn as soon as it got the command. The first satellite already had a link to ground station 2 and fired after the six-second upload. The fourth satellite’s next pass was still about ten minutes away.
 
-## Ground track
+### Command history
 
-![Selected Atlas satellite, its ground track and five ground stations](screenshots/ground-track.png)
+![A grid shows which satellites are waiting, receiving a command, firing or finished](screenshots/fleet-activity.png)
 
-The gold marker follows one Atlas satellite. The solid line shows where it’s going and the dashed line shows where it’s been.
+A few seconds in, 15 satellites had completed the burn as planned and five were still firing. The other 30 commands were still in the outbox.
 
-## Coverage over six hours
+### Ground track
 
-![Coverage heatmap, station links and six-hour analysis panel](screenshots/coverage-analysis.png)
+![Map of the selected satellite’s path over Earth and the eight ground stations](screenshots/ground-track.png)
 
-The colors show how many links are available right now. The six-hour forecast on the right shows when station GS05 has a link in teal and when it loses contact in orange.
+The dashed line shows where the satellite has been. The solid line shows where it’s headed. The yellow circle marks the area on the ground it can reach by radio.
+
+[Ground station layouts and coverage forecasts](User-Guide.md#compare-station-layouts)
+
+## Single spacecraft
+
+### Two burns
+
+![The maneuver editor showing the predicted orbit after each of two engine burns](screenshots/maneuver-queue.png)
+
+**Kestrel** is the name I used for a single satellite. Its first burn is set for 25 seconds. With the second one at 28 seconds, its altitude would range from about 3,796 to 4,406 km.
+
+## More flights from earlier builds
+
+### Elliptical orbit
+
+![An oval orbit around Earth with the lowest and highest altitudes listed below](screenshots/elliptical-earth.png)
+
+Earth sits off center in an elliptical orbit. The satellite moves fastest when it’s closest to Earth and slowest when it’s farthest away.
+
+### Edit orbit
+
+![The orbit editor compares the current path in blue with a proposed path in gold](screenshots/edit-orbit.png)
+
+The proposed orbit is larger, and its angle to the equator drops from 53.1° to 37°.
+
+### Rendezvous
+
+![Two planned burns bring one satellite close to another](screenshots/rendezvous.png)
+
+The goal is to get close to a second satellite and match its speed and direction. The planner estimates how far apart the two will be and how fast they’ll be moving relative to each other.
+
+### Switchback
+
+![Two target orbits and a preview of a 13-second burn in the Switchback mission](screenshots/switchback.png)
+
+In this mission, the 13-second burn gets the high point close to the 1,600 km target. The remaining goals are to lower the other end of the orbit to 400 km and change its tilt by 4°.
+
+### Coverage over six hours
+
+![Map of overlapping radio coverage beside a six-hour forecast for ground station 5](screenshots/coverage-analysis.png)
+
+The map shows how many satellites are in range at each location. The orange sections in the forecast show when ground station 5 loses contact.

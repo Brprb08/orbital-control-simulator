@@ -16,6 +16,151 @@ public class ScenarioStoreTests
     }
 
     [Test]
+    public void FleetOperationsRoundTrip()
+    {
+        var data = Fixture();
+        Assert.IsFalse(data.communications.requireUplink);
+        Assert.IsNull(data.communications.fleet);
+        data.communications.requireUplink = true;
+        data.satellites[0].fuelReferenceKg=250;
+        data.communications.operations=new[]{new FleetOperation {
+            id=Guid.NewGuid().ToString("N"),title="Prograde burn",
+            results=new[]{new FleetOperation.Result {body=data.satellites[0].id,name="Test",first=1,actual=.9,state=FleetState.Partial}}
+        }};
+        data.communications.fleet = new ScenarioData.FleetView {
+            body=data.satellites[0].id, groupKey="solo", tab=6, filter=3, sort=2, descending=true,
+            expanded=new[] { "solo", "g:test", "g:test:2" }
+        };
+        ScenarioStore.Write(data,path);
+        var saved=ScenarioStore.Read(path).Data.communications;
+        Assert.IsTrue(saved.requireUplink);
+        Assert.AreEqual("solo",saved.fleet.groupKey);
+        Assert.AreEqual(FleetState.Partial,saved.operations[0].results[0].state);
+        Assert.AreEqual(.9,saved.operations[0].results[0].actual);
+        Assert.AreEqual(250,ScenarioStore.Read(path).Data.satellites[0].fuelReferenceKg);
+        Assert.AreEqual(data.satellites[0].id,saved.fleet.body);
+        Assert.AreEqual(6,saved.fleet.tab);
+        Assert.AreEqual(3,saved.fleet.filter);
+        Assert.AreEqual(2,saved.fleet.sort);
+        Assert.IsTrue(saved.fleet.descending);
+        CollectionAssert.AreEqual(data.communications.fleet.expanded,saved.fleet.expanded);
+    }
+
+    [Test]
+    public void RelativeUploadSurvivesItsPreviewTimeOnDisk()
+    {
+        var data=Fixture();
+        var now=data.simulationSeconds;
+        string batch=Guid.NewGuid().ToString("N");
+        data.communications.lastBatch=batch;
+        data.communications.batchSize=1;
+        data.communications.outbox=new[]{new ScenarioData.Upload {
+            id=Guid.NewGuid().ToString("N"),body=data.satellites[0].id,batch=batch,
+            created=now,deadline=GroundUplinks.Never,progress=2.5,delay=15,amount=2,byDuration=true,
+            timing=(int)FleetTiming.AfterReceipt,thrust=200,isp=350,scale=1,
+            burns=new[]{new ScenarioPlan.Command {start=now+21,duration=2,type=0,marker=new float[]{700,0,0}}}
+        }};
+        data.simulationSeconds+=500;
+        ScenarioStore.Write(data,path);
+        var saved=ScenarioStore.Read(path).Data.communications;
+        var packet=saved.outbox.Single();
+        Assert.AreEqual(batch,saved.lastBatch);
+        Assert.AreEqual(batch,packet.batch);
+        Assert.AreEqual(15,packet.delay);
+        Assert.AreEqual(GroundUplinks.Never,packet.deadline);
+        Assert.IsTrue(packet.Flexible && packet.byDuration);
+    }
+
+    [Test]
+    public void UploadRoundTripPreservesPartialTransmissionAndRejectsDuplicates()
+    {
+        var data=Fixture();
+        var when=data.simulationSeconds;
+        var packet=new ScenarioData.Upload { id=Guid.NewGuid().ToString("N"),body=data.satellites[0].id,
+            created=when,deadline=when+60,progress=2.5,station=data.communications.stations[0].id,
+            thrust=200,isp=350,scale=1,burns=new[]{new ScenarioPlan.Command {
+                start=when+60,duration=1,type=0,marker=new float[]{700,0,0} }} };
+        data.communications.outbox=new[]{packet};
+        ScenarioStore.Write(data,path);
+        var saved=ScenarioStore.Read(path).Data.communications.outbox.Single();
+        Assert.AreEqual(packet.id,saved.id);
+        Assert.AreEqual(packet.station,saved.station);
+        Assert.AreEqual(2.5,saved.progress);
+        data.communications.outbox=new[]{packet,packet};
+        Assert.IsNotEmpty(data.Validate());
+        Assert.AreEqual(1,data.communications.outbox.Length);
+    }
+
+    [Test]
+    public void OnboardPlansRoundTripAndInvalidOrdersAreIsolated()
+    {
+        var data=Fixture();
+        var b=data.satellites[0];
+        b.orders=new[]{new ScenarioPlan.Command { start=data.simulationSeconds+10,duration=2,
+            marker=new float[]{700,0,0},type=(int)BurnType.Retrograde }};
+        b.history=new[]{"Scheduled"};
+        b.orders[0].batch=Guid.NewGuid().ToString("N");
+        b.orders[0].leg=1;
+        b.orders[0].deltaVMps=1.23456789;
+        data.communications.operations=new[]{new FleetOperation {
+            id=b.orders[0].batch,title="Transfer",
+            results=new[]{new FleetOperation.Result {body=b.id,name=b.name,completed=1,state=FleetState.Onboard}}
+        }};
+        ScenarioStore.Write(data,path);
+        var read=ScenarioStore.Read(path).Data;
+        Assert.AreEqual(b.orders[0].start,read.satellites[0].orders[0].start);
+        Assert.AreEqual(b.orders[0].deltaVMps,read.satellites[0].orders[0].deltaVMps);
+        Assert.AreEqual("Scheduled",read.satellites[0].history[0]);
+        Assert.AreEqual(FleetState.Onboard,read.communications.operations[0].results[0].state);
+        read.satellites[0].orders[0].duration=-1;
+        Assert.IsNotEmpty(read.Validate());
+        Assert.IsNull(read.satellites[0].orders);
+        Assert.AreEqual(FleetState.Unverified,read.communications.operations[0].results[0].state);
+        Assert.AreEqual(data.satellites.Length,read.satellites.Length);
+    }
+
+    [Test]
+    public void NetworkPresetsRoundTripAndPortableLayoutsExcludeMaintenance()
+    {
+        for(int i=0;i<GroundNetwork.Names.Length;i++)
+            GroundNetwork.Validate(GroundNetwork.Preset(i));
+        Assert.IsTrue(GroundNetwork.Preset(5).All(s=>s.disabled));
+        var data=Fixture();
+        var network=GroundNetwork.Preset(3);
+        network[0].channels=3;
+        network[0].offlineFrom=10;
+        network[0].offlineUntil=300;
+        data.communications.stations=network;
+        data.communications.stationBudget=12;
+        ScenarioStore.Write(data,path);
+        var saved=ScenarioStore.Read(path).Data.communications;
+        Assert.AreEqual(12,saved.stationBudget);
+        Assert.AreEqual(300,saved.stations[0].offlineUntil);
+        GroundNetwork.Save(directory,"Network example",network);
+        var imported=GroundNetwork.Read(Path.Combine(directory,"Network example.json"));
+        Assert.AreEqual(3,imported[0].channels);
+        Assert.AreEqual(0,imported[0].offlineUntil);
+        Assert.AreEqual("Fairbanks",imported[0].name);
+        Assert.AreEqual(300,network[0].offlineUntil);
+        Assert.Throws<IOException>(()=>GroundNetwork.Save(directory,"Network example",network));
+        Assert.Throws<InvalidDataException>(()=>GroundNetwork.Save(directory,"../path",network));
+        var duplicate=network[0].Copy();
+        duplicate.id=99;
+        duplicate.name="Another";
+        Assert.Throws<InvalidDataException>(()=>GroundNetwork.Validate(new[]{duplicate,network[0]}));
+    }
+
+    [Test]
+    public void FleetForecastReportsNetworkTransitions()
+    {
+        var strip=new GroundTrackMap.ContactStrip { Epoch=100, Valid=5 };
+        strip.Samples[2]=strip.Samples[3]=true;
+        Assert.AreEqual("AOS  00:00:50",strip.Transition(110,false));
+        Assert.AreEqual("LOS  00:00:59",strip.Transition(161,true));
+        Assert.AreEqual("Unavailable",strip.Transition(250,false));
+    }
+
+    [Test]
     public void AstronomyRoundTrip()
     {
         var data = Fixture();
@@ -102,11 +247,13 @@ public class ScenarioStoreTests
         var plan=data.plan=new ScenarioPlan {
             body=data.selectedId, burns=new[] {
                 new ScenarioPlan.Command{start=when,duration=2,type=1,marker=new float[3]},
-                new ScenarioPlan.Command{start=when+20,duration=3,type=3,marker=new float[3]}
+                new ScenarioPlan.Command{start=when+20,duration=3,type=3,marker=new float[3],deltaVMps=.0123456789}
             }
         };
         ScenarioStore.Write(data,path);
-        Assert.AreEqual(when+20,ScenarioStore.Read(path).Data.plan.burns[1].start);
+        var restored=ScenarioStore.Read(path).Data.plan.burns[1];
+        Assert.AreEqual(when+20,restored.start);
+        Assert.AreEqual(plan.burns[1].deltaVMps,restored.deltaVMps);
         plan.target=data.satellites.First(s=>s.id!=data.selectedId).id;
         plan.mode=(int)RendezvousPlanner.ArrivalMode.Intercept;
         plan.arrival=when+60;

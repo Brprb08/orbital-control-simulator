@@ -94,6 +94,7 @@ internal static class CoverageAnalysis
         internal double Mu;
         internal float Radius;
         internal CoverageMask Mask;
+        internal StationRule? Rule;
         internal string Error;
     }
 
@@ -101,7 +102,7 @@ internal static class CoverageAnalysis
     internal static int AreaStep(int hours) => hours == 1 ? 60 : hours == 6 ? 180 : 300;
 
     internal static Report Forecast(CoastPath[] orbits, double3[] sites, int focus, CoverageMask mask,
-        float radius, double mu, int hours, CancellationToken token)
+        float radius, double mu, int hours, CancellationToken token, StationRule[] rules=null)
     {
         var report = new Report();
         var surfaces = new double3[sites.Length];
@@ -117,7 +118,8 @@ internal static class CoverageAnalysis
             report.Station = sites[focus];
             report.Mu = mu;
             report.Radius = radius;
-            report.Mask = mask;
+            report.Rule=rules?[focus];
+            report.Mask=report.Rule?.Mask ?? mask;
         }
         int gap = 0;
         for (int t = 0; t < duration; t += step)
@@ -144,7 +146,7 @@ internal static class CoverageAnalysis
                     var cap = Wgs84.CoverageVector(p, radius);
                     grid.Add(cap, mask.Limit((float)math.length(cap), radius));
                 }
-                if (focus >= 0 && mask.Linked(p, report.Station, surfaces[focus]))
+                if (focus >= 0 && (report.Rule?.Online(t) ?? true) && report.Mask.Linked(p, report.Station, surfaces[focus]))
                 {
                     contact = network = true;
                     var line = p - surfaces[focus];
@@ -157,7 +159,7 @@ internal static class CoverageAnalysis
                 }
                 if (!network)
                     for (int j = 0; j < sites.Length; j++)
-                        if (j != focus && mask.Linked(p, sites[j], surfaces[j])) { network = true; break; }
+                        if (j != focus && (rules==null ? mask.Linked(p,sites[j],surfaces[j]) : rules[j].Linked(p,sites[j],surfaces[j],t))) { network = true; break; }
             }
             if (area)
             {

@@ -312,6 +312,11 @@ public sealed class RendezvousPanelUIController : IDisposable
         RefreshSelection();
         if (!open || !gameplayVisible || controlled == null || controlled != previousControlled) return;
         if (index == 0) { CancelTarget(); return; }
+        if (candidate != target && maneuvers?.HasRendezvousPlan == true && !maneuvers.CanCancelNow(controlled))
+        {
+            RebuildOptions();
+            return;
+        }
         if (!IsEligible(candidate) || candidate == controlled)
         {
             optionsDirty = true;
@@ -375,6 +380,11 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     public void CancelTarget()
     {
+        if (maneuvers?.HasRendezvousPlan == true && !maneuvers.CanCancelNow(controlled))
+        {
+            RebuildOptions();
+            return;
+        }
         ClearTarget("Target canceled. Select another satellite to begin.");
         RefreshSelection();
     }

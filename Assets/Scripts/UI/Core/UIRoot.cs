@@ -74,7 +74,10 @@ public partial class UIRoot : MonoBehaviour
     }
     [SerializeField] private UnityEngine.UI.Button commsButton, findMember;
     private GlobeComms comms;
-    internal bool FlightPickerOpen => groundTrack?.FlightPickerOpen == true;
+    internal bool ViewingFleetNodes => groundTrack?.ViewingFleetNodes == true;
+    internal bool FleetOpen => groundTrack?.FleetOpen == true;
+    internal bool HasContact(NBody body) => groundTrack?.Contact(body).Site > 0;
+    internal bool FlightPickerOpen => FleetOpen || groundTrack?.FlightPickerOpen == true;
     internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
     internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
     public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
@@ -158,11 +161,9 @@ public partial class UIRoot : MonoBehaviour
             groundTrack.CloseFlightCommunications();
             groundTrack.OpenEditor(cameraTracker.CurrentBody);
         });
-        buttons.Bind(findMember, () =>
-        {
-            EnsureMap();
-            groundTrack.FindMember();
-        });
+        if (findMember && !ctx.IsMission)
+            fleetLabel = findMember.GetComponentInChildren<TMPro.TMP_Text>(true);
+        buttons.Bind(findMember, OpenFleet);
         buttons.Bind(commsButton, () =>
         {
             EnsureMap();
@@ -195,6 +196,15 @@ public partial class UIRoot : MonoBehaviour
     public void RefreshAllUi()
     {
         RefreshAll();
+    }
+
+    private void OpenFleet()
+    {
+        if (ctx.IsMission || ctx.TimeController.IsPlanningHeld || ctx.ThrustController.IsThrusting ||
+            FlightPickerOpen || GroundTrackOpen || !mapButton || !mapButton.gameObject.activeInHierarchy ||
+            ctx.BodyService.SatelliteCount == 0 || ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true) return;
+        EnsureMap();
+        groundTrack.OpenFleet();
     }
 
     private void ToggleMap()
@@ -240,6 +250,17 @@ public partial class UIRoot : MonoBehaviour
         {
             groundTrack.TickEditor();
             return;
+        }
+        if (FleetOpen)
+        {
+            groundTrack.TickFleet();
+            return;
+        }
+        if (Input.GetKeyDown(KeyCode.F) && !Input.GetMouseButton(0) &&
+            !EventSystem.current?.currentSelectedGameObject?.GetComponentInParent<TMPro.TMP_InputField>())
+        {
+            OpenFleet();
+            if (FleetOpen) return;
         }
         bool mapKey = Input.GetKeyDown(KeyCode.M);
         bool coneKey = Input.GetKeyDown(KeyCode.C) && !GroundTrackOpen &&
@@ -411,7 +432,7 @@ public partial class UIRoot : MonoBehaviour
         }
 
         var nodes = ctx?.ManeuverNodeManager;
-        if (nodes != null && (nodes.HasNode || nodes.HasRendezvousPlan))
+        if (nodes != null && nodes.LocksTracking)
         {
             nodes.uiController?.ShowTrackingLockedFeedback();
             EventSystem.current?.SetSelectedGameObject(null);

@@ -24,6 +24,118 @@ public partial class ManeuverNodeUIController
 
         private bool suppressSync;
         private float value;
+        private float fullMin, fullMax, fineSpan, fineStep;
+        private bool fine;
+        private Button precision;
+        private TMP_Text precisionLabel;
+
+        // Keep the inspector's row positions. In the compact flight panel, give each
+        // step button its own target instead of layering tiny arrows over the input.
+        public void LayoutRow(TMP_Text caption, float span, float smallStep)
+        {
+            if (!slider || !input || !decreaseButton || !increaseButton || !caption || precision) return;
+            var track=(RectTransform)slider.transform;
+            var field=(RectTransform)input.transform;
+            if (track.parent!=field.parent || track.rect.width<400) return;
+            fineSpan=span;
+            fineStep=smallStep;
+            float x=track.anchoredPosition.x, y=field.anchoredPosition.y;
+            var ink=new Color32(211,231,245,255);
+            void Place(RectTransform rect,float offset,float width)
+            {
+                rect.anchoredPosition=new Vector2(x+offset,y);
+                rect.sizeDelta=new Vector2(width,40);
+            }
+            Place(caption.rectTransform,-144,124);
+            caption.alignment=TextAlignmentOptions.MidlineLeft;
+            caption.color=ink;
+            caption.enableAutoSizing=true;
+            caption.fontSizeMax=19;
+            caption.fontSizeMin=15;
+            Place(field,10,100);
+            field.localScale=Vector3.one;
+            input.colors=ColorBlock.defaultColorBlock;
+            if (input.image) { input.image.sprite=null; input.image.color=new Color32(20,60,82,255); }
+            if (input.textViewport)
+            {
+                input.textViewport.sizeDelta=new Vector2(-8,-4);
+                input.textViewport.anchoredPosition=Vector2.zero;
+            }
+            if (input.textComponent)
+            {
+                input.textComponent.alignment=TextAlignmentOptions.Center;
+                input.textComponent.color=ink;
+                input.textComponent.fontSize=18;
+            }
+            if (slider.handleRect && slider.handleRect.TryGetComponent<Image>(out var grip))
+            {
+                slider.colors=ColorBlock.defaultColorBlock;
+                grip.sprite=null;
+                grip.color=new Color32(93,217,244,255);
+                slider.handleRect.sizeDelta=new Vector2(14,6);
+            }
+            if (slider.fillRect && slider.fillRect.TryGetComponent<Image>(out var fill))
+                fill.color=new Color32(42,139,168,255);
+            if (track.Find("Background") is RectTransform bg && bg.TryGetComponent<Image>(out var rail))
+                rail.color=new Color32(29,71,93,255);
+
+            void StepButton(Button button,float offset,string symbol)
+            {
+                Place((RectTransform)button.transform,offset,40);
+                if (button.image) { button.image.sprite=null; button.image.color=new Color32(26,65,88,255); }
+                if (button.GetComponentInChildren<TMP_Text>(true) is TMP_Text text)
+                {
+                    text.rectTransform.anchoredPosition=Vector2.zero;
+                    text.rectTransform.localRotation=Quaternion.identity;
+                    text.font=caption.font;
+                    text.alignment=TextAlignmentOptions.Center;
+                    text.color=ink;
+                    text.enableAutoSizing=false;
+                    text.fontSize=22;
+                    text.text=symbol;
+                }
+            }
+            StepButton(decreaseButton,-68,"-");
+            StepButton(increaseButton,88,"+");
+            var toggle=new GameObject(slider.name+" precision",typeof(RectTransform),typeof(Image),typeof(Button));
+            toggle.transform.SetParent(field.parent,false);
+            Place((RectTransform)toggle.transform,161,90);
+            precision=toggle.GetComponent<Button>();
+            precision.targetGraphic=toggle.GetComponent<Image>();
+            precision.navigation=new Navigation {mode=Navigation.Mode.None};
+            precisionLabel=new GameObject("Caption",typeof(RectTransform),typeof(TextMeshProUGUI)).GetComponent<TMP_Text>();
+            precisionLabel.transform.SetParent(toggle.transform,false);
+            precisionLabel.rectTransform.sizeDelta=new Vector2(88,38);
+            precisionLabel.font=caption.font;
+            precisionLabel.fontSize=16;
+            precisionLabel.color=ink;
+            precisionLabel.alignment=TextAlignmentOptions.Center;
+            precisionLabel.raycastTarget=false;
+            precision.onClick.AddListener(()=>{ fine=!fine; SetWindow(value); });
+            precision.interactable=slider.interactable;
+            SetWindow(value);
+        }
+
+        private void SetWindow(float center)
+        {
+            if (!slider) return;
+            float span=fine ? Mathf.Min(fullMax-fullMin,inputToSlider?.Invoke(fineSpan) ?? fineSpan) : fullMax-fullMin;
+            float start=fine ? Mathf.Clamp(center-span/2,fullMin,Mathf.Max(fullMin,fullMax-span)) : fullMin;
+            suppressSync=true;
+            slider.minValue=start;
+            slider.maxValue=fine ? Mathf.Min(fullMax,start+span) : fullMax;
+            slider.SetValueWithoutNotify(center);
+            suppressSync=false;
+            if (!precision) return;
+            precision.image.color=fine ? new Color32(10,107,132,255) : new Color32(26,65,88,255);
+            precisionLabel.text=fine ? "Full range" : "Fine";
+        }
+
+        private void OnSubmit(string _)
+        {
+            if (input && input.isActiveAndEnabled && input.interactable) input.ActivateInputField();
+        }
+
 
         public NumericControlBinding(
             Slider slider,
@@ -62,11 +174,12 @@ public partial class ManeuverNodeUIController
         {
             if (slider != null)
             {
-                slider.wholeNumbers = false;
-                slider.minValue = min;
-                slider.maxValue = max;
                 slider.onValueChanged.RemoveListener(OnSliderChanged);
-                slider.SetValueWithoutNotify(Mathf.Clamp(value, min, max));
+                slider.wholeNumbers = false;
+                fullMin = min;
+                fullMax = max;
+                fine = false;
+                SetWindow(Mathf.Clamp(value, min, max));
                 slider.onValueChanged.AddListener(OnSliderChanged);
             }
 
@@ -76,11 +189,14 @@ public partial class ManeuverNodeUIController
             {
                 input.onValueChanged.RemoveListener(OnInputChanged);
                 input.onEndEdit.RemoveListener(OnInputEndEdit);
+                input.onSubmit.RemoveListener(OnSubmit);
                 input.contentType = TMP_InputField.ContentType.DecimalNumber;
                 input.onValidateInput = ValidateInputCharacter;
                 input.SetTextWithoutNotify(clearInput ? string.Empty : FormatInputFromSliderValue(this.value));
                 input.onValueChanged.AddListener(OnInputChanged);
                 input.onEndEdit.AddListener(OnInputEndEdit);
+                input.onFocusSelectAll = true;
+                input.onSubmit.AddListener(OnSubmit);
             }
 
             configureStepButton?.Invoke(decreaseButton, OnDecreaseClicked);
@@ -99,8 +215,10 @@ public partial class ManeuverNodeUIController
             {
                 input.onValueChanged.RemoveListener(OnInputChanged);
                 input.onEndEdit.RemoveListener(OnInputEndEdit);
+                input.onSubmit.RemoveListener(OnSubmit);
             }
 
+            if (precision) precision.onClick.RemoveAllListeners();
             ClearStepButton(decreaseButton);
             ClearStepButton(increaseButton);
         }
@@ -120,6 +238,7 @@ public partial class ManeuverNodeUIController
                     input.SetTextWithoutNotify(string.Empty);
             }
 
+            SetButtonInteractable(precision, false);
             SetButtonInteractable(decreaseButton, false);
             SetButtonInteractable(increaseButton, false);
         }
@@ -134,6 +253,7 @@ public partial class ManeuverNodeUIController
             if (input != null)
                 input.interactable = interactable;
 
+            SetButtonInteractable(precision, interactable);
             SetButtonInteractable(decreaseButton, interactable);
             SetButtonInteractable(increaseButton, interactable);
         }
@@ -146,12 +266,12 @@ public partial class ManeuverNodeUIController
                 // Restoring it must not clamp the displayed value or trigger an edit.
                 if (expandSliderRange)
                 {
-                    suppressSync = true;
-                    slider.minValue = Mathf.Min(slider.minValue, nextValue);
-                    slider.maxValue = Mathf.Max(slider.maxValue, nextValue);
-                    suppressSync = false;
+                    fullMin = Mathf.Min(fullMin, nextValue);
+                    fullMax = Mathf.Max(fullMax, nextValue);
                 }
-                slider.SetValueWithoutNotify(nextValue);
+                nextValue = Mathf.Clamp(nextValue, fullMin, fullMax);
+                if (nextValue < slider.minValue || nextValue > slider.maxValue) SetWindow(nextValue);
+                else slider.SetValueWithoutNotify(nextValue);
                 value = slider.value;
             }
             else
@@ -181,6 +301,7 @@ public partial class ManeuverNodeUIController
 
         private void OnInputEndEdit(string text)
         {
+            if (suppressSync || !input.interactable || text == FormatInputFromSliderValue(value)) return;
             if (!TryParseFloat(text, out float parsed))
             {
                 SyncInput(force: true);
@@ -202,14 +323,14 @@ public partial class ManeuverNodeUIController
 
         private void Step(float direction)
         {
-            if (slider == null || (canEdit != null && !canEdit()))
+            if (slider == null || !slider.interactable || (canEdit != null && !canEdit()))
                 return;
 
-            float step = stepProvider != null ? stepProvider() : 1f;
+            float step = fine ? inputToSlider?.Invoke(fineStep) ?? fineStep : stepProvider?.Invoke() ?? 1f;
             float nextValue = Mathf.Clamp(
                 slider.value + Mathf.Sign(direction) * step,
-                slider.minValue,
-                slider.maxValue
+                fullMin,
+                fullMax
             );
 
             SetCurrentValue(nextValue, preserveTypedText: false, notify: true);
@@ -229,7 +350,7 @@ public partial class ManeuverNodeUIController
             float sliderValue = inputToSlider != null ? inputToSlider(parsedInputValue) : parsedInputValue;
 
             if (slider != null)
-                sliderValue = Mathf.Clamp(sliderValue, slider.minValue, slider.maxValue);
+                sliderValue = Mathf.Clamp(sliderValue, fullMin, fullMax);
 
             SetCurrentValue(sliderValue, preserveTypedText, notify: true);
         }
@@ -239,6 +360,7 @@ public partial class ManeuverNodeUIController
             if (quantize != null) sliderValue = quantize(sliderValue);
             if (slider != null)
             {
+                if (sliderValue < slider.minValue || sliderValue > slider.maxValue) SetWindow(sliderValue);
                 suppressSync = true;
                 slider.SetValueWithoutNotify(sliderValue);
                 suppressSync = false;

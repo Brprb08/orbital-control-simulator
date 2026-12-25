@@ -72,7 +72,7 @@ internal sealed class ScenarioStore
     }
 
     private static DataContractJsonSerializer Codec() => new(typeof(ScenarioData),
-        new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = 180000 });
+        new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = 600000 });
 
     private static byte[] Json(ScenarioData data, bool pretty)
     {

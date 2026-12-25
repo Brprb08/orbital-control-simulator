@@ -33,6 +33,7 @@ internal static class ScenarioSnapshot
                 id=b.ScenarioId, name=b.name,
                 positionM=SI(b.state.position-earth.state.position), velocityMps=SI(b.state.velocity-earth.state.velocity),
                 radiusM=b.radius*(float)Unit, dryKg=b.DryMassKilograms, fuelKg=b.FuelMassKilograms,
+                fuelReferenceKg=b.FuelReferenceKg, orders=b.CaptureOnboard(), history=b.CommandHistory.ToArray(),
                 throttle=b.ThrustScale, thrustN=b.EngineThrustNewtons, ispS=b.SpecificImpulseSeconds,
                 unlimited=b.UnlimitedPropellant, deltaVMps=b.DeliveredDeltaVMetersPerSecond,
                 density=b.atmosphericDensity0, dragAreaM2=b.ConfiguredArea, dragCoefficient=b.dragCoefficient,
@@ -93,6 +94,7 @@ internal static class ScenarioSnapshot
                 if (!b || !b.TrySetMassesKilograms(c.dryKg,c.fuelKg) || !b.TrySetDragAreaSquareMeters(c.dragAreaM2) ||
                     !b.TryConfigurePropulsion(c.thrustN,c.ispS,c.throttle) || !b.TrySetUnlimitedPropellant(c.unlimited))
                     throw new InvalidOperationException("Unable to restore " + c.name);
+                b.RestoreFuelReference(c.fuelReferenceKg);
                 b.ScenarioId = c.id;
                 b.RestoredState = true;
                 b.radius = c.radiusM/(float)Unit;
@@ -104,6 +106,7 @@ internal static class ScenarioSnapshot
                 b.state.radius = b.radius;
                 b.state.dragCoefficient = b.dragCoefficient;
                 b.SyncAfterBatch();
+                b.LoadOnboard(c);
                 SatelliteSizing.ApplyVisualScale(b);
                 b.transform.rotation = Rot(c.rotation);
                 var att = b.GetComponent<AttitudeController>();
@@ -154,9 +157,13 @@ internal sealed partial class GroundTrackMap
     {
         var stations = new ScenarioData.Site[plot.Sites.Count];
         for (int i=0;i<stations.Length;i++)
-            stations[i] = new ScenarioData.Site { id=stationIds[i], normal=ScenarioSnapshot.Vec(plot.Sites[i]) };
+            stations[i] = StationAt(i);
         return new ScenarioData.Communications
         {
+            stationBudget=ctx.Uplinks.Budget, requireUplink=ctx.RequireUplink, fleet=operations?.Capture() ?? savedFleet,
+            operations=ctx.Uplinks.Journal.Capture(),
+            outbox=ctx.Uplinks.Capture(), lastBatch=ctx.Uplinks.LastBatch, batchSize=ctx.Uplinks.BatchSize,
+            batchDelivered=ctx.Uplinks.Delivered, batchCompleted=ctx.Uplinks.Completed,
             beamDeg=beam.value, elevationDeg=minimum.value, cones=(int)cones, globe=globe,
             links=linkMode, layer=coverage, beamOutline=plot.ShowBeam, stations=stations,
             selectedId=selected ? selected.ScenarioId : null, scope=(int)scope,
@@ -166,6 +173,18 @@ internal sealed partial class GroundTrackMap
 
     internal void LoadSettings(ScenarioData.Communications data, Dictionary<string,NBody> byId)
     {
+        CloseNetwork();
+        ctx.RequireUplink=data.requireUplink;
+        ctx.Uplinks.Settings.Clear();
+        ctx.Uplinks.Budget=data.stationBudget;
+        foreach(var label in stationLabels) if (label) RemoveLabel(label);
+        stationLabels.Clear();
+        counts.Clear();
+        stationIds.Clear();
+        plot.Sites.Clear();
+        plot.ActiveSite=-1;
+        savedFleet=data.fleet;
+        operations?.Restore(savedFleet);
         beam.value=data.beamDeg;
         minimum.value=data.elevationDeg;
         cones=(ConeMode)data.cones;
@@ -181,9 +200,14 @@ internal sealed partial class GroundTrackMap
         foreach (var site in data.stations)
         {
             nextId=site.id;
-            Pick(-1,ScenarioSnapshot.Vec(site.normal).normalized);
+            AddStation(site.Copy());
         }
         nextId=data.nextId;
         plot.ActiveSite=stationIds.IndexOf(data.focus);
+        ctx.Uplinks.Restore(data.outbox,byId);
+        ctx.Uplinks.Journal.Restore(data.operations);
+        ctx.Uplinks.StartBatch(data.lastBatch,Guid.TryParseExact(data.lastBatch,"N",out _) ? Math.Max(0,data.batchSize) : 0);
+        ctx.Uplinks.Delivered=Math.Clamp(data.batchDelivered,0,ctx.Uplinks.BatchSize);
+        ctx.Uplinks.Completed=Math.Clamp(data.batchCompleted,0,ctx.Uplinks.Delivered);
     }
 }

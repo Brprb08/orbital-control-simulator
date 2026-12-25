@@ -26,6 +26,18 @@ public class ManeuverNode
     // This legacy vector is not propulsive delta-v expenditure.
     public Vector3 deltaV;
     public double predictedPropulsiveDeltaVMetersPerSecond;
+    internal double deliveredMps;
+    internal string batch;
+    internal int leg;
+    internal bool moreInBatch;
+    internal void RecordCompletion()
+    {
+        if (!targetBody) return;
+        if (batch!=null) targetBody.CompleteBatch(this);
+        string label=usesVectorDirection ? "Vector" : burnType.ToDisplayName();
+        targetBody.LogCommand($"{label} ended / {deliveredMps:N3} m/s delivered"+
+            (targetBody.HasUsableThrust ? "" : " / tank empty"),ManeuverBurnMath.GetBurnEndTime(this));
+    }
     public double predictedFuelUsedKg;
     public bool insufficientPropellant;
 

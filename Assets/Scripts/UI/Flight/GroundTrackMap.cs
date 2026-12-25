@@ -30,11 +30,11 @@ internal sealed partial class GroundTrackMap
     private readonly Light sun;
     private NBody selected;
     private readonly TMP_Text linkButton;
-    private readonly Button clearStations;
+    internal StationRule StationRuleAt(int index) => ctx.Uplinks.Rule(index);
     private readonly List<TMP_Text> stationLabels = new();
     private int linkMode;
     private int nextId = 1;
-    private readonly List<int> stationIds = new();
+    private List<int> stationIds => ctx.Uplinks.StationIds;
     private readonly List<int> counts = new();
     private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
     private int coverage = 1;
@@ -42,6 +42,8 @@ internal sealed partial class GroundTrackMap
     private int fleetVersion;
     private readonly GroundTrackPlot liveLayer;
     private const string Cyan = "<color=#72E7FF>";
+    private bool returnToFleet;
+    private readonly TMP_Text mapExit;
     public bool IsOpen => root && root.gameObject.activeSelf;
 
     internal GroundTrackMap(SimContext context, Canvas canvas, Transform controls)
@@ -60,14 +62,12 @@ internal sealed partial class GroundTrackMap
         clock = Text(frame, "", -462, 531, 178, 17, TextAlignmentOptions.MidlineLeft);
         Button("Analysis", -286, 531, 150, ToggleAnalysis);
         Button("Edit Orbit", -123, 531, 154, () => OpenEditor(selected));
-        var clearLabel = Button("Clear All Stations", 272, 531, 184, ClearStations);
-        Button("Close   [M]", 441, 531, 134, Toggle);
+        Button("Network", 272, 531, 184, OpenNetwork).GetComponentInParent<Button>().image.color=new Color32(0,109,133,255);
+        mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
         bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
         linkButton = MenuButton("Station lines", 53, 282, MapMenu.Links);
         footprint = MenuButton("Coverage layer", 357, 302, MapMenu.Layer);
-        clearStations = clearLabel.GetComponentInParent<Button>();
-        clearStations.image.color = new Color32(90, 35, 43, 255);
         var map = Box(frame, "Earth", 0, 0, 1536, 768);
         earth = map.gameObject.AddComponent<RawImage>();
         earth.color = new Color(.73f, .84f, .94f);
@@ -76,6 +76,8 @@ internal sealed partial class GroundTrackMap
         heatLayer.raycastTarget = false;
         plot = Box(map, "Tracks", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
         liveLayer = Box(plot.rectTransform, "Live fleet", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
+        plot.Network=ctx.Uplinks;
+        plot.Sites=ctx.Uplinks.Stations;
         plot.AttachLiveLayer(liveLayer);
         plot.Picked = Pick;
         plot.StationClicked = SelectStation;
@@ -140,14 +142,20 @@ internal sealed partial class GroundTrackMap
     {
         if (IsOpen)
         {
+            CloseNetwork();
             CloseAnalysis();
             ClosePicker();
             panel.gameObject.SetActive(false);
             RestoreTimePanel();
             root.gameObject.SetActive(false);
+            bool back=returnToFleet;
+            returnToFleet=false;
+            if (back && ctx.BodyService.CentralBody && ctx.BodyService.SatelliteCount>0)
+                operations.Show(returning:true);
             return;
         }
         CloseFlightCommunications();
+        mapExit.text=returnToFleet ? "Back to Fleet" : "Close   [M]";
         root.gameObject.SetActive(true);
         root.SetAsLastSibling();
         // Keep the original slider bindings and its exact screen position.
@@ -166,6 +174,8 @@ internal sealed partial class GroundTrackMap
 
     public void Dispose()
     {
+        CloseNetwork();
+        operations?.Dispose();
         StopForecast();
         if (panel && frame) CloseFlightCommunications();
         if (pickerBlock) ClosePicker();
@@ -217,16 +227,10 @@ internal sealed partial class GroundTrackMap
         if (index >= 0 && index < bodies.Count) selected = bodies[index];
         else
         {
-            if (plot.Sites.Count >= 64) return;
-            plot.ActiveSite = plot.Sites.Count;
+            if (plot.Sites.Count>=64 || BudgetFull || nextId>=100000000) return;
+            foreach(var existing in plot.Sites) if ((existing-direction).sqrMagnitude<1e-10f) return;
             ctx.Scenarios?.Modified();
-            plot.Sites.Add(direction);
-            stationIds.Add(nextId++);
-            counts.Add(0);
-            var label = Text(plot.transform, "", 0, 0, 104, 17);
-            label.fontStyle = FontStyles.Bold;
-
-            stationLabels.Add(label);
+            AddStation(new ScenarioData.Site {id=nextId,normal=ScenarioSnapshot.Vec(direction)});
         }
         nextRefresh = 0;
     }
@@ -234,28 +238,16 @@ internal sealed partial class GroundTrackMap
     private static string Coordinate(int value, bool latitude) =>
         Math.Abs(value) + "\u00b0" + (value == 0 ? "" : latitude ? value > 0 ? "N" : "S" : value > 0 ? "E" : "W");
 
-    private void ClearStations()
-    {
-        foreach (var label in stationLabels) Object.Destroy(label.gameObject);
-        ctx.Scenarios?.Modified();
-        stationLabels.Clear();
-        stationIds.Clear();
-        counts.Clear();
-        plot.Sites.Clear();
-        plot.ActiveSite = -1;
-        nextId = 1;
-        nextRefresh = 0;
-        Tick();
-    }
-
     private void SelectStation(int index, bool remove)
     {
         if (remove)
         {
             ctx.Scenarios?.Modified();
             plot.Sites.RemoveAt(index);
-            Object.Destroy(stationLabels[index].gameObject);
+            RemoveLabel(stationLabels[index]);
+            ctx.Uplinks.Settings.Remove(stationIds[index]);
             stationLabels.RemoveAt(index);
+            ctx.Uplinks.ReleaseStation(stationIds[index]);
             stationIds.RemoveAt(index);
             counts.RemoveAt(index);
             if (plot.ActiveSite > index || plot.ActiveSite == plot.Sites.Count) plot.ActiveSite--;
@@ -266,7 +258,7 @@ internal sealed partial class GroundTrackMap
 
     private void UpdateLinks(bool labels = true)
     {
-        clearStations.interactable = plot.Sites.Count > 0;
+
         int total = 0;
         for (int i = 0; i < plot.Sites.Count; i++)
         {
@@ -279,7 +271,7 @@ internal sealed partial class GroundTrackMap
             var label = stationLabels[i];
             label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(p.x, -716, 716), p.y + (p.y > 343 ? -30 : 30));
             label.color = i == plot.ActiveSite ? Color.white : new Color32(145, 255, 219, 255);
-            label.text = $"<mark=#021324EE> GS{stationIds[i]:00}  /  {count} </mark>";
+            label.text = $"<mark=#021324EE> GS{stationIds[i]:00}  /  {(StationRuleAt(i).Online() ? count.ToString() : "OFF")} </mark>";
         }
         // Dense networks keep the focused station's links and all station counts.
         plot.Links = linkMode == 0 && total > 256 ? 1 : linkMode;
@@ -302,6 +294,7 @@ internal sealed partial class GroundTrackMap
 
     public void Tick()
     {
+        TickNetwork();
         float now = Time.unscaledTime;
         var central = ctx.BodyService.CentralBody;
         if (now + .0005f < nextRefresh)
@@ -367,6 +360,7 @@ internal sealed partial class GroundTrackMap
                 * (local * (Vector3)(float3)inertial);
             return true;
         }
+        StationRule rule=site.HasValue ? StationRuleAt(plot.ActiveSite) : default;
         bool visible = site.HasValue && plot.IsLinked(plot.ActiveSite, plot.Selected);
         var up = site.GetValueOrDefault().ToDouble3();
         var surface = Wgs84.Surface(up, central.radius);
@@ -385,7 +379,7 @@ internal sealed partial class GroundTrackMap
                 if (i == 0) plot.Now = plot.Track.Count;
                 plot.Track.Add(GroundTrackPlot.ProjectSatellite(fixedPoint));
                 if (site.HasValue && i > 0 && contact.Length == 0 &&
-                    Mask.Linked(fixedPoint.ToDouble3(), up, surface) != visible)
+                    rule.Linked(fixedPoint.ToDouble3(),up,surface,dt) != visible)
                 {
                     // Refine the crossing of the active coverage boundary.
                     double lo = dt - span / GroundTrackPlot.Samples, hi = dt;
@@ -393,7 +387,7 @@ internal sealed partial class GroundTrackMap
                     {
                         double mid = (hi + lo) * .5;
                         if (!TryPosition(mid, out var sample)) break;
-                        if (Mask.Linked(sample.ToDouble3(), up, surface) == visible) lo = mid;
+                        if (rule.Linked(sample.ToDouble3(),up,surface,mid) == visible) lo = mid;
                         else hi = mid;
                     }
                     contact = (visible ? "Loss in ~" : "Link in ~") + UIHelpers.FormatCountdown(hi);
@@ -415,12 +409,13 @@ internal sealed partial class GroundTrackMap
         {
             var line = current - Wgs84.Site(site.Value, central.radius);
             float elevation = 90 - Vector3.Angle(line, site.Value);
-            string reason = visible ? "Linked" : Vector3.Dot(line, site.Value) <= 0
+            string reason = !rule.Online() ? "Unavailable" : visible ? "Linked" : Vector3.Dot(line, site.Value) <= 0
                 ? "Below horizon" : !Mask.InBeam(current, line) ? "Outside beam" : "Below min elevation";
-            station.text = $"<color=#79FFD2>GS{stationIds[plot.ActiveSite]:00}   /   {counts[plot.ActiveSite]} links</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
+            station.text = $"<color=#79FFD2>{StationName(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
         }
         else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";
-        if (plot.Sites.Count >= 64)
+        if (BudgetFull) station.text=station.text.Replace("Right-click to remove","Site budget reached");
+        else if (plot.Sites.Count >= 64)
             station.text = station.text.Replace("Right-click to remove", "64 station limit");
         plot.SetVerticesDirty();
     }

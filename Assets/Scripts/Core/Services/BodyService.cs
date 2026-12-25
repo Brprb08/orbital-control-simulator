@@ -122,6 +122,8 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body) return;
         if (!_bodies.Remove(body)) return;
+        ctx?.Uplinks.RemoveBody(body);
+        body.ClearOnboard();
         registered.Remove(body);
         MembershipVersion++;
         sourceFrame = -1;

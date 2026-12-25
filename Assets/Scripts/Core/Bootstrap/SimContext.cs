@@ -5,6 +5,17 @@ using System;
 public class SimContext
 {
     internal bool EnableJ2 { get; set; }
+    internal bool RequireUplink { get; set; }
+    internal bool GroundControl => RequireUplink && !IsMission;
+    private GroundUplinks uplinks;
+    internal GroundUplinks Uplinks => uplinks ??= new GroundUplinks(this);
+
+    internal bool CanUplink(NBody body)
+    {
+        if (!GroundControl || Uplinks.Contact(body).Site!=0) return true;
+        Scenarios?.Notify("No ground contact. Check Fleet Operations [F] for the next pass.");
+        return false;
+    }
     internal bool DisableDrag { get; set; }
     internal double J2Scale => EnableJ2 && !IsMission ? PhysicsConstants.EarthJ2Scale : 0;
     internal ScenarioMenu Scenarios { get; set; }

@@ -55,18 +55,22 @@ public sealed class GlobeComms : MonoBehaviour
         };
     }
 
-    private int CollectEndpoints(Vector3 origin)
+    // The 2D inspector can retain a different satellite after returning to Earth Cam.
+    // Sample one camera-selected set of live render positions for both 3D overlays.
+    internal System.ReadOnlySpan<Vector3> CollectEndpoints(Vector3 origin, bool includeGroup, out int primary)
     {
-        int count = 0;
+        var tracker = ctx.CameraTracker;
+        var tracked = CameraVisibilityPolicy.SelectedBody(tracker);
+        int count = 0, selectedIndex = -1;
         void Add(NBody body)
         {
-            if (body && body.isActiveAndEnabled && count < endpoints.Length)
-                endpoints[count++] = body.RenderPosition - origin;
+            if (!body || !body.isActiveAndEnabled || body.isCentralBody || body.isReferenceOrbit ||
+                count >= endpoints.Length) return;
+            if (body == tracked) selectedIndex = count;
+            endpoints[count++] = body.RenderPosition - origin;
         }
 
-        var tracker = ctx.CameraTracker;
-        // Earth Cam retains the tracked satellite. Map filters only scope the 2D links.
-        if (CameraVisibilityPolicy.TryGetSelectedConstellation(tracker, ctx.ConstellationRegistry,
+        if (includeGroup && CameraVisibilityPolicy.TryGetSelectedConstellation(tracker, ctx.ConstellationRegistry,
                      out var constellation, out _))
         {
             // Match the member markers visible in Track Cam across all planes.
@@ -77,12 +81,9 @@ public sealed class GlobeComms : MonoBehaviour
                 for (int j = 0; j < members.Count; j++) Add(members[j]);
             }
         }
-        else
-        {
-            var tracked = CameraVisibilityPolicy.SelectedBody(tracker);
-            if (tracked && !tracked.isCentralBody && !tracked.isReferenceOrbit) Add(tracked);
-        }
-        return count;
+        else Add(tracked);
+        primary = selectedIndex;
+        return new System.ReadOnlySpan<Vector3>(endpoints, 0, count);
     }
 
     private void LateUpdate()
@@ -103,7 +104,16 @@ public sealed class GlobeComms : MonoBehaviour
         }
 
         var origin = earth.RenderPosition;
-        if (map.ConeEnabled) DrawCones(origin, earth.radius);
+        bool links = display == Display.Links && map.Stations.Count > 0;
+        int count = 0;
+        if (map.ConeEnabled || links)
+        {
+            count = CollectEndpoints(origin, links || map.ConstellationCones, out int primary).Length;
+            if (map.ConeEnabled)
+                for (int i = 0; i < count; i++)
+                    if (i == primary || map.ConstellationCones)
+                        DrawCone(endpoints[i], origin, earth.radius, i != primary);
+        }
         if (display == Display.Off || map.Stations.Count == 0) return;
         var rotation = earth.transform.rotation;
         var eye = view.transform.position - origin;
@@ -115,13 +125,11 @@ public sealed class GlobeComms : MonoBehaviour
         int sites = map.Stations.Count;
         for (int i = 0; i < sites; i++) normals[i] = rotation * map.Stations[i];
 
-        if (display == Display.Links)
+        if (links)
         {
-            int count = CollectEndpoints(origin);
-
             // Give the selected station priority. If the network is too dense,
             // show only that station rather than dropping arbitrary other sites.
-            int focus = map.FocusStation;
+            int focus = Mathf.Max(0, map.FocusStation);
             int focusedCount = 0;
             bool dense = false;
             for (int k = 0; k < sites && !dense; k++)
@@ -134,7 +142,7 @@ public sealed class GlobeComms : MonoBehaviour
                 for (int j = 0; j < count; j++)
                 {
                     var end = endpoints[j];
-                    if (!map.Mask.Linked(end.ToDouble3(), stationUp, surface)) continue;
+                    if (!map.StationRuleAt(i).Linked(end.ToDouble3(), stationUp, surface)) continue;
                     if (vertices.Count >= 4 * LinkLimit) { dense = true; break; }
                     var side = Vector3.Cross(end - start, eye - start).normalized * pixel;
                     float a = Vector3.Dot(start - eye, forward);
@@ -186,30 +194,8 @@ public sealed class GlobeComms : MonoBehaviour
         indices.Clear();
     }
 
-    private void DrawCones(Vector3 origin, float radius)
+    private void DrawCone(Vector3 offset, Vector3 origin, float radius, bool secondary)
     {
-        var tracker = ctx.CameraTracker;
-        var body = tracker.IsEarthView && map.Selected ? map.Selected : CameraVisibilityPolicy.SelectedBody(tracker);
-        var group = map.ConstellationCones ? map.GroupOf(body) : null;
-        if (group == null)
-        {
-            // A standalone satellite keeps its own cone, never the entire fleet.
-            DrawCone(body, origin, radius, false);
-            return;
-        }
-        var planes = group.Planes;
-        for (int i = 0; i < planes.Count; i++)
-        {
-            var members = planes[i].Members;
-            for (int j = 0; j < members.Count; j++)
-                DrawCone(members[j], origin, radius, members[j] != body);
-        }
-    }
-
-    private void DrawCone(NBody body, Vector3 origin, float radius, bool secondary)
-    {
-        if (!body || !body.isActiveAndEnabled || body.isCentralBody || body.isReferenceOrbit) return;
-        var offset = body.RenderPosition - origin;
         offset.y /= (float)Wgs84.AxisRatio;
         var globe = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(1, (float)Wgs84.AxisRatio, 1));
         float distance = offset.magnitude;

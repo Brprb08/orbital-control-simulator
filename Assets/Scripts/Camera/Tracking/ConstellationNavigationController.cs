@@ -72,7 +72,7 @@ public sealed class ConstellationNavigationController
 
         // Match the existing node-burn navigation lock. Also prevent held manual
         // thrust from transferring to a different craft when the selection changes.
-        if (ctx.ThrustController != null && ctx.ThrustController.IsThrusting)
+        if ((ctx.ThrustController != null && ctx.ThrustController.IsThrusting) || ctx.ManeuverNodeManager?.LocksTracking==true)
             return;
 
         NBody selected = CameraVisibilityPolicy.SelectedBody(ctx.CameraTracker);

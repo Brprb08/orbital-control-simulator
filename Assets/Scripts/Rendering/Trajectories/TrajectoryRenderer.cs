@@ -609,14 +609,6 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void TryScheduleTrackedPrediction(bool cameraOnTrackedBody)
     {
-        if (IsIdealConstellationOverlayOwningTrackedOrbit())
-        {
-            orbitIsDirty = false;
-            fullPassRequested = false;
-            dirtyDebounceCounter = 0;
-            return;
-        }
-
         if (fullPassRequested &&
             !isThrusting &&
             cameraOnTrackedBody &&
@@ -648,18 +640,6 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
-        if (IsIdealConstellationOverlayOwningTrackedOrbit())
-        {
-            lines.ApplyEffectiveVisibility(
-                false,
-                IsManeuverOrbitRuntimeVisible(),
-                showPredictionUser,
-                false,
-                false
-            );
-            return;
-        }
-
         lines.ApplyEffectiveVisibility(
             IsTrackedOrbitRuntimeVisible(),
             IsManeuverOrbitRuntimeVisible(),
@@ -671,8 +651,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private bool IsTrackedOrbitRuntimeVisible()
     {
-        return !IsIdealConstellationOverlayOwningTrackedOrbit() &&
-               CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera, trackedBody, lineDisableDistance);
+        return CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera, trackedBody, lineDisableDistance);
     }
 
     /// <summary>Shared close-up cutoff for tracked trajectories and constellation paths.</summary>
@@ -694,14 +673,6 @@ public class TrajectoryRenderer : MonoBehaviour
             return true;
 
         return IsOutsideCloseUpView(trackedBody);
-    }
-
-    private bool IsIdealConstellationOverlayOwningTrackedOrbit()
-    {
-        return trackedBody != null &&
-               ctx?.ConstellationRegistry != null &&
-               ctx.ConstellationRegistry.IsConstellationMember(trackedBody) &&
-               !ctx.ConstellationRegistry.HasDepartedIdeal(trackedBody);
     }
 
     private void UpdateTrackedBodyFrameState()

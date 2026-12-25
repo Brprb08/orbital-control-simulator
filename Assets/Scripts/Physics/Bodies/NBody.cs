@@ -10,7 +10,7 @@ using UnityEngine.Serialization;
 /// - Coordinates with maneuver nodes and trajectory prediction
 /// - Handles collision/escape with the central body
 /// </summary>
-public class NBody : MonoBehaviour
+public partial class NBody : MonoBehaviour
 {
     [Header("Celestial Body Properties")]
     public Vector3 velocity = new Vector3(0f, 0f, 20f);
@@ -119,6 +119,12 @@ public class NBody : MonoBehaviour
         specificImpulseSeconds * StandardGravityMetersPerSecondSquared * Math.Log(1.0 + fuelMassKg / massKilograms);
     public double DryMassKilograms => massKilograms;
     public double FuelMassKilograms => fuelMassKg;
+    // Explicit fuel edits set a new reference. Burns and unlimited-mode switches leave it intact.
+    internal double FuelReferenceKg { get; private set; }
+    internal void RestoreFuelReference(double kg)
+    {
+        FuelReferenceKg = kg >= fuelMassKg && kg <= SimulationLimits.MaxMassKg ? kg : fuelMassKg;
+    }
     public double TotalMassKilograms => massKilograms + fuelMassKg;
     public double FullThrustAccelerationMetersPerSecondSquared => EffectiveThrustNewtons / TotalMassKilograms;
     public double DeliveredDeltaVMetersPerSecond => cumulativeDeltaVUsed * SimulationUnits.MetersPerKilometer;
@@ -132,7 +138,7 @@ public class NBody : MonoBehaviour
         get
         {
             var node = _ctx?.ManeuverNodeManager != null ? _ctx.ManeuverNodeManager.CurrentNode : null;
-            if (isThrusting)
+            if (isThrusting || Onboard.Count!=0)
                 return false;
             if (thrustController != null && thrustController.IsThrusting &&
                 _ctx?.CameraTracker?.CurrentBody == this)
@@ -179,6 +185,7 @@ public class NBody : MonoBehaviour
         if (!IsValidMassComposition(dryKg, fuelKg) || !CanEditFlightConfiguration)
             return false;
         bool changed = massKilograms != dryKg || fuelMassKg != fuelKg;
+        if (fuelMassKg != fuelKg || FuelReferenceKg < fuelKg) FuelReferenceKg = fuelKg;
         massKilograms = dryKg;
         fuelMassKg = fuelKg;
         state.mass = TotalMassKilograms;

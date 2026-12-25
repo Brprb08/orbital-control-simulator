@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-[Architecture](#architecture) · [Integration](#integration) · [Forces](#forces) · [Earth and frames](#earth-and-frames) · [Prediction and planning](#prediction-and-planning) · [Performance](#performance) · [Validation](#validation) · [Limitations](#limitations)
+[Architecture](#architecture) · [Integration](#integration) · [Forces](#forces) · [Earth and frames](#earth-and-frames) · [Prediction and planning](#prediction-and-planning) · [Fleet commands](#fleet-command-execution) · [Performance](#performance) · [Validation](#validation) · [Limitations](#limitations)
 
 ## Architecture
 
@@ -95,6 +95,18 @@ Near a low pass, continuous refresh switches on at 480 km and off again at 520 k
 
 </details>
 
+## Fleet command execution
+
+A fleet review freezes simulation time. For each recipient, [FleetCommand](../Assets/Scripts/Gameplay/Flight/FleetCommand.cs) starts from the live state, predicts the remaining queue in order and uses each burn’s cutoff position, velocity, mass and fuel as the next starting state. Changing the focused preview leaves live queues untouched. Returning to review checks the batch again.
+
+In Sandbox, confirmed burns go directly to the flight schedule. In Ground control, [GroundUplinks](../Assets/Scripts/Gameplay/Flight/GroundUplinks.cs) keeps an outbox of up to four uploads per spacecraft. A spacecraft has one radio. A station can have up to 16 channels. Active uploads keep their channels. Among the next eligible orders, earlier deadlines take priority, with submission order breaking ties.
+
+The live scheduler checks visibility at both ends of each transmission slice, at most one simulated second apart. Six seconds of credited contact completes an upload. Flexible orders use the state at acknowledgement to recalculate ignition. The 90-minute delivery forecast uses six-second slots and coasting paths. The simultaneous planner looks ahead up to 24 hours. Neither forecast reserves future capacity.
+
+[BodyPhysicsStepper](../Assets/Scripts/Physics/Integration/BodyPhysicsStepper.cs) splits a shared physics step at command boundaries. The tracked spacecraft and other fleet members finish burns before the next acknowledgement is processed. Tracking another spacecraft transfers ownership of the visible queue without changing ignition times.
+
+[FleetJournal](../Assets/Scripts/Gameplay/Flight/FleetJournal.cs) compares delivered propulsive delta-v against the prediction for each leg. The tolerance is 1% bounded between 0.001 and 0.02 m/s. A verified burn can still leave a spacecraft out of position relative to its neighbors.
+
 ## Performance
 
 Fleet spacing had a bigger impact than I expected. At 1,000 satellites, packing the same fleet closer together more than doubled the median physics time. More pairs made it through the initial collision filter.
@@ -133,6 +145,10 @@ The simulator limits time warp as the fleet grows.
 | Central only | 1.033 mm | 1.136 µm/s |
 | Central + J2 | 1.045 mm | 1.149 µm/s |
 
+**Fleet burns.** [FleetOperationsTests](../Assets/Scripts/Core/Scenarios/Tests/FleetOperationsTests.cs) compares the preview with three consecutive burns on 50 finite-fuel satellites in five inclined planes with J2 enabled. The test checks position, apsides, inclination, fuel and delta-v at cutoff. It repeats the plan in a single 1,024-second step and with uneven steps through powered flight. These checks measure consistency between forecast and execution. Both use the same native physics.
+
+Separate cases interrupt an upload during a burn, restore 15 pending orders after a station outage and reload a flight plan between burns. They check that orders execute once and stay in sequence.
+
 **J2 drift.** Both replays use the same gravity code, so I also checked the simulated rotation of the orbital plane against an independent first-order prediction.
 
 | Inclination | Simulated (°/day) | First order (°/day) |
@@ -155,5 +171,7 @@ Run **Test Runner → Edit Mode** with graphics enabled. The flight tests in `As
 ## Limitations
 
 Earth is the only gravity source. Satellites can collide but exert no mutual gravity. The Sun provides lighting and a time reference. The model omits third-body perturbations, higher harmonics and solar radiation pressure.
+
+Ground Control models access, channel capacity and upload time. It assumes live telemetry and does not model antenna pointing, radio link budgets, propagation delay or satellite relays. The coverage heatmap uses the global mask. Individual links also account for local station settings.
 
 The atmosphere has no solar activity or weather inputs. Contact detection doesn't simulate heating or breakup. Footprint and heatmap geometry use circular approximations, while individual station links use the ellipsoid. Long-term agreement with a catalog track depends on the input epoch and the fidelity of the forces.

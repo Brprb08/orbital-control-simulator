@@ -1,0 +1,826 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+internal sealed partial class GroundTrackMap
+{
+    private sealed partial class FleetOperations
+    {
+        private readonly HashSet<NBody> chosen=new();
+        private readonly HashSet<NBody> liveBodies=new();
+        private TMP_Text selectedCount, commandTitle, commandInfo, commandSummary, commandRange;
+        private Button commandButton, clearSelection, matchSelection, historyButton, ordersButton;
+        private Button submit, earlier, later, units, timing, expiry;
+        private GroundUplinks.Coordination coordination;
+        private bool customExpiry;
+        private double forecastEnd;
+        private TMP_Text timingNote;
+        private RectTransform commandPanel;
+        private readonly TMP_InputField[] fields=new TMP_InputField[4];
+        private readonly TMP_Text[] fieldNames=new TMP_Text[4];
+        private readonly TMP_Text[] reviewNames=new TMP_Text[9], reviewValues=new TMP_Text[9];
+        private readonly List<FleetCommand.Review> reviews=new();
+        private FleetCommand proposal;
+        private NBody[] recipients;
+        private int reviewPage, ready;
+        private bool holding, computing, reviewed, inspectOutbox;
+        private double totalFuel;
+        private Button viewNodes;
+        private bool pendingReview;
+        private float reviewDue;
+
+        private readonly TMP_Text[,] burnCells=new TMP_Text[9,6];
+        private readonly TMP_Text[] burnHeaders=new TMP_Text[7];
+        private readonly Button[] lowerValue=new Button[3], raiseValue=new Button[3];
+
+        private void BuildReviewTable(RectTransform card)
+        {
+            string[] captions={"Spacecraft","Contact","Ignition from now","Duration","Delta-v","Fuel","Perigee / apogee"};
+            int[] x={-648,-401,-231,0,125,255,379,660};
+            for(int j=0;j<captions.Length;j++)
+            {
+                burnHeaders[j]=Label(captions[j],x[j],102,x[j+1]-x[j]-8,17,card);
+                burnHeaders[j].color=Muted;
+            }
+            for(int i=0;i<reviewNames.Length;i++)
+            {
+                var line=Box(card,"Review row",0,63-i*42,1328,40);
+                line.gameObject.AddComponent<Image>().color=i%2==0 ? new Color32(14,39,57,255) : new Color32(10,32,49,255);
+                reviewNames[i]=Label("",x[0],0,x[1]-x[0]-12,19,line);
+                reviewValues[i]=Label("",x[1],0,1045,19,line);
+                for(int j=1;j<captions.Length;j++)
+                    burnCells[i,j-1]=Label("",x[j],0,x[j+1]-x[j]-8,18,line);
+            }
+        }
+
+        private string IgnitionTime(ManeuverNode node)
+        {
+            double seconds=Math.Round(node.burnTime-proposal.Epoch,4);
+            if (seconds<60) return $"+{seconds:0.####} s";
+            return $"+{(int)(seconds/3600):00}:{(int)(seconds/60)%60:00}:{seconds%60:00.####}";
+        }
+
+        private void DrawReviewRow(int i,FleetCommand.Review row)
+        {
+            reviewNames[i].text=row.Body ? row.Body.name : "Removed";
+            bool metrics=row.Error==null && row.Node!=null;
+            reviewValues[i].gameObject.SetActive(!metrics);
+            for(int j=0;j<6;j++) burnCells[i,j].gameObject.SetActive(metrics && (j!=0 || Ctx.GroundControl));
+            if (!metrics)
+            {
+                reviewValues[i].text=row.Error ?? row.Description;
+                reviewValues[i].color=row.IsLeader ? Accent : row.Error==null ? Green : new Color32(255,164,135,255);
+                return;
+            }
+            if (Ctx.GroundControl) burnCells[i,0].text="";
+            burnCells[i,1].text=row.AwaitPass ? "Await pass" :
+                (row.Estimated ? "~" : "")+IgnitionTime(row.Node)+(row.Second!=null ? " & "+IgnitionTime(row.Second) : "");
+            burnCells[i,2].text=$"{row.Node.duration+(row.Second?.duration ?? 0):0.0###} s";
+            burnCells[i,3].text=$"{row.Cost:N3} m/s";
+            burnCells[i,4].text=$"{row.Fuel:N3} kg";
+            burnCells[i,5].text=row.Orbit;
+            burnCells[i,5].color=row.Crossing ? Coral : reviewNames[i].color;
+        }
+
+        private void NudgeCommand(int slot,int sign)
+        {
+            if (!holding || !fields[slot].isActiveAndEnabled ||
+                !double.TryParse(fields[slot].text,NumberStyles.Float,CultureInfo.InvariantCulture,out var value) ||
+                !double.IsFinite(value)) return;
+            bool engine=proposal.Action==FleetCommand.Kind.Engine;
+            double step=engine ? slot==2 ? .01 : 1 :
+                slot==1 ? proposal.ByDuration ? .001 : .1 : slot==2 ? .1 : 1;
+            double min=slot==2 && !engine ? -360 : slot==1 && !engine && proposal.ByDuration ? .02 : 0;
+            fields[slot].text=Math.Max(min,Math.Round(value+sign*step,9)).ToString("0.#########",CultureInfo.InvariantCulture);
+        }
+
+        private void PositionCommandField(int slot,float x)
+        {
+            var rect=(RectTransform)fields[slot].transform;
+            rect.anchoredPosition=new Vector2(x,211);
+            fieldNames[slot].rectTransform.anchoredPosition=new Vector2(x,257);
+            lowerValue[slot].GetComponent<RectTransform>().anchoredPosition=new Vector2(x-108,211);
+            raiseValue[slot].GetComponent<RectTransform>().anchoredPosition=new Vector2(x+108,211);
+        }
+
+        private void SyncCommandFields()
+        {
+            for(int i=0;i<3;i++)
+            {
+                bool show=fields[i].gameObject.activeSelf;
+                lowerValue[i].gameObject.SetActive(show);
+                raiseValue[i].gameObject.SetActive(show);
+            }
+            bool angle=proposal.Timing==FleetTiming.Position;
+            bool receipt=proposal.Timing==FleetTiming.Receipt;
+            PositionCommandField(1,receipt ? -532 : -245);
+            ((RectTransform)units.transform).anchoredPosition=new Vector2(angle ? 307 : receipt ? -274 : 13,211);
+        }
+
+        private void BuildCommands()
+        {
+            matchSelection=ActionButton("Select matches",-293,-385,232,()=> {
+                foreach (var e in entries) chosen.Add(e.Body);
+                Refresh();
+            },50);
+            matchSelection.image.color=new Color32(25,69,91,255);
+            clearSelection=ActionButton("Clear",-424,-385,110,()=>{ chosen.Clear(); Refresh(); },50);
+            selectedCount=Label("",Left,-457,1032,19);
+            selectedCount.color=Accent;
+            commandButton=ActionButton("Command",-42,-385,282,ChooseCommand,50);
+            commandButton.image.color=Active;
+            ordersButton=ActionButton("Flight plan",310,-289,215,()=>ShowLog(false),48);
+            historyButton=ActionButton("History",543,-289,215,()=>ShowLog(true),48);
+            ordersButton.image.color=historyButton.image.color=new Color32(24,60,81,255);
+
+            BuildActivity();
+            commandPanel=Box(board,"Command review",0,0,6000,4000);
+            commandPanel.gameObject.AddComponent<Image>().color=new Color32(1,9,19,233);
+            var card=Box(commandPanel,"Review",0,0,1430,870);
+            card.gameObject.AddComponent<Image>().color=new Color32(7,27,43,255);
+            commandTitle=Label("",-664,375,1110,28,card);
+            commandTitle.color=Accent;
+            commandInfo=Label("",-664,319,1328,19,card);
+            Button Control(string label,float x,float y,float width,Action click)
+            {
+                var b=map.Button(label,x,y,width,()=>click(),card).GetComponentInParent<Button>();
+                b.navigation=new Navigation {mode=Navigation.Mode.None};
+                b.image.color=new Color32(31,86,114,255);
+                return b;
+            }
+            timing=Control("Simultaneous",-469,319,390,ChooseTiming);
+            expiry=Control("Expires   /   Never",375,375,250,ChooseExpiry);
+            MarkDropdown(Caption(expiry));
+            MarkDropdown(Caption(timing));
+            MarkDropdown(Caption(commandButton));
+            timingNote=Label("",-245,319,908,18,card);
+            Control("Close",596,375,136,EndCommands);
+            for(int i=0;i<4;i++)
+            {
+                int x=i==3 ? 400 : -664+i*287;
+                fieldNames[i]=Label("",x,260,268,17,card);
+                fieldNames[i].color=Muted;
+                fieldNames[i].alignment=TextAlignmentOptions.Center;
+                float width=i==3 ? 264 : 150;
+                var field=Box(card,"Command input "+i,x+132,211, width,52);
+                if(i<3)
+                {
+                    int slot=i;
+                    Button Step(int sign)
+                    {
+                        var button=Control(sign<0 ? "-" : "+",0,211,48,()=>{});
+                        button.name=(sign<0 ? "Decrease" : "Increase")+" command "+slot;
+                        button.gameObject.AddComponent<HoldRepeatButton>().Configure(()=>NudgeCommand(slot,sign));
+                        return button;
+                    }
+                    lowerValue[i]=Step(-1);
+                    raiseValue[i]=Step(1);
+                }
+                if (i==3)
+                {
+                    field.anchoredPosition=new Vector2(532,319);
+                    fieldNames[i].gameObject.SetActive(false);
+                    field.gameObject.SetActive(false);
+                }
+                var bg=field.gameObject.AddComponent<Image>();
+                bg.color=new Color32(20,60,82,255);
+                var area=Box(field,"Viewport",0,0,width-12,48);
+                area.gameObject.AddComponent<RectMask2D>();
+                var input=Text(area,"",0,0,width-12,21);
+                input.enableAutoSizing=false;
+                input.fontSize=21;
+                input.overflowMode=TextOverflowModes.Overflow;
+                var f=fields[i]=CreateInput(field,area,bg,input);
+                if (i<3) PositionCommandField(i,x+132);
+                f.characterLimit=16;
+                f.onFocusSelectAll=true;
+                f.onSubmit.AddListener(_=>{ if (holding && f.interactable) f.ActivateInputField(); });
+                f.onValueChanged.AddListener(_=>{
+                    if (!holding) return;
+                    InvalidateReview();
+                    pendingReview=true;
+                    reviewDue=Time.unscaledTime+.22f;
+                    commandSummary.text="Updating preview...";
+                });
+                f.onEndEdit.AddListener(_=>{ if (holding && pendingReview) StartReview(); });
+            }
+            units=Control("Use seconds",307,210,206,()=>{
+                proposal.ByDuration=!proposal.ByDuration;
+                SetUnits();
+                StartReview();
+            });
+            viewNodes=Control("View nodes",550,210,228,ViewNodes);
+            viewNodes.image.color=Active;
+            BuildNodeView();
+            commandSummary=Label("",-664,148,1328,19,card);
+            Strip(card,0,126,1328,1,new Color32(36,66,85,255));
+            BuildReviewTable(card);
+            earlier=Control("Previous page",-563,-363,202,()=>{reviewPage--;DrawReview();});
+            later=Control("Next page",-154,-363,182,()=>{reviewPage++;DrawReview();});
+            commandRange=Text(card,"",-353,-363,194,18);
+            submit=Control("Confirm",444,-363,440,Submit);
+            submit.image.color=Active;
+            commandPanel.gameObject.SetActive(false);
+        }
+
+        private IEnumerable<Entry> Members(Item item) => entries.Where(e=>e.Group==item.Key ||
+            e.Member && e.Plane==item.Key);
+
+        private void ToggleRow(int index)
+        {
+            int where=pageIndex*rows.Length+index;
+            if (where>=items.Count) return;
+            var item=items[where];
+            if (item.Craft!=null)
+            {
+                var b=item.Craft.Body;
+                if (!chosen.Remove(b)) chosen.Add(b);
+            }
+            else
+            {
+                bool remove=Members(item).All(e=>chosen.Contains(e.Body));
+                foreach (var e in Members(item))
+                    if (remove) chosen.Remove(e.Body); else chosen.Add(e.Body);
+            }
+            Refresh();
+        }
+
+        private void DrawSelection(Row row,Item item)
+        {
+            int count=item.Craft!=null ? chosen.Contains(item.Craft.Body) ? 1 : 0 :
+                Members(item).Count(e=>chosen.Contains(e.Body));
+            row.Tick.gameObject.SetActive(count>0 && count>=item.Total);
+            row.Mark.color=count==0 ? new Color32(9,29,45,255) : count<item.Total ? Muted : Active;
+        }
+
+        private void UpdateSelection()
+        {
+            liveBodies.Clear();
+            foreach(var e in all) liveBodies.Add(e.Body);
+            chosen.RemoveWhere(b=>!liveBodies.Contains(b));
+            int hidden=chosen.Count-entries.Count(e=>chosen.Contains(e.Body));
+            selectedCount.text=hidden>0 ? $"{hidden} selected outside this filter. Check recipients before sending." : "";
+            selectedCount.gameObject.SetActive(hidden>0 && Time.unscaledTime>=noticeUntil);
+            Caption(matchSelection).text=groupKey!=null && filter==0 && query.text.Trim().Length==0 && current?.Member &&
+                current.Group==groupKey ? "Select constellation" : "Select matches";
+            matchSelection.interactable=entries.Count>0;
+            clearSelection.gameObject.SetActive(chosen.Count>0);
+            commandButton.interactable=(chosen.Count>0 || current!=null) && !confirmRules;
+            Caption(commandButton).text=chosen.Count>0 ? $"Choose command ({chosen.Count})" : "Choose command";
+            bool inspected=current!=null && !confirmRules;
+            bool hasUpload=inspected && Ctx.Uplinks.First(current.Body)!=null;
+            inspectOutbox=tab==7 || tab==0 && inspected && hasUpload && current.Node==null;
+            bool showOrders=inspected && (inspectOutbox ? hasUpload : current.Node!=null || tab==5);
+            bool showHistory=inspected && (current.Body.CommandHistory.Count>0 || tab is 5 or 7);
+            historyButton.gameObject.SetActive(showHistory);
+            ordersButton.gameObject.SetActive(showOrders);
+            Caption(ordersButton).text=inspectOutbox ? "Outbox" : "Flight plan";
+            if (showOrders || showHistory)
+            {
+                bool both=showOrders && showHistory;
+                foreach(var button in new[]{ordersButton,historyButton})
+                {
+                    var rect=(RectTransform)button.transform;
+                    rect.sizeDelta=new Vector2(both ? 215 : 448,48);
+                    rect.anchoredPosition=new Vector2(!both ? 534 : button==ordersButton ? 417.5f : 650.5f,-289);
+                }
+            }
+        }
+
+        private void ShowLog(bool history)
+        {
+            var b=current.Body;
+            if (!history && inspectOutbox) { ShowOutbox(b); return; }
+            if (history)
+                foreach (string line in b.CommandHistory.Reverse()) options.Add((line,()=>{}));
+            else if (Ctx.ManeuverNodeManager)
+                foreach (var n in Ctx.ManeuverNodeManager.OrdersFor(b))
+                    options.Add(($"{(n.usesVectorDirection ? "Vector" : n.burnType.ToDisplayName())}   /   T+{n.burnTime:F2}s   /   {n.duration:F3} s",()=>{}));
+            string note=history ? "Latest 32 events, newest first" : $"Simulation time   T+{now:F2}s";
+            OpenMenu(b.name,options.Count==0 ? history ? "No command history" : "No scheduled burns" : note);
+        }
+
+        private void ChooseCommand()
+        {
+            recipients=chosen.Count>0 ? all.Where(e=>chosen.Contains(e.Body)).Select(e=>e.Body).ToArray() :
+                new[]{current.Body};
+            if (chosen.Count>0 && recipients.Length>entries.Count(e=>chosen.Contains(e.Body)))
+            {
+                var visible=entries.Where(e=>chosen.Contains(e.Body)).Select(e=>e.Body).ToArray();
+                if (visible.Length>0) options.Add(($"Only visible matches ({visible.Length})",()=>{ recipients=visible; CommandOptions(); }));
+                options.Add(($"All selected ({recipients.Length})",CommandOptions));
+                OpenMenu("Check recipients",$"{recipients.Length-visible.Length} selected spacecraft are outside this filter.");
+                return;
+            }
+            CommandOptions();
+        }
+
+        private void CommandOptions()
+        {
+            options.Add(("Schedule maneuver",ChooseDirection));
+            if (current?.Body && recipients.Any(b=>b!=current.Body))
+            {
+                options.Add(("Match reference altitude",()=>BeginCommands(new FleetCommand {Timing=FleetTiming.ReferenceAltitude})));
+                options.Add(("Match reference orbit",()=>BeginCommands(new FleetCommand {Timing=FleetTiming.Reference})));
+            }
+            options.Add(("Set attitude",ChoosePointing));
+            options.Add(("Configure propulsion",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Engine })));
+            options.Add(("Cancel scheduled burns",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Cancel })));
+            OpenMenu($"Command   /   {recipients.Length} spacecraft","Review each spacecraft before confirming. No changes yet.");
+        }
+
+        private void ChooseDirection()
+        {
+            foreach (BurnType direction in Enum.GetValues(typeof(BurnType)))
+                options.Add((direction.ToDisplayName(),()=>BeginCommands(new FleetCommand {Direction=direction})));
+            OpenMenu("Maneuver direction","Each satellite uses its own orbital frame.");
+        }
+
+        private void ChoosePointing()
+        {
+            foreach (AttitudeController.PointingMode mode in Enum.GetValues(typeof(AttitudeController.PointingMode)))
+                if (mode!=AttitudeController.PointingMode.Manual)
+                    options.Add((mode.ToString(),()=>BeginCommands(new FleetCommand {Action=FleetCommand.Kind.Point,Pointing=mode})));
+            OpenMenu("Pointing mode","Inertial uses each spacecraft's configured direction.");
+        }
+
+        private void SetUnits()
+        {
+            fieldNames[1].text=proposal.ByDuration ? "Burn duration (s)" : "Delta-v (m/s)";
+            Caption(units).text=proposal.ByDuration ? "Use delta-v" : "Use seconds";
+        }
+
+        private void BeginCommands(FleetCommand command,FleetOperation retry=null)
+        {
+            if (Ctx.TimeController.IsPlanningHeld || recipients.Length==0) return;
+            var first=recipients.FirstOrDefault(b=>b);
+            if (!first) return;
+            Ctx.TimeController.BeginPlanningHold();
+            holding=true;
+            commandTitle.rectTransform.anchoredPosition=new Vector2(-109,375);
+            commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,1110);
+            proposal=command;
+            customExpiry=false;
+            coordination=null;
+            expiry.gameObject.SetActive(false);
+            fields[3].gameObject.SetActive(false);
+            fields[3].SetTextWithoutNotify("1800");
+            if (retry==null && Ctx.GroundControl && command.Action==FleetCommand.Kind.Burn && command.Timing==FleetTiming.Simultaneous)
+                command.Timing=FleetTiming.Receipt;
+            proposal.Epoch=Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
+            commandPanel.gameObject.SetActive(true);
+            bool burn=command.Action==FleetCommand.Kind.Burn;
+            bool engine=command.Action==FleetCommand.Kind.Engine;
+            string title=command.Action switch {
+                FleetCommand.Kind.Burn=>command.Direction.ToDisplayName()+" burn",
+                FleetCommand.Kind.Engine=>"Propulsion settings",
+                FleetCommand.Kind.Point=>"Pointing   /   "+command.Pointing,
+                _=>"Cancel entire burn queues"
+            };
+            commandTitle.text=$"{title}     /     {recipients.Length} spacecraft     /     Clock held";
+            commandInfo.text=burn ? "Start after the last queued burn. Results show duration, delta-v, fuel used and predicted perigee / apogee." :
+                engine ? "Initial values come from the first spacecraft. Confirming copies these settings to every ready spacecraft." :
+                "Only ready spacecraft will receive the command. Blocked spacecraft keep their current settings and schedules.";
+            for(int i=0;i<3;i++)
+            {
+                bool show=engine || burn && i<2;
+                fields[i].gameObject.SetActive(show);
+                fieldNames[i].gameObject.SetActive(show);
+            }
+            viewNodes.gameObject.SetActive(burn);
+            timing.gameObject.SetActive(burn);
+            timingNote.gameObject.SetActive(burn);
+            commandInfo.gameObject.SetActive(!burn);
+            units.gameObject.SetActive(burn);
+            fieldNames[0].text=burn ? "Delay from now (s)" : "Thrust (N)";
+            if (burn) SetUnits();
+            else fieldNames[1].text="Specific impulse (s)";
+            fieldNames[2].text="Thrust multiplier";
+            fields[0].SetTextWithoutNotify(burn ? "60" : first.EngineThrustNewtons.ToString("R",CultureInfo.InvariantCulture));
+            fields[1].SetTextWithoutNotify(burn ? "1" : first.SpecificImpulseSeconds.ToString("R",CultureInfo.InvariantCulture));
+            fields[2].SetTextWithoutNotify(burn ? "0" : first.ThrustScale.ToString("R",CultureInfo.InvariantCulture));
+            if (burn && Ctx.GroundControl && command.Flexible) fields[0].SetTextWithoutNotify("0");
+            if (retry!=null)
+            {
+                fields[0].SetTextWithoutNotify(retry.delay.ToString("R",CultureInfo.InvariantCulture));
+                fields[1].SetTextWithoutNotify(retry.amount.ToString("R",CultureInfo.InvariantCulture));
+                fields[2].SetTextWithoutNotify(retry.degrees.ToString("R",CultureInfo.InvariantCulture));
+                if (command.Flexible && retry.lifetime>0)
+                {
+                    customExpiry=true;
+                    fields[3].SetTextWithoutNotify(retry.lifetime.ToString("R",CultureInfo.InvariantCulture));
+                }
+            }
+            if (burn) SetTiming(command.Timing);
+            else { SyncCommandFields(); StartReview(); }
+        }
+
+        private string TimingLabel(FleetTiming mode) => mode switch
+        {
+            FleetTiming.Position=>"Orbital position",
+            FleetTiming.Ascending=>"Ascending node",
+            FleetTiming.Descending=>"Descending node",
+            FleetTiming.Apogee=>"Next apogee",
+            FleetTiming.Perigee=>"Next perigee",
+            FleetTiming.Reference=>"Match reference orbit",
+            FleetTiming.ReferenceAltitude=>"Match reference altitude",
+            FleetTiming.Receipt=>"Upon receipt",
+            FleetTiming.AfterReceipt=>"Delay after receipt",
+            FleetTiming.Coordinated=>"Simultaneous",
+            _=>Ctx.GroundControl ? "Fixed time" : "Simultaneous"
+        };
+
+        private void ChooseTiming()
+        {
+            var modes=Enum.GetValues(typeof(FleetTiming)).Cast<FleetTiming>().Where(m=>(int)m<=(int)FleetTiming.ReferenceAltitude);
+            if (Ctx.GroundControl)
+                modes=new[]{FleetTiming.Receipt,FleetTiming.AfterReceipt,FleetTiming.Coordinated,FleetTiming.Simultaneous,
+                    FleetTiming.Apogee,FleetTiming.Perigee,FleetTiming.Position,FleetTiming.Ascending,FleetTiming.Descending,
+                    FleetTiming.ReferenceAltitude,FleetTiming.Reference};
+            foreach (var mode in modes)
+                options.Add((TimingLabel(mode),()=>SetTiming(mode)));
+            OpenMenu("Burn timing",Ctx.GroundControl ? "Simultaneous estimates coverage. Fixed time uses your deadline." :
+                "Reference uses the inspected spacecraft. Times are relative to now.");
+        }
+
+
+        private void ChooseExpiry()
+        {
+            foreach (int seconds in new[]{0,3600,21600,86400,-1})
+                options.Add((seconds<0 ? "Custom seconds" : seconds==0 ? "Never" : $"{seconds/3600} h",()=>{
+                    customExpiry=seconds<0;
+                    proposal.Lifetime=Math.Max(seconds,0);
+                    ConfigureTiming(proposal.Timing);
+                    StartReview();
+                }));
+            OpenMenu("Upload expiration","Measured from submission. Orders already onboard are unaffected.");
+        }
+
+        private void SetTiming(FleetTiming mode)
+        {
+            if (Ctx.GroundControl && mode!=proposal.Timing)
+                fields[0].SetTextWithoutNotify(mode==FleetTiming.Coordinated ? "300" :
+                    mode is FleetTiming.Simultaneous or FleetTiming.AfterReceipt ? "60" : "0");
+            ConfigureTiming(mode);
+            StartReview();
+        }
+
+        private void ConfigureTiming(FleetTiming mode)
+        {
+            if (proposal.Timing!=mode) proposal.EstimatedReceipts=null;
+            proposal.Timing=mode;
+            bool flexible=Ctx.GroundControl && proposal.Flexible;
+            bool custom=flexible && customExpiry;
+            expiry.gameObject.SetActive(flexible);
+            Caption(expiry).text=custom ? "Expires in seconds" : proposal.Lifetime==0 ? "Expires   /   Never" : $"Expires   /   {proposal.Lifetime/3600:0} h";
+            fields[3].gameObject.SetActive(custom);
+            timingNote.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,custom ? 620 : 908);
+            timingNote.rectTransform.anchoredPosition=new Vector2(custom ? 65 : 209,319);
+            commandTitle.rectTransform.anchoredPosition=new Vector2(flexible ? -214 : -109,375);
+            commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,flexible ? 900 : 1110);
+            fields[0].gameObject.SetActive(mode!=FleetTiming.Receipt);
+            fieldNames[0].gameObject.SetActive(mode!=FleetTiming.Receipt);
+            if (!proposal.Reference) proposal.Reference=current?.Body;
+            bool match=proposal.IsTransfer;
+            Caption(timing).text="Burn timing   /   "+TimingLabel(mode);
+            commandTitle.text=$"{(match ? TimingLabel(mode) : proposal.Direction.ToDisplayName()+" burn")}     /     {recipients.Length} spacecraft     /     Clock held";
+            timingNote.text=mode switch
+            {
+                FleetTiming.Receipt=>"Each spacecraft burns after its own upload and any earlier orders.",
+                FleetTiming.AfterReceipt=>"Each delay starts when that spacecraft acknowledges its upload.",
+                FleetTiming.Coordinated=>"Estimate the last upload, then add a margin. Missed uploads will not burn.",
+                FleetTiming.Simultaneous when Ctx.GroundControl=>"Same ignition for all. Only spacecraft that receive orders in time will burn.",
+                FleetTiming.Simultaneous=>"All spacecraft ignite together after the delay.",
+                FleetTiming.Position=>"Angle from ascending node along flight direction. Equatorial orbits start at +X.",
+                FleetTiming.Reference=>$"{proposal.Reference?.name}   /   Same plane and ellipse. For other planes choose Match reference altitude.",
+                FleetTiming.ReferenceAltitude=>$"{proposal.Reference?.name}   /   Match perigee and apogee in each satellite's own plane.",
+                _=>"Each satellite starts at its first eligible crossing after the delay and queued burns."
+            };
+            if (match && proposal.Reference)
+            {
+                var target=Orbit(all.First(e=>e.Body==proposal.Reference));
+                timingNote.text=$"{proposal.Reference.name}    /    Pe {target[1]}    /    Ap {target[0]}    /    "+
+                    (mode==FleetTiming.Reference ? "Same plane and ellipse" : "Keep each plane");
+            }
+            fieldNames[0].text=mode==FleetTiming.Coordinated ? "Safety margin (s)" :
+                flexible ? "Delay after receipt (s)" : mode==FleetTiming.Simultaneous ? "Delay from now (s)" : "Earliest start (s from now)";
+            if (flexible && mode!=FleetTiming.AfterReceipt && mode!=FleetTiming.Receipt)
+                timingNote.text+=" Recalculated on receipt.";
+            units.gameObject.SetActive(!match);
+            fields[1].gameObject.SetActive(!match);
+            fieldNames[1].gameObject.SetActive(!match);
+            fields[2].gameObject.SetActive(mode==FleetTiming.Position);
+            fieldNames[2].gameObject.SetActive(mode==FleetTiming.Position);
+            fieldNames[2].text="Orbital angle (degrees)";
+            SyncCommandFields();
+        }
+
+        private void InvalidateReview()
+        {
+            coordination=null;
+            reviews.Clear();
+            totalFuel=ready=reviewPage=0;
+            reviewed=computing=false;
+            DrawReview();
+        }
+
+        private void StartReview()
+        {
+            pendingReview=false;
+            InvalidateReview();
+            bool Value(int i,out double d) => double.TryParse(fields[i].text,NumberStyles.Float,
+                CultureInfo.InvariantCulture,out d) && double.IsFinite(d);
+            if (proposal.Action==FleetCommand.Kind.Burn &&
+                (!Value(0,out proposal.Delay) || !proposal.IsTransfer && !Value(1,out proposal.Amount) ||
+                 proposal.Timing==FleetTiming.Position && !Value(2,out proposal.Degrees)) ||
+                proposal.Action==FleetCommand.Kind.Engine &&
+                (!Value(0,out proposal.Amount) || !Value(1,out proposal.Isp) || !Value(2,out proposal.Scale)))
+            {
+                commandSummary.text="Enter numeric values using a decimal point.";
+                return;
+            }
+            if (Ctx.GroundControl && proposal.Action==FleetCommand.Kind.Burn)
+            {
+                if (proposal.Timing==FleetTiming.Receipt) proposal.Delay=0;
+                if (proposal.Flexible && customExpiry && (!Value(3,out proposal.Lifetime) || proposal.Lifetime<=GroundUplinks.Seconds || proposal.Lifetime>31536000))
+                { commandSummary.text="Enter an upload lifetime over 6 seconds and at most one year."; return; }
+                if (proposal.Flexible && proposal.EstimatedReceipts==null)
+                    coordination=new GroundUplinks.Coordination(Ctx.Uplinks,recipients.Where(b=>proposal.Blocked(Ctx,b)==null && (!proposal.IsTransfer || b!=proposal.Reference)).ToArray());
+                if (proposal.Timing==FleetTiming.Coordinated)
+                {
+                    if (proposal.Delay<=0 || proposal.Delay>86400)
+                    { commandSummary.text="Enter a positive safety margin of up to 24 hours."; return; }
+                    if (map.Stations.Count==0)
+                    { commandSummary.text="Add a station in Ground Track to predict a common burn time."; return; }
+                    coordination=new GroundUplinks.Coordination(Ctx.Uplinks,recipients.Where(b=>proposal.Blocked(Ctx,b)==null).ToArray());
+                }
+            }
+            computing=true;
+            TickCommands();
+        }
+
+        private void TickCommands()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) { EndCommands(); return; }
+            if (pendingReview && Time.unscaledTime>=reviewDue) { StartReview(); return; }
+            if (!computing)
+            {
+                if (reviewed && Ctx.GroundControl && Time.unscaledTime>=refresh)
+                {
+                    refresh=Time.unscaledTime+.3f;
+                    forecast.Update(reviews.Skip(reviewPage*reviewNames.Length).Take(reviewNames.Length).Select(r=>r.Body),proposal.Epoch);
+                    DrawReview();
+                }
+                return;
+            }
+            double deadline=Time.realtimeSinceStartupAsDouble+.006;
+            if (coordination!=null)
+            {
+                while ((!proposal.Flexible || coordination.Completion<5400) && coordination.Step())
+                    if (Time.realtimeSinceStartupAsDouble>=deadline)
+                    {
+                        commandSummary.text=$"Checking station coverage   /   {coordination.Missing} left   /   +{FleetClock(coordination.Completion)}";
+                        return;
+                    }
+                int missing=coordination.Missing;
+                forecastEnd=coordination.Completion;
+                if (proposal.Flexible) proposal.EstimatedReceipts=coordination.Receipts;
+                coordination=null;
+                if (!proposal.Flexible && missing>0)
+                {
+                    computing=false;
+                    commandSummary.text=$"No common plan. {missing} lack predicted delivery within 24 h. Add stations or use Fixed time for best effort.";
+                    return;
+                }
+                if (!proposal.Flexible) proposal.CoordinatedDelay=forecastEnd+proposal.Delay;
+            }
+            do
+            {
+                var result=proposal.Preview(Ctx,recipients[reviews.Count],allowMinimumPreview:true);
+                reviews.Add(result);
+                if (result.Error==null) {ready++; totalFuel+=result.Fuel;}
+            } while (reviews.Count<recipients.Length && Time.realtimeSinceStartupAsDouble<deadline);
+            reviewed=reviews.Count==recipients.Length;
+            computing=!reviewed;
+            DrawReview();
+        }
+
+        private void DrawReview()
+        {
+            int start=reviewPage*reviewNames.Length;
+            for(int i=0;i<reviewNames.Length;i++)
+            {
+                bool visible=start+i<reviews.Count;
+                reviewNames[i].transform.parent.gameObject.SetActive(visible);
+                if (!visible) continue;
+                DrawReviewRow(i,reviews[start+i]);
+            }
+            bool burn=proposal.Action==FleetCommand.Kind.Burn;
+            for(int j=0;j<burnHeaders.Length;j++)
+                burnHeaders[j].gameObject.SetActive(burn && (j!=1 || Ctx.GroundControl));
+            bool pages=recipients.Length>reviewNames.Length;
+            earlier.gameObject.SetActive(pages);
+            later.gameObject.SetActive(pages);
+            commandRange.gameObject.SetActive(pages);
+            earlier.interactable=start>0;
+            later.interactable=start+reviewNames.Length<reviews.Count;
+            commandRange.text=reviews.Count==0 ? "" : $"{start+1}-{Math.Min(start+reviewNames.Length,reviews.Count)} of {reviews.Count}";
+            int leaders=reviews.Count(row=>row.IsLeader);
+            commandSummary.text=computing ? $"Predicting {reviews.Count} / {recipients.Length}" : !reviewed ?
+                "Updating preview..." : $"{ready} ready     /     {reviews.Count-ready-leaders} blocked"+
+                (leaders>0 ? "     /     1 reference" : "")+
+                (proposal.Action==FleetCommand.Kind.Burn ? $"     /     {totalFuel:N3} kg total" : "");
+            viewNodes.interactable=reviewed && reviews.Any(r=>r.CanInspect);
+            submit.interactable=reviewed && ready>0;
+            if (Ctx.GroundControl && reviewed)
+            {
+                int offline=reviews.Count(r=>r.Error==null && map.Contact(r.Body).Site==0);
+                commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   {totalFuel:N3} kg   /   6 s per upload. Offline commands wait for contact.";
+                if (proposal.Action==FleetCommand.Kind.Burn && proposal.Flexible)
+                    commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   "+
+                        (map.Stations.Count==0 ? "Add a station in Ground Track to deliver these orders." :
+                        $"{totalFuel:N3} kg estimated   /   90 min upload forecast");
+                else if (proposal.Timing==FleetTiming.Coordinated)
+                {
+                    commandSummary.text=$"{ready} ready   /   Last upload ~+{FleetClock(forecastEnd)}   /   Burn +{FleetClock(proposal.CoordinatedDelay)}   /   "+
+                        (ready==recipients.Length ? "Coverage estimate only. Partial execution possible." : "Resolve blocked rows or change selection.");
+                    submit.interactable=ready>0 && ready==recipients.Length;
+                }
+                else if (ready>0 && map.Stations.Count==0)
+                    commandSummary.text=$"{ready} eligible   /   No stations. Add a station in Ground Track before the upload deadlines.";
+                else if (ready>0 && proposal.Action==FleetCommand.Kind.Burn)
+                {
+                    double latest=reviews.Where(r=>r.Error==null).Max(r=>r.Node.burnTime)-proposal.Epoch;
+                    double slots=(System.Math.Ceiling(latest/GroundUplinks.Seconds)-1)*Enumerable.Range(0,map.Stations.Count).Sum(i=>map.StationRuleAt(i).Capacity);
+                    if (slots<ready)
+                        commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   At most {slots:0} can upload before ignition. Increase the delay or add stations.";
+                }
+                for(int i=0;i<reviewValues.Length && start+i<reviews.Count;i++)
+                {
+                    var r=reviews[start+i];
+                    if (r.Error!=null) continue;
+                    var link=map.Contact(r.Body);
+                    string state=link.Site==0 ? "Offline" : $"GS{link.Site:00}";
+                    if (link.Site==0 && map.Stations.Count>0 && forecast.Get(r.Body) is ContactStrip strip)
+                    {
+                        double pass=strip.NextWindow(proposal.Epoch);
+                        double deadline=proposal.Flexible ? proposal.Lifetime>0 ? proposal.Epoch+proposal.Lifetime : GroundUplinks.Never :
+                            r.Node?.burnTime ?? (proposal.Action==FleetCommand.Kind.Cancel ?
+                            r.Head.burnTime : proposal.Epoch+86400);
+                        state=double.IsFinite(pass) ? pass+GroundUplinks.Seconds>=deadline ?
+                            "Pass too late" : $"Pass ~{FleetClock(pass-proposal.Epoch)}" : "No pass in 90m";
+                    }
+                    // The coarse pass strip can round first contact past ignition. Use the
+                    // channel-aware receipt forecast that actually seeded this burn.
+                    if (proposal.Flexible && proposal.EstimatedReceipts!=null &&
+                        proposal.EstimatedReceipts.TryGetValue(r.Body,out double eta))
+                    {
+                        if (proposal.Lifetime>0 && eta>=proposal.Lifetime) state="Upload too late";
+                        else if (link.Site==0) state=$"Upload ~{FleetClock(eta)}";
+                    }
+                    var contact=r.Node!=null ? burnCells[i,0] : reviewValues[i];
+                    contact.text=r.Node!=null ? state : state+"   /   "+r.Description;
+                    contact.color=link.Site==0 || state=="Upload too late" ? new Color32(255,196,111,255) : Green;
+                }
+            }
+            Caption(submit).text=Ctx.GroundControl ? $"Queue {ready} for upload" : $"Confirm for {ready} ready spacecraft";
+        }
+
+        // Preview edits replace review copies only. Submit owns the onboard queue change.
+        private RectTransform nodeLayer, nodeBar;
+        private TMP_Text nodeInfo;
+        private readonly List<(NBody body,ManeuverNode burn)> proposedNodes=new();
+        private RectTransform nodeMarker;
+        private int focusNode;
+        internal bool ViewingNodes => nodeLayer && nodeLayer.gameObject.activeSelf;
+
+        private void BuildNodeView()
+        {
+            nodeLayer=Box(shade,"Proposed ignitions",0,0,0,0);
+            nodeLayer.anchorMin=Vector2.zero;
+            nodeLayer.anchorMax=Vector2.one;
+            nodeMarker=Box(nodeLayer,"Proposed burn",0,0,17,17);
+            nodeMarker.localRotation=Quaternion.Euler(0,0,45);
+            var symbol=nodeMarker.gameObject.AddComponent<Image>();
+            symbol.raycastTarget=false;
+            symbol.color=new Color32(255,185,64,255);
+            nodeBar=Box(nodeLayer,"Preview controls",0,0,1320,336);
+            nodeBar.anchorMin=nodeBar.anchorMax=new Vector2(.5f,0);
+            nodeBar.gameObject.AddComponent<Image>().color=new Color32(7,25,41,255);
+            BuildNodeEditor();
+            nodeLayer.gameObject.SetActive(false);
+        }
+
+        private void ViewNodes()
+        {
+            if (!holding || !reviewed) return;
+            proposedNodes.Clear();
+            nodeDraft=proposal.NodeDraft();
+            nodeChanged=false;
+            fine[0]=fine[1]=false;
+            focusNode=0;
+            for(int i=0;i<reviews.Count;i++)
+            {
+                var row=reviews[i];
+                if (!row.CanInspect) continue;
+                if (reviewPage==0 ? row.Body==current?.Body : i==reviewPage*reviewNames.Length)
+                    focusNode=proposedNodes.Count;
+                proposedNodes.Add((row.Body,row.Node));
+                if (row.Second!=null) proposedNodes.Add((row.Body,row.Second));
+            }
+            if (proposedNodes.Count==0) return;
+            EventSystem.current?.SetSelectedGameObject(null);
+            shade.GetComponent<Image>().color=Color.clear;
+            board.gameObject.SetActive(false);
+            nodeLayer.gameObject.SetActive(true);
+            FocusNode(0);
+            TickNodes();
+        }
+
+        private void FocusNode(int step)
+        {
+            focusNode=(focusNode+step+proposedNodes.Count)%proposedNodes.Count;
+            bool multiple=proposedNodes.Count>1;
+            priorNode.gameObject.SetActive(multiple);
+            nextNode.gameObject.SetActive(multiple);
+            nodeIndex.text=multiple ? $"{focusNode+1} of {proposedNodes.Count}" : "";
+            RefreshFocus();
+        }
+
+        private void TickNodes(bool fleetKey=false)
+        {
+            if (fleetKey || Input.GetKeyDown(KeyCode.Escape))
+            { ApplyNodeEdits(); return; }
+            float scale=Mathf.Min(1,nodeLayer.rect.width/1352f,nodeLayer.rect.height/710f);
+            nodeBar.localScale=Vector3.one*scale;
+            nodeBar.anchoredPosition=new Vector2(0,180*scale);
+            ProjectNode();
+        }
+
+        private void ProjectNode()
+        {
+            // Only the inspected ignition belongs on the focused trajectory.
+            var burn=proposedNodes[focusNode].burn;
+            var canvas=nodeLayer.GetComponentInParent<Canvas>().rootCanvas;
+            var camera=canvas.renderMode==RenderMode.ScreenSpaceCamera && canvas.worldCamera
+                ? canvas.worldCamera : Camera.main;
+            Vector3 uv=camera && burn!=null ? camera.WorldToViewportPoint(burn.position) : Vector3.zero;
+            bool visible=uv.z>0 && uv.x>=0 && uv.x<=1 && uv.y>=0 && uv.y<=1;
+            nodeMarker.gameObject.SetActive(visible);
+            if (visible) nodeMarker.anchorMin=nodeMarker.anchorMax=new Vector2(uv.x,uv.y);
+            nodeState.text=burn==null ? "Blocked" : visible ? "Clock held" : "Off screen   /   Clock held";
+            nodeState.color=visible ? Muted : Amber;
+        }
+
+        private void ReturnToReview()
+        {
+            if (!ViewingNodes) return;
+            EventSystem.current?.SetSelectedGameObject(null);
+            if (editedOrbit) editedOrbit.gameObject.SetActive(false);
+            nodeLayer.gameObject.SetActive(false);
+            shade.GetComponent<Image>().color=new Color32(3,12,23,255);
+            board.gameObject.SetActive(true);
+            proposedNodes.Clear();
+            DrawReview();
+        }
+
+        private void Submit()
+        {
+            if (!reviewed || ready==0) return;
+            if (Ctx.GroundControl && proposal.Action==FleetCommand.Kind.Burn)
+            {
+                if (proposal.Timing==FleetTiming.Coordinated && ready!=recipients.Length) return;
+            }
+            int sent=Ctx.Uplinks.Journal.Submit(Ctx,proposal,reviews);
+            notice=$"{sent} commands accepted. {reviews.Count(r=>!r.IsLeader)-sent} skipped. Open Activity to check results.";
+            if (Ctx.GroundControl && sent>0)
+            {
+                if (proposal.Action==FleetCommand.Kind.Burn) Ctx.Uplinks.StartBatch(proposal.Batch,sent);
+                notice=$"{sent} queued for upload. Open Activity to follow delivery and execution.";
+                tab=7;
+            }
+            noticeUntil=Time.unscaledTime+6;
+            forecast.Stop();
+            EndCommands();
+            if (activity.gameObject.activeSelf) ShowOperation(Ctx.Uplinks.Journal.Records.FirstOrDefault());
+            if (sent>0) Ctx.TrajectoryRenderer?.RequestPredictionRefresh();
+            Refresh();
+        }
+
+        private void EndCommands()
+        {
+            if (!holding) return;
+            holding=computing=reviewed=pendingReview=false;
+            ReturnToReview();
+            reviews.Clear();
+            commandPanel.gameObject.SetActive(false);
+            EventSystem.current?.SetSelectedGameObject(null);
+            Ctx.TimeController.EndPlanningHold();
+        }
+    }
+}

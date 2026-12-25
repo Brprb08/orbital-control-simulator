@@ -7,10 +7,13 @@ using UnityEngine.UI;
 // A circular nadir beam and a uniform station elevation mask on WGS84.
 internal readonly struct CoverageMask
 {
+    internal readonly float Width, Elevation;
     private readonly double sinBeam, cosBeam, sinElevation, cosElevation;
 
     internal CoverageMask(float fullWidth, float elevation)
     {
+        Width=fullWidth;
+        Elevation=elevation;
         double half = fullWidth * Math.PI / 360;
         sinBeam = Math.Sin(half);
         cosBeam = Math.Cos(half);
@@ -57,7 +60,7 @@ internal readonly struct CoverageMask
 
 internal sealed partial class GroundTrackMap
 {
-    internal CoverageMask Mask { get; private set; } = new(180, 0);
+    internal CoverageMask Mask => ctx.Uplinks.Mask;
     private enum ConeMode { Off, Single, Constellation }
     private ConeMode cones;
     internal bool ConeEnabled => cones != ConeMode.Off;
@@ -87,7 +90,7 @@ internal sealed partial class GroundTrackMap
         slider.onValueChanged.AddListener(_ =>
         {
             ctx.Scenarios?.Modified();
-            Mask = new CoverageMask(beam.value, minimum.value);
+            ctx.Uplinks.Mask = new CoverageMask(beam.value, minimum.value);
             nextRefresh = 0;
         });
         return slider;

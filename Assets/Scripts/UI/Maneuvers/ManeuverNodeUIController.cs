@@ -64,10 +64,10 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             timelineText.Append('\n').Append(i == 0 ? "<color=#60E8CD>" : "<color=#D6E5F0>")
                 .Append(i + 1).Append("  ").Append(row.direction.ToDisplayName())
                 .Append("<pos=158>").Append(active ? "FIRING" : UIHelpers.FormatCountdown(row.seconds))
-                .Append("<pos=271>").Append(row.duration.ToString("0.##", CultureInfo.InvariantCulture))
+                .Append("<pos=271>").Append(row.duration.ToString("0.###", CultureInfo.InvariantCulture))
                 .Append("<pos=350>");
             if (row.limited) timelineText.Append("<color=#FF916E>");
-            timelineText.Append(row.dv < 0 ? "—" : row.dv.ToString("0.0", CultureInfo.InvariantCulture));
+            timelineText.Append(row.dv < 0 ? "—" : row.dv.ToString("0.0##", CultureInfo.InvariantCulture));
             if (row.limited) timelineText.Append("</color>");
             timelineText.Append("</color>");
         }
@@ -77,7 +77,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         void Read(ManeuverNode node)
         {
             var next = (node.burnType, Math.Max(0, Math.Ceiling(node.burnTime - now)), node.duration,
-                node.hasPredictedPostBurnState ? node.predictedPropulsiveDeltaVMetersPerSecond : -1,
+                node.hasPredictedPostBurnState || node.predictedPropulsiveDeltaVMetersPerSecond>0 ? node.predictedPropulsiveDeltaVMetersPerSecond : -1,
                 node.insufficientPropellant);
             changed |= timelineRows[count] != next;
             timelineRows[count++] = next;
@@ -147,6 +147,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
         PopulateBurnDropdown();
         SetupControls(defaultBurnDuration, defaultThrustScale);
+        ConfigureFlightRows();
 
         if (placeNodeButton != null)
             placeNodeButton.interactable = false;
@@ -158,6 +159,41 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         SetNodeTimeSliderInteractable(false);
         SetSetupNodeButtonInteractable(true);
         ClearManeuverFeedback();
+    }
+
+    private void ConfigureFlightRows()
+    {
+        if (!nodeTimeSlider || !nodeTimeInputField || !burnDurationLabel || !thrustScaleLabel) return;
+        var group = nodeTimeSlider.transform.parent;
+        var timeLabel = group ? group.Find("Txt_NodePlacement")?.GetComponent<TMP_Text>() : null;
+        if (!timeLabel) return;
+        nodeTimeControl.LayoutRow(timeLabel,20f,.1f);
+        burnDurationControl.LayoutRow(burnDurationLabel,2f,BodyRuntimeCoordinator.BaseSimulationStep);
+        thrustScaleControl.LayoutRow(thrustScaleLabel,.1f,.001f);
+        if (group.Find("Control background")) return;
+        var background = new GameObject("Control background",typeof(RectTransform),typeof(Image));
+        var rect = (RectTransform)background.transform;
+        rect.SetParent(group,false);
+        rect.SetAsFirstSibling();
+        rect.anchoredPosition = ((RectTransform)nodeTimeSlider.transform).anchoredPosition + new Vector2(0,95);
+        rect.sizeDelta = new Vector2(448,368);
+        background.GetComponent<Image>().color = new Color32(7,23,39,255);
+        void Style(Selectable control,Color32 fill)
+        {
+            if (!control || !control.image) return;
+            control.colors=ColorBlock.defaultColorBlock;
+            control.image.sprite=null;
+            control.image.color=fill;
+            var label=control.GetComponentInChildren<TMP_Text>(true);
+            if (!label) return;
+            label.font=timeLabel.font;
+            label.color=new Color32(220,237,247,255);
+            label.fontSizeMax=19;
+        }
+        Style(setupNodeButton,new Color32(26,65,88,255));
+        Style(burnDropdown,new Color32(26,65,88,255));
+        Style(placeNodeButton,new Color32(13,107,134,255));
+        Style(removeNodeButton,new Color32(104,48,52,255));
     }
 
     public void Dispose()
@@ -435,8 +471,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         if (string.IsNullOrWhiteSpace(value))
             return false;
 
-        return float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ||
-               float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out parsed);
+        return (float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ||
+                float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out parsed)) && float.IsFinite(parsed);
     }
 
     private static float QuantizeBurnDuration(float seconds)

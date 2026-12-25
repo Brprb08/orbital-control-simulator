@@ -16,10 +16,10 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
     private ConstellationRegistry registry;
     private CameraController cameraController;
     private Camera mainCamera;
-    private ConstellationRecord activeConstellation;
 
     private Mesh markerMesh;
-    private Material memberMaterial;
+    private Material memberMaterial, firingMaterial;
+    private readonly Matrix4x4[] firingMatrices = new Matrix4x4[MaxInstancesPerBatch];
 
     public void Initialize(SimContext ctx)
     {
@@ -29,30 +29,10 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
         mainCamera = Camera.main;
 
         EnsureRenderResources();
-
-        if (registry != null)
-            registry.Changed += HandleConstellationsChanged;
-
-        if (cameraController != null)
-        {
-            cameraController.OnTrackedBodyChanged += HandleTrackedBodyChanged;
-            cameraController.OnModeChanged += HandleCameraModeChanged;
-        }
-
-        RefreshActiveSelection();
     }
 
     private void OnDestroy()
     {
-        if (registry != null)
-            registry.Changed -= HandleConstellationsChanged;
-
-        if (cameraController != null)
-        {
-            cameraController.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
-            cameraController.OnModeChanged -= HandleCameraModeChanged;
-        }
-
         DestroyRenderResources();
     }
 
@@ -61,36 +41,22 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
         if (mainCamera == null)
             mainCamera = Camera.main;
 
-        if (simulation?.UIRoot?.HideCurrentOrbit == true || activeConstellation == null || mainCamera == null)
+        // Resolve against the same live camera selection as the coverage cones.
+        // Tracking changes can suppress UI notifications during placement.
+        if (simulation?.UIRoot?.HideCurrentOrbit == true || mainCamera == null ||
+            !CameraVisibilityPolicy.TryGetSelectedConstellation(cameraController, registry, out var activeConstellation, out _) ||
+            !simulation.TrajectoryRenderer ||
+            !CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera,
+                CameraVisibilityPolicy.SelectedBody(cameraController), simulation.TrajectoryRenderer.lineDisableDistance))
             return;
 
         EnsureRenderResources();
-        DrawActiveConstellationMarkers();
+        DrawActiveConstellationMarkers(activeConstellation);
     }
 
-    private void HandleConstellationsChanged()
+    private void DrawActiveConstellationMarkers(ConstellationRecord activeConstellation)
     {
-        RefreshActiveSelection();
-    }
-
-    private void HandleTrackedBodyChanged(NBody body)
-    {
-        RefreshActiveSelection();
-    }
-
-    private void HandleCameraModeChanged(CameraMode mode)
-    {
-        RefreshActiveSelection();
-    }
-
-    private void RefreshActiveSelection()
-    {
-        CameraVisibilityPolicy.TryGetSelectedConstellation(cameraController, registry, out activeConstellation, out _);
-    }
-
-    private void DrawActiveConstellationMarkers()
-    {
-        int memberCount = 0;
+        int memberCount = 0, firingCount = 0;
         NBody tracked = CameraVisibilityPolicy.SelectedBody(cameraController);
         var planes = activeConstellation.Planes;
 
@@ -105,7 +71,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
             {
                 NBody body = members[m];
                 // The tracked craft already has the red target indicator.
-                if (body == null || body == tracked)
+                if (body == null || !body.isActiveAndEnabled || body == tracked)
                     continue;
 
                 Vector3 center = body.RenderPosition;
@@ -114,11 +80,14 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
                     continue;
 
                 Matrix4x4 matrix = BuildMarkerMatrix(center, depth);
-                AddInstance(memberMatrices, ref memberCount, matrix, memberMaterial);
+                if (body.RecentImpulse)
+                    AddInstance(firingMatrices, ref firingCount, matrix, firingMaterial);
+                else AddInstance(memberMatrices, ref memberCount, matrix, memberMaterial);
             }
         }
 
         FlushInstances(memberMatrices, memberCount, memberMaterial);
+        FlushInstances(firingMatrices, firingCount, firingMaterial);
     }
 
     private void AddInstance(Matrix4x4[] matrices, ref int count, Matrix4x4 matrix, Material material)
@@ -169,6 +138,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
         if (memberMaterial == null)
             memberMaterial = CreateMaterial(memberColor);
+        if (firingMaterial == null) firingMaterial=CreateMaterial(new Color(1f,.63f,.12f,1f));
     }
 
     private static Mesh CreateDiamondMesh()
@@ -225,6 +195,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
         }
 
         DestroyMaterial(ref memberMaterial);
+        DestroyMaterial(ref firingMaterial);
     }
 
     private void DestroyMaterial(ref Material material)

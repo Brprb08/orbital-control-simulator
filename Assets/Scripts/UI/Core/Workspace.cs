@@ -9,6 +9,8 @@ public partial class UIRoot
     private TMP_Text modeLabel;
     private int inspectorLayout=-1;
     private bool pauseOnMap;
+    private TMP_Text fleetLabel;
+    private float nextFleetStatus;
     [SerializeField] private Button[] overlayRows;
     [SerializeField] private GameObject strip, fullStrip;
     [SerializeField] private TMP_Text[] compactValues, fullValues;
@@ -84,8 +86,14 @@ public partial class UIRoot
         bool tracking=cameraTracker.Mode!=CameraMode.Free &&
             ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive!=true;
         bool visible=tracking && !GroundTrackOpen;
-        bool searchable=ctx.BodyService.SatelliteCount>5 || refs.navigation.constellationNavigationPanel.activeSelf;
-        UIHelpers.SetActive(findMember.gameObject,visible && gameplayVisible && !flightUI.Rendezvous.IsModeActive &&
+        bool searchable=ctx.BodyService.SatelliteCount>0;
+        if (fleetLabel && visible && Time.unscaledTime>=nextFleetStatus)
+        {
+            nextFleetStatus=Time.unscaledTime+.2f;
+            fleetLabel.text=!ctx.RequireUplink ? "Fleet Operations  [F]" :
+                HasContact(cameraTracker.CurrentBody) ? "Fleet  [F]    /    Uplink live" : "Fleet  [F]    /    No uplink";
+        }
+        UIHelpers.SetActive(findMember.gameObject,visible && !flightUI.Rendezvous.IsModeActive &&
             searchable && !ctx.ThrustController.IsNodeBurnActive);
         bool tools=visible && !flightUI.Rendezvous.IsModeActive;
         inspector.gameObject.SetActive(tools);

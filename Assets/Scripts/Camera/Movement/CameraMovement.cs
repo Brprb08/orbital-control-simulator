@@ -96,7 +96,7 @@ public class CameraMovement : MonoBehaviour
     void Update()
     {
         RotatedThisFrame = ZoomedThisFrame = false;
-        if (simulation?.UIRoot?.GroundTrackOpen == true || simulation?.UIRoot?.FlightPickerOpen == true)
+        if (simulation?.UIRoot?.GroundTrackOpen == true || (simulation?.UIRoot?.FlightPickerOpen == true && !simulation.UIRoot.ViewingFleetNodes))
         {
             isRightMouseHeld = false;
             return;

@@ -126,12 +126,29 @@ public partial class ManeuverNodeManager
         if (node == null || node.marker == null)
             return;
 
+
         ResolveNodeBurnTimeIntoFuture(node);
         if (draftNode == node && node.burnTime < GetLastManualBurnEnd() + 1f)
             node.burnTime = GetLastManualBurnEnd() + 1f;
         BuildNodeFixedStepSchedule(node);
+        if (context?.GroundControl==true)
+        {
+            node.pinnedWorldPosition=node.marker.transform.position;
+            var review=new FleetCommand.Review {Body=node.targetBody,Node=node};
+            if (!context.Uplinks.Queue(new FleetCommand(),review))
+            {
+                context.Scenarios?.Notify("Cannot queue burn. Check pending uplinks and allow more than 6 seconds before ignition.");
+                return;
+            }
+            if (draftNode==node) RemoveDraftNode();
+            else ClearNode();
+            uiController?.SetEditingEnabled(false);
+            context.Scenarios?.Notify("Burn queued for upload. Check Fleet Operations > Uplinks.");
+            return;
+        }
 
         node.isFinalized = true;
+        node.targetBody.LogCommand($"Queued {node.burnType.ToDisplayName()} at T+{node.burnTime:F1}s");
         context.Scenarios?.Modified();
         node.marker.transform.SetParent(null, true);
         node.pinnedWorldPosition = node.marker.transform.position;

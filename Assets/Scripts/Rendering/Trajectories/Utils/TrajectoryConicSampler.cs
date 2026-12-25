@@ -25,7 +25,7 @@ public static class TrajectoryConicSampler
 
     public static bool TrySampleBoundOrbit(double3 startPosition, double3 startVelocity,
         double3 centralPosition, double centralMass, int sampleCount, out Vector3[] points,
-        double minimumPeriapsis = 0)
+        double minimumPeriapsis = 0, Vector3[] reuse = null)
     {
         points = Array.Empty<Vector3>();
 
@@ -87,7 +87,7 @@ public static class TrajectoryConicSampler
         }
 
         int count = Mathf.Clamp(sampleCount, 64, 2048);
-        points = new Vector3[count + 1];
+        points = reuse?.Length == count + 1 ? reuse : new Vector3[count + 1];
         double semiMinorAxis = semiMajorAxis * Math.Sqrt(Math.Max(0d, 1d - eccentricity * eccentricity));
 
         // Redistribute eccentric anomaly toward the tight periapsis bend. This is

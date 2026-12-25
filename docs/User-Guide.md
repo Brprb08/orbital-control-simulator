@@ -1,6 +1,6 @@
 # Sandbox guide
 
-[← Back to README](../README.md)
+[← Back to README](../README.md) · [First flight](#first-flight) · [Fleet commands](#command-a-constellation) · [Ground control](#send-commands-through-ground-stations) · [Saves](#keep-an-experiment)
 
 ## First flight
 
@@ -65,11 +65,53 @@ In **Simulation → Physics**, J2 starts off and drag starts on. Clear or finish
 
 1. Track a satellite and open **Maneuvers**. Start a node and drag it around the orbit. Hold **Shift** or **Ctrl** for finer control. You can also type the time or scroll over the node in one-second increments.
 2. Choose the direction. Prograde and retrograde change speed along the orbit. Normal and anti-normal tilt the plane. Radial in and out thrust along the Earth–satellite line.
-3. Set duration and thrust scale. Check the predicted orbit and remaining fuel. A ten-second burn takes ten simulated seconds to fly, and the spacecraft moves the whole time.
+3. Set duration and thrust scale. **Fine** narrows a slider around its current value. Use the step buttons for small changes, or type an exact value and press Enter to keep editing. Check the predicted orbit and remaining fuel. A ten-second burn takes ten simulated seconds to fly, and the spacecraft moves the whole time.
 4. Choose **Place Node** to lock it in. Add up to four burns. Each new node gets a timeline based on the orbit predicted after the preceding burn.
 5. Let the clock reach the burn window. The engine fires automatically. Compare the resulting orbit with the preview.
 
 Sandbox craft start with unlimited fuel. Open **Engine** to configure propulsion and finite propellant. With finite fuel the spacecraft gets lighter as it burns, and the engine cuts off if the tank empties.
+
+## Command a constellation
+
+Track a member and press **F**. Fleet Operations opens on that constellation. Use the scope menu to narrow the list to a plane or switch to **All spacecraft**. Clicking a name inspects one satellite without moving the camera. Checking a box makes it a command recipient.
+
+[See a 50-satellite burn in the gallery](Gallery.md#one-burn-fifty-orbits) or follow the smaller maneuver below.
+
+### Try a fleet burn
+
+1. Choose **Select constellation** to include every page. With a search or filter active, **Select matches** adds only matching rows. Check the selection count before continuing. Previously checked rows can be hidden by a filter.
+2. For a fuel budget, open **More tools → Batch fuel → Use finite fuel**. This keeps the fuel already in each tank. The command mode is a separate setting.
+3. Open **Choose command → Schedule maneuver → Prograde**. Try 10 m/s and a 60-second delay in Sandbox. The review updates as you type. Compare ignition, duration, fuel and the new perigee and apogee across the fleet.
+4. Choose **View nodes**. The clock is held. One amber diamond marks the inspected ignition. **Previous** and **Next** change the preview while the checked recipients stay the same. **Fine** narrows the slider range. Hold a step button to repeat.
+5. Press **F** to apply the draft to the review. Check the recipient count and confirm to schedule it. Use **Activity** to follow the batch or **View → Maneuvers** to inspect one satellite’s queue.
+
+A delta-v order lets the sim calculate a different duration for each spacecraft. Editing duration in the node view changes the whole batch to a common number of seconds. Direction and engine settings stay fixed there.
+
+### Choose where to burn
+
+A simultaneous prograde burn on evenly spaced satellites raises the far side of each orbit in a different direction. To line up the burns within a plane, choose **Orbital position** and enter an angle measured along the orbit from its ascending node. Each satellite waits for its own crossing. **Next apogee** and **Next perigee** also lock the ignition slider. A circular orbit has no unique apogee or perigee.
+
+For a transfer, inspect the reference satellite and select the followers. **Match reference altitude** targets the reference perigee and apogee while preserving each follower’s plane. **Match reference orbit** also requires compatible planes and apsidal directions. Neither command restores the original spacing between satellites.
+
+### Send commands through ground stations
+
+Press **M**, open **Network → Presets**, choose **Global**, then **Replace draft → Apply network**. Close Ground Track. In Fleet Operations choose **More tools → Mode / Sandbox → Apply preset** to switch the scenario to Ground control. Manual thrust now requires a live station link. Telemetry remains live everywhere.
+
+Each upload takes six simulated seconds including acknowledgement. An interrupted upload keeps completed progress. A satellite can execute an onboard order after it leaves contact.
+
+| Burn timing in Ground control | What happens |
+| --- | --- |
+| Upon receipt | Wait for upload and any earlier onboard burns. This is the default. |
+| Delay after receipt | Start the delay at each satellite’s acknowledgement. |
+| Orbital position, node or apsis | Recalculate the next eligible crossing when the order arrives. |
+| Simultaneous | Estimate when everyone can receive the order, then add a margin for a shared ignition. |
+| Fixed time | Set the same ignition for everyone using a delay measured from submission. |
+
+Flexible burns wait indefinitely by default. **Expires** sets a delivery deadline. **Simultaneous** and **Fixed time** require acknowledgement before ignition. A missed upload can leave some satellites behind while others execute. The forecast reserves no channels.
+
+[Follow an upload in the gallery](Gallery.md#waiting-for-a-pass) to see which satellites are waiting, firing or verified.
+
+Use **View → Uplinks** to check pending orders. **Await pass** means the 90-minute forecast found no delivery slot. An unsent order can be withdrawn from the outbox. Clearing an onboard queue requires a cancellation to arrive before the next burn. Switching back to Sandbox holds pending uploads while their deadlines keep running.
 
 ## Meet another satellite
 
@@ -92,6 +134,12 @@ Press **M** to open Ground Track. The solid line runs forward in time and the da
 
 Station visibility uses the local WGS84 surface normal. Footprints and area heatmaps approximate coverage with circular regions. If a station sits right on a colored boundary, use the station's link status.
 
+### Compare station layouts
+
+Choose **Network** to edit a draft while the clock is held. Click the map to propose a site, or select a station to rename it, assign 1–16 channels, set a local elevation minimum or schedule an outage. **Presets** can replace the draft or merge sites into it. The NASA and ESA examples use approximate locations and simulated settings. The deep-space sites start disabled.
+
+Use **Compare** to run the current network and the draft over the same 24 hours of coasting flight. Check how many spacecraft can receive an order in the first 30 minutes. A station with good coverage can still run out of channels. **Apply network** changes the live network. **Discard** leaves it alone. **Save network** keeps a reusable layout.
+
 ## Missions
 
 **Open Tutorial** has 19 lessons across six topics. **Missions** has 18 flights, all available from the start.
@@ -110,6 +158,8 @@ Your sandbox pauses during a mission. If you're in Rendezvous, return to **Norma
 ## Keep an experiment
 
 **Esc** opens the simulation menu. **Ctrl+S** saves, **Ctrl+Shift+S** saves under a new name and **Ctrl+O** opens the library. Save manually when the exact instant matters. Time passing alone doesn't trigger the unsaved edits prompt.
+
+Save between burns to keep each spacecraft’s remaining queue, the station network, partially transmitted commands and recent operation history. When you load the scenario, the clock starts paused. Review **Activity** and **Uplinks** before resuming.
 
 Use **Settings → Open saves folder** for local files. Manual saves are compressed `.orbit` files. Use JSON export for an editable copy. Editor autosaves are stored separately. Stopping Play from the Unity toolbar can skip the save prompt.
 

@@ -19,6 +19,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private int[] sweepOrder;
     private readonly List<(int A, int B, double Fraction, double3 Position)> contacts = new();
     private double integrationTime;
+    private readonly List<int> onboardIndices = new();
+    private readonly List<int> poweredIndices = new();
     // Geometric tolerance in simulation units (0.1 mm) for curve subdivision.
     private const double ContactTolerance = 1e-8;
 
@@ -80,8 +82,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             if (body == null)
                 continue;
             ReportNaNPosition(body);
-            if (body.isCentralBody && ctx?.Sky == null)
-                RotateCentralBodyVisual(body, stepDt);
+
         }
 
         // A large warp tick can cross more than one queued burn. End the current batch at
@@ -95,17 +96,25 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 if (ctx?.Sky != null) ctx.BodyRuntimeCoordinator.AdvanceSimulation((float)remaining);
                 break;
             }
+            bool transmit=ctx?.GroundControl==true && ctx.Uplinks.Active;
+            float chunk=transmit ? ctx.Uplinks.Begin((float)remaining) : (float)remaining;
             ScheduledBurn burn = ctx?.ThrustController != null
-                ? ctx.ThrustController.PrepareSimulationStep(satellites, satelliteAttitudes, (float)remaining)
+                ? ctx.ThrustController.PrepareSimulationStep(satellites, satelliteAttitudes, chunk)
                 : default;
-            float chunk = (float)remaining;
+
             if (burn.IsValid)
             {
                 double untilEnd = burn.EndTime - ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
                 if (untilEnd > 0)
-                    chunk = (float)Math.Min(chunk, untilEnd);
+                    chunk = BoundedStep(Math.Min(chunk, untilEnd));
             }
             StepAllBodiesBatch(chunk, burn);
+            if (ctx?.Sky==null && CentralBody) RotateCentralBodyVisual(CentralBody,chunk);
+            if (transmit)
+            {
+                ctx.Sky?.Refresh();
+                ctx.Uplinks.Finish(chunk);
+            }
             remaining -= chunk;
         }
         ctx?.Sky?.Refresh();
@@ -190,9 +199,19 @@ internal sealed class BodyPhysicsStepper : IDisposable
             stepDt
         );
 
+        foreach (int index in onboardIndices)
+            satellites[index].FinishDueCommands(simulationTime+stepDt);
         ApplyIntegratedBodyStates(n, runtime);
 
         ctx?.BodyRuntimeCoordinator?.AdvanceSimulation(stepDt);
+        // Complete the tracked burn on the same tick as onboard burns, before processing
+        // acknowledgements. At an exact cutoff there may be no next slice to retire it.
+        if (burn.IsValid && runtime != null && runtime.SimulationTimeSeconds >= burn.EndTime &&
+            ctx.ManeuverNodeManager.CurrentNode == burn.SourceNode)
+        {
+            ctx.ThrustController.StopThrustForBody(burn.TargetBody);
+            ctx.ManeuverNodeManager.CompleteNode(burn.SourceNode);
+        }
         ctx?.BodyRuntimeCoordinator?.FlushPendingRemovals();
         // Impact objects remain registered as camera anchors, but leave the integrator.
         if (runtime != null && runtime.HasHeldImpacts && satellites.Exists(runtime.IsImpactHeld))
@@ -208,7 +227,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
         double gravityTravel = .5 * SurfaceGravity(cutoff) * duration * duration;
         for (int i = 0; i < n; i++)
         {
-            if (dragCoefficientBuffer[i] <= 0 || i == burnTarget || baseThrustBuffer[i].sqrMagnitude > 0) continue;
+            if (dragCoefficientBuffer[i] <= 0 || i == burnTarget || satellites[i].Onboard.Count>0 ||
+                baseThrustBuffer[i].sqrMagnitude > 0) continue;
             var offset = positionBuffer[i] - center;
             double r2 = math.lengthsq(offset);
             if (r2 <= cutoff * cutoff) continue;
@@ -221,6 +241,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private int PrepareBodyBuffers(int n, ScheduledBurn burn)
     {
         int nodeTargetIndex = -1;
+        onboardIndices.Clear();
 
         for (int i = 0; i < n; i++)
         {
@@ -254,6 +275,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
             if (burn.TargetBody == b)
                 nodeTargetIndex = i;
+            else if (b.Onboard.Count>0) onboardIndices.Add(i);
 
             if (att != null && att.mode == AttitudeController.PointingMode.Normal)
             {
@@ -442,7 +464,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private double AccelerationBound(int i, int burnTarget, double gravity)
     {
         double thrust = baseThrustBuffer[i].magnitude;
-        if (i == burnTarget) thrust += satellites[i].EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
+        if (i == burnTarget || satellites[i].Onboard.Count>0)
+            thrust += satellites[i].EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
         double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
         if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0)
             accel += 0.1 / SimulationUnits.KilometersPerUnit; // native drag cap
@@ -546,6 +569,14 @@ internal sealed class BodyPhysicsStepper : IDisposable
             (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * duration * v1;
     }
 
+    // Rounding a coast up to the next float can consume the start of a short burn.
+    // Leave the remainder for the next slice, including back-to-back orders.
+    private static float BoundedStep(double seconds)
+    {
+        float dt = (float)seconds;
+        return dt > seconds && dt > float.Epsilon ? math.asfloat(math.asint(dt) - 1) : dt;
+    }
+
     private void IntegrateStepChunks(
         int n,
         ScheduledBurn burn,
@@ -568,21 +599,47 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
         if (cursor < burnStart)
         {
-            IntegrateChunk(n, (float)(burnStart - cursor), default, -1, center);
+            IntegrateChunk(n, burnStart - cursor, default, -1, center);
             cursor = burnStart;
         }
 
         if (burnEnd > cursor)
         {
-            IntegrateChunk(n, (float)(burnEnd - cursor), burn, nodeTargetIndex, center);
+            IntegrateChunk(n, burnEnd - cursor, burn, nodeTargetIndex, center);
             cursor = burnEnd;
         }
 
         if (stepEnd > cursor)
-            IntegrateChunk(n, (float)(stepEnd - cursor), default, -1, center);
+            IntegrateChunk(n, stepEnd - cursor, default, -1, center);
     }
 
-    private void IntegrateChunk(int n, float chunkDt, ScheduledBurn burn, int nodeTargetIndex, Vector3 center)
+    // One shared slice ends at the next event on any spacecraft. No individual
+    // satellite advances the simulation clock or bypasses the swept collision check.
+    private double LimitForCommands(double slice)
+    {
+        poweredIndices.Clear();
+        foreach (int index in onboardIndices)
+        {
+            var body=satellites[index];
+            body.FinishDueCommands(integrationTime);
+            var node=body.NextCommand;
+            if (node==null || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body)) continue;
+            var attitude=satelliteAttitudes[index];
+            ThrustController.UpdateNodeBurnAttitude(attitude,node,integrationTime);
+            double lead=node.burnTime-integrationTime;
+            if (lead>0)
+            {
+                slice=Math.Min(slice,lead);
+                continue;
+            }
+            slice=Math.Min(slice,ManeuverBurnMath.GetBurnEndTime(node)-integrationTime);
+            body.isThrusting=body.HasUsableThrust;
+            if (body.isThrusting) poweredIndices.Add(index);
+        }
+        return poweredIndices.Count==0 ? slice : Math.Min(slice,BodyRuntimeCoordinator.BaseSimulationStep);
+    }
+
+    private void IntegrateChunk(int n, double chunkDt, ScheduledBurn burn, int nodeTargetIndex, Vector3 center)
     {
         double remaining = chunkDt;
         var manager = ctx?.ManeuverNodeManager;
@@ -597,6 +654,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         {
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
             double slice = powered ? Math.Min(remaining, burnStep) : remaining;
+            slice=LimitForCommands(slice);
             if (manager != null && manager.HasRendezvousPlan)
             {
                 slice = Math.Min(slice, 1.0);
@@ -605,7 +663,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
                     slice = Math.Min(slice, toArrival);
             }
             // Test the exact float duration that native integration will receive.
-            float dt = (float)slice;
+            float dt = BoundedStep(slice);
             bool contact = checkContacts && MayContact(dt, nodeTargetIndex);
             while (contact && dt > BodyRuntimeCoordinator.BaseSimulationStep)
             {
@@ -672,6 +730,19 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
         }
 
+        foreach (int index in poweredIndices)
+        {
+            var body=satellites[index];
+            var command=new ScheduledBurn(body.NextCommand,body.EffectiveThrustNewtons);
+            if (command.TryBuildCommand(positionBuffer[index].ToVector3(),velocityBuffer[index].ToVector3(),
+                center,ref body.CommandVelocity,ref body.CommandNormal,out var force,out var sign))
+            {
+                thrustBuffer[index]=force;
+                normalSignBuffer[index]=sign;
+                ctx.ConstellationRegistry?.MarkDepartedIdeal(body);
+            }
+        }
+
         var runtime = ctx?.BodyRuntimeCoordinator;
         bool held = runtime != null && runtime.HasHeldImpacts;
         for (int i = 0; i < n; i++)
@@ -716,6 +787,14 @@ internal sealed class BodyPhysicsStepper : IDisposable
             double deltaV = deltaVBuffer[i];
             if (body != null && deltaV > 0.0 && double.IsFinite(deltaV))
             {
+                body.RecordImpulse();
+                var source=i==nodeTargetIndex ? burn.SourceNode : body.NextCommand;
+                if (source!=null)
+                {
+                    if (source.batch!=null && source.deliveredMps==0)
+                        ctx.Uplinks.Journal.Start(source.batch,body.ScenarioId);
+                    source.deliveredMps+=deltaV*SimulationUnits.MetersPerUnit;
+                }
                 body.cumulativeDeltaVUsed += deltaV * (double)SimulationUnits.KilometersPerUnit;
                 body.RecordThrustChange();
             }

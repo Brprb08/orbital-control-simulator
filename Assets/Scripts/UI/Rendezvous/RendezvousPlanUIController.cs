@@ -125,7 +125,11 @@ public sealed class RendezvousPlanUIController : IDisposable
         {
             if (waypointDistanceInput.placeholder is TMP_Text placeholder)
                 placeholder.text = "Meters";
-            waypointDistanceInput.onEndEdit.AddListener(ChangeWaypointDistance);
+            waypointDistanceInput.onFocusSelectAll = true;
+            if (waypointDistanceInput.textComponent)
+                waypointDistanceInput.textComponent.alignment = TextAlignmentOptions.Center;
+            waypointDistanceInput.onValueChanged.AddListener(ChangeWaypointDistance);
+            waypointDistanceInput.onSubmit.AddListener(KeepWaypointFocus);
         }
         UpdateArrivalControlVisibility();
     }
@@ -163,6 +167,12 @@ public sealed class RendezvousPlanUIController : IDisposable
     {
         CancelDraft("Select Build Plan to preview this waypoint.");
         Refresh();
+    }
+
+    private void KeepWaypointFocus(string _)
+    {
+        if (waypointDistanceInput && waypointDistanceInput.interactable)
+            waypointDistanceInput.ActivateInputField();
     }
 
     private void ChangeWaypointDistance(string _)
@@ -367,6 +377,14 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (AlreadyRendezvoused())
         { message = "Already within rendezvous distance and relative-speed limits."; Refresh(); return; }
         if (!visible || !ProposalCurrent()) { CancelDraft("Proposal is stale; rebuild it before scheduling."); Refresh(); return; }
+        if (nodes.UsesGroundQueue)
+        {
+            if (nodes.TryScheduleRendezvousPlan(controlled,target,proposal,epoch))
+                CancelDraft("Plan queued for upload. Keep this satellite tracked until acknowledged.");
+            else message="Check pending uplinks and allow more than 11 s before departure.";
+            Refresh();
+            return;
+        }
         var accepted = proposal;
         // Clear the draft before manager UI callbacks run, so they cannot invalidate the accepted schedule.
         proposal = null;
@@ -502,6 +520,7 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     private void CancelRequested()
     {
+        if (proposal == null && task == null && nodes.HasRendezvousPlan && !nodes.CanCancelNow(controlled)) return;
         if (nodes != null && nodes.HasRendezvousPlan && (proposal != null || task != null))
         {
             CancelDraft("Replacement discarded; the scheduled plan is still active.");
@@ -640,10 +659,10 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (task != null && jobGeneration == generation)
         {
             bool replacement = scheduled;
-            refs.rendezvousPlanText.text = "Building plan: " + planningClock.Elapsed.TotalSeconds.ToString("F0", Numbers) +
+            refs.rendezvousPlanText.text = "Building plan   /   " + planningClock.Elapsed.TotalSeconds.ToString("F0", Numbers) +
                 " s (simulation time held)\n" + progress.Stage + "\nCandidate " +
                 progress.Seed + ", refinement " + progress.Iteration +
-                "\nPhysics checks: " + progress.Evaluations +
+                "\nPhysics checks   /   " + progress.Evaluations +
                 (replacement ? "\nCurrent schedule is preserved. Cancel discards only the replacement."
                     : "\nNo burns are scheduled yet. You can cancel.");
             return;
@@ -679,9 +698,9 @@ public sealed class RendezvousPlanUIController : IDisposable
         text.Append(Gap).Append(Accent).Append("BURN ").Append(number).Append(EndAccent)
             .Append("<pos=24%>").AppendLine(direction ?? "");
         text.Append("In ").Append(UIHelpers.FormatCountdown(delay)).Append("<pos=37%>Δv ");
-        if (deltaV.HasValue) text.Append(deltaV.Value.ToString("N0", Numbers)).Append(" m/s");
+        if (deltaV.HasValue) text.Append(deltaV.Value.ToString("0.0##", Numbers)).Append(" m/s");
         else text.Append("-");
-        text.Append("<pos=74%>").Append(duration.ToString("F1", Numbers)).AppendLine(" s");
+        text.Append("<pos=74%>").Append(duration.ToString("0.0##", Numbers)).AppendLine(" s");
     }
 
     private string ScheduledReadout(double now)
@@ -732,8 +751,8 @@ public sealed class RendezvousPlanUIController : IDisposable
         }
 
         text.Append(Gap).Append(Caption).Append("TOTAL Δv<pos=35%>FUEL<pos=67%>TRANSFER").AppendLine(EndCaption)
-            .Append(proposal.DeltaV.ToString("N1", Numbers)).Append(" m/s<pos=35%>")
-            .Append(proposal.FuelKg.ToString("N2", Numbers)).Append(" kg<pos=67%>")
+            .Append(proposal.DeltaV.ToString("0.0##", Numbers)).Append(" m/s<pos=35%>")
+            .Append(proposal.FuelKg.ToString("0.00#", Numbers)).Append(" kg<pos=67%>")
             .AppendLine(UIHelpers.FormatCountdown(proposal.ArrivalSeconds - proposal.Burns[0].Start));
         var efficient = proposal.Candidates[0];
         if (!fastestSearch && proposal != efficient)
@@ -803,7 +822,8 @@ public sealed class RendezvousPlanUIController : IDisposable
         refs.rendezvousPlanChoiceDropdown?.onValueChanged.RemoveListener(SelectPlan);
         arrivalModeDropdown?.onValueChanged.RemoveListener(ChangeArrivalMode);
         waypointDirectionDropdown?.onValueChanged.RemoveListener(ChangeWaypointDirection);
-        waypointDistanceInput?.onEndEdit.RemoveListener(ChangeWaypointDistance);
+        waypointDistanceInput?.onValueChanged.RemoveListener(ChangeWaypointDistance);
+        waypointDistanceInput?.onSubmit.RemoveListener(KeepWaypointFocus);
         if (task != null) { var source = cancellation; task.ContinueWith(t => { _ = t.Exception; source.Dispose(); }); }
     }
 }

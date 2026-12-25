@@ -23,9 +23,11 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private float statusUntil;
     internal bool Open => shade && shade.gameObject.activeSelf;
     private bool Dirty => revision != savedRevision || recovered;
-    private bool Plans => ctx.ManeuverNodeManager.HasNode || ctx.ManeuverNodeManager.HasRendezvousPlan;
+    private bool Plans => ctx.ManeuverNodeManager.HasNode || ctx.ManeuverNodeManager.HasRendezvousPlan ||
+        System.Linq.Enumerable.Any(ctx.BodyService.Bodies,b=>b && b.Onboard.Count>0);
     private bool Burning => ctx.ThrustController.IsThrusting || ctx.ThrustController.IsNodeBurnActive ||
-        ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress;
+        ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress ||
+        System.Linq.Enumerable.Any(ctx.BodyService.Bodies,b=>b && b.Onboard.Count>0 && b.isThrusting);
     private bool Placing => ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive ||
         ctx.CameraTracker.IsTrackingPlaceholder;
 
@@ -126,7 +128,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         bool ctrl=Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
         var selected=EventSystem.current?.currentSelectedGameObject;
         bool typing=selected && (selected.GetComponentInParent<TMP_InputField>() || selected.GetComponentInParent<TMP_Dropdown>());
-        if (escape && !typing)
+        if (escape && !typing && !ctx.UIRoot.FleetOpen)
         {
             if (Open) { if (back != null) back(); }
             else OpenMenu();
@@ -203,7 +205,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
-    private void Notify(string message)
+    internal void Notify(string message)
     {
         status=message;
         toast.text=message;

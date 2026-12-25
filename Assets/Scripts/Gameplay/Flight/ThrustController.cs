@@ -112,6 +112,12 @@ public class ThrustController : MonoBehaviour
             return;
         }
 
+        if (!nodeBurnActive && isForwardThrustActive && ctx?.CanUplink(ship) == false)
+        {
+            StopForwardThrust();
+            return;
+        }
+
         if (!ship.HasUsableThrust)
         {
             StopThrustForBody(ship);
@@ -224,23 +230,22 @@ public class ThrustController : MonoBehaviour
     }
 
 
-    /// <summary>
-    /// Positions/orients the thrust particle system and plays it when thrust starts.
-    /// </summary>
-    private void UpdateThrustParticleSystem(NBody targetBody, Vector3 thrustDirection)
+    private void PositionExhaust(ParticleSystem jet,NBody targetBody,Vector3 thrustDirection)
     {
-        if (!thrustParticles || targetBody == null) return;
-
         Vector3 exhaustDirection = -thrustDirection.normalized;
-        if (float.IsNaN(exhaustDirection.x) || exhaustDirection == Vector3.zero)
-            return;
 
         Vector3 worldPosition = targetBody.transform.position + exhaustDirection * backOffset;
         Vector3 worldUp = Mathf.Abs(Vector3.Dot(exhaustDirection, targetBody.transform.up)) > 0.98f
             ? Vector3.forward
             : targetBody.transform.up;
-        Quaternion worldRotation = Quaternion.LookRotation(exhaustDirection, worldUp);
+        if (Mathf.Abs(Vector3.Dot(exhaustDirection,worldUp))>.98f) worldUp=Vector3.right;
+        jet.transform.SetPositionAndRotation(worldPosition,Quaternion.LookRotation(exhaustDirection,worldUp));
+    }
 
+    private void UpdateThrustParticleSystem(NBody targetBody, Vector3 thrustDirection)
+    {
+        if (!thrustParticles || !targetBody || !float.IsFinite(thrustDirection.sqrMagnitude) ||
+            thrustDirection.sqrMagnitude<1e-10f) return;
         if (thrustParticlesParentBody != targetBody)
         {
             thrustParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -251,7 +256,7 @@ public class ThrustController : MonoBehaviour
             thrustStopped = true;
         }
 
-        thrustParticles.transform.SetPositionAndRotation(worldPosition, worldRotation);
+        PositionExhaust(thrustParticles,targetBody,thrustDirection);
 
         if (!thrustParticles.isPlaying || thrustStopped)
         {
@@ -327,7 +332,7 @@ public class ThrustController : MonoBehaviour
     /// </summary>
     public void StartForwardThrust()
     {
-        if (!CanStartManualThrust())
+        if (!CanStartManualThrust() || ctx?.CanUplink(ResolveActiveShip()) == false)
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;
@@ -438,7 +443,7 @@ public class ThrustController : MonoBehaviour
         }
     }
 
-    private static void UpdateNodeBurnAttitude(
+    internal static void UpdateNodeBurnAttitude(
         AttitudeController attitude,
         ManeuverNode node,
         double simTime)
@@ -505,7 +510,7 @@ public class ThrustController : MonoBehaviour
 
     private bool CanStartManualThrust()
     {
-        if (nodeBurnActive || ctx?.IsMissionReview == true)
+        if (nodeBurnActive || ctx?.IsMissionReview == true || ResolveActiveShip()?.NextCommand!=null)
             return false;
 
         ManeuverNode node = ctx != null && ctx.ManeuverNodeManager != null

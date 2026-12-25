@@ -10,11 +10,11 @@ internal sealed class StationPass
         internal readonly double Elevation, Altitude;
         internal readonly bool Linked;
 
-        internal Point(CoverageAnalysis.Report report, double3 position)
+        internal Point(CoverageAnalysis.Report report, double3 position,double seconds=0)
         {
             Position = position;
             Altitude = Wgs84.Height(position, report.Radius) * SimulationUnits.KilometersPerUnit;
-            Linked = report.Mask.Linked(position, report.Station, report.Radius);
+            Linked = (report.Rule?.Online(seconds) ?? true) && report.Mask.Linked(position, report.Station, report.Radius);
             var line = position - Wgs84.Surface(report.Station, report.Radius);
             Elevation = math.degrees(math.asin(math.clamp(math.dot(line, report.Station) / math.length(line), -1, 1)));
         }
@@ -34,7 +34,7 @@ internal sealed class StationPass
             return default;
         double angle = math.radians(BodyPhysicsStepper.EarthRotationRate * seconds);
         double c = Math.Cos(angle), s = Math.Sin(angle);
-        return new Point(report, new double3(c * r.x + s * r.z, r.y, -s * r.x + c * r.z));
+        return new Point(report, new double3(c * r.x + s * r.z, r.y, -s * r.x + c * r.z),seconds);
     }
 
     internal StationPass(CoverageAnalysis.Report result, int index)

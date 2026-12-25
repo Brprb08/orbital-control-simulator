@@ -1,370 +1,124 @@
 using System.Collections.Generic;
+using Unity.Mathematics;
 using UnityEngine;
 
 [DefaultExecutionOrder(100)]
 public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
 {
-    [Header("Option A Definition Overlay")]
     [SerializeField, Min(24)] private int samplesPerPlane = 192;
-    [SerializeField, Min(1)] private int maxVisiblePlaneLines = 12;
     [SerializeField] private Color planeColor = new(0.16f, 0.72f, 1f, 1f);
     [SerializeField, Min(0.0001f)] private float lineWidth = 0.08f;
 
-    private readonly List<ProceduralLineRenderer> planeLines = new();
-    private readonly Dictionary<ConstellationPlaneRecord, Vector3[]> idealOrbitCache = new();
-
-    private SimContext simulation;
-    private ConstellationRegistry registry;
-    private CameraController cameraController;
-    private TrajectoryRenderer trajectoryRenderer;
-    private Camera mainCamera;
-    private ConstellationRecord activeConstellation;
-    private int activePlaneIndex = -1;
-    private Transform lineRoot;
-    private double mu = PhysicsConstants.EarthMuMeters;
-    private double metersPerUnit = SimulationUnits.MetersPerUnit;
-    private bool overlayDirty;
-    private bool membershipDirty;
-    private readonly List<int> occupiedPlaneIndices = new();
-    private string renderedConstellationId;
-    private int renderedActivePlaneIndex = -1;
-    private int renderedPlaneCount = -1;
-    private bool renderedVisible;
-    private int coloredPlaneIndex = -2;
-    private Color appliedTrackedColor;
-    private Color appliedPlaneColor;
-
-    public void Initialize(SimContext ctx)
+    private sealed class Path
     {
-        simulation = ctx;
-        registry = ctx.ConstellationRegistry;
-        cameraController = ctx.CameraController;
-        trajectoryRenderer = ctx.TrajectoryRenderer;
-        mainCamera = Camera.main;
+        internal ProceduralLineRenderer line;
+        internal NBody body;
+        internal Vector3[] points;
+        internal double delivered;
+        internal double3 position, velocity;
+        internal float nextRefresh;
+        internal bool valid;
+    }
 
-        if (ctx.ObjectPlacementManager != null)
+    private readonly List<Path> paths = new();
+    private SimContext ctx;
+    private Camera viewer;
+
+    public void Initialize(SimContext context)
+    {
+        ctx = context;
+        viewer = Camera.main;
+    }
+
+    private void OnDisable() => HideFrom(0);
+
+    private void HideFrom(int first)
+    {
+        for (int i = first; i < paths.Count; i++)
         {
-            mu = ctx.ObjectPlacementManager.Mu;
-            metersPerUnit = ctx.ObjectPlacementManager.MetersPerUnit;
+            var path = paths[i];
+            if (!path.line || ReferenceEquals(path.body, null)) continue;
+            path.line.SetVisibility(false);
+            path.body = null;
         }
-
-        EnsureLineRoot();
-
-        if (registry != null)
-            registry.Changed += HandleConstellationsChanged;
-
-        if (cameraController != null)
-        {
-            cameraController.OnTrackedBodyChanged += HandleTrackedBodyChanged;
-            cameraController.OnModeChanged += HandleCameraModeChanged;
-        }
-
-        RefreshActiveSelection();
-        RebuildOverlay();
     }
 
     private void LateUpdate()
     {
-        if (overlayDirty)
+        if (ctx == null) return;
+        if (!viewer) viewer = Camera.main;
+        var selected = CameraVisibilityPolicy.SelectedBody(ctx.CameraTracker);
+        var earth = ctx.BodyService.CentralBody;
+        int used = 0;
+        if (earth && ctx.TrajectoryRenderer && ctx.UIRoot?.HideCurrentOrbit != true &&
+            CameraVisibilityPolicy.IsTrackedOrbitVisible(ctx.CameraTracker, viewer, selected,
+                ctx.TrajectoryRenderer.lineDisableDistance) &&
+            CameraVisibilityPolicy.TryGetSelectedConstellation(ctx.CameraTracker, ctx.ConstellationRegistry,
+                out var group, out _))
         {
-            overlayDirty = false;
-            RefreshActiveSelection();
-            if (membershipDirty || HasOverlaySelectionChanged())
-                RebuildOverlay();
-            membershipDirty = false;
-        }
-
-        ApplyPlaneColors();
-
-        // Zoom changes do not dirty the orbital geometry, but visibility must
-        // follow the same close-up cutoff as a normal tracked satellite.
-        bool visible = activeConstellation != null && trajectoryRenderer != null &&
-                       CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera,
-                           CameraVisibilityPolicy.SelectedBody(cameraController), trajectoryRenderer.lineDisableDistance);
-        SetAllVisible(visible && simulation?.UIRoot?.HideCurrentOrbit != true);
-    }
-
-    private void OnDestroy()
-    {
-        if (registry != null)
-            registry.Changed -= HandleConstellationsChanged;
-
-        if (cameraController != null)
-        {
-            cameraController.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
-            cameraController.OnModeChanged -= HandleCameraModeChanged;
-        }
-
-        ClearLines();
-    }
-
-    private void HandleConstellationsChanged()
-    {
-        idealOrbitCache.Clear();
-        membershipDirty = true;
-        MarkOverlayDirty();
-    }
-
-    private void HandleTrackedBodyChanged(NBody body)
-    {
-        MarkOverlayDirty();
-    }
-
-    private void HandleCameraModeChanged(CameraMode mode)
-    {
-        if (mode == CameraMode.Free)
-        {
-            // Match normal tracked trajectories: leaving the tracked-camera
-            // view hides constellation paths immediately.
-            SetAllVisible(false);
-            renderedVisible = false;
-        }
-
-        MarkOverlayDirty();
-    }
-
-    private void MarkOverlayDirty()
-    {
-        overlayDirty = true;
-    }
-
-    private void RefreshActiveSelection()
-    {
-        activeConstellation = null;
-        activePlaneIndex = -1;
-        if (CameraVisibilityPolicy.TryGetSelectedConstellation(cameraController, registry, out var constellation, out var plane))
-        {
-            activeConstellation = constellation;
-            activePlaneIndex = plane.PlaneIndex;
-        }
-    }
-
-    private void RebuildOverlay()
-    {
-        if (activeConstellation == null)
-        {
-            SetAllVisible(false);
-            renderedConstellationId = null;
-            renderedActivePlaneIndex = -1;
-            renderedPlaneCount = -1;
-            renderedVisible = false;
-            return;
-        }
-
-        EnsureLineRoot();
-        EnsureLineCount(activeConstellation.Definition.Planes);
-        renderedConstellationId = activeConstellation.Id;
-        renderedActivePlaneIndex = activePlaneIndex;
-        renderedPlaneCount = activeConstellation.Definition.Planes;
-        renderedVisible = true;
-        occupiedPlaneIndices.Clear();
-        for (int i = 0; i < activeConstellation.Planes.Count; i++)
-        {
-            if (activeConstellation.Planes[i].RepresentativeBody != null)
-                occupiedPlaneIndices.Add(i);
-        }
-
-        for (int plane = 0; plane < planeLines.Count; plane++)
-        {
-            ProceduralLineRenderer line = planeLines[plane];
-            if (line == null)
-                continue;
-
-            if (plane >= activeConstellation.Definition.Planes)
+            // The selected member already has a full trajectory in TrajectoryRenderer.
+            foreach (var plane in group.Planes)
+            foreach (var body in plane.Members)
             {
-                line.Clear();
-                line.SetVisibility(false);
-                continue;
-            }
-
-            bool isActivePlane = plane == activePlaneIndex;
-            if (!ShouldDrawPlane(plane, isActivePlane))
-            {
-                line.Clear();
-                line.SetVisibility(false);
-                continue;
-            }
-
-            line.SetLineWidth(lineWidth);
-            line.UpdateLine(GetIdealOrbit(activeConstellation, plane), smoothClosedLoop: true);
-            line.SetVisibility(true);
-        }
-
-        ApplyPlaneColors(force: true);
-    }
-
-    private void ApplyPlaneColors(bool force = false)
-    {
-        if (activeConstellation == null)
-            return;
-
-        NBody selected = CameraVisibilityPolicy.SelectedBody(cameraController);
-        int highlightedPlane = selected != null && registry != null && !registry.HasDepartedIdeal(selected)
-            ? activePlaneIndex
-            : -1;
-        Color trackedColor = trajectoryRenderer != null
-            ? trajectoryRenderer.predictionColor
-            : new Color32(0x29, 0x78, 0xFF, 255);
-
-        if (!force && coloredPlaneIndex == highlightedPlane &&
-            appliedTrackedColor == trackedColor && appliedPlaneColor == planeColor)
-            return;
-
-        coloredPlaneIndex = highlightedPlane;
-        appliedTrackedColor = trackedColor;
-        appliedPlaneColor = planeColor;
-        string trackedHex = "#" + ColorUtility.ToHtmlStringRGB(trackedColor);
-        string planeHex = "#" + ColorUtility.ToHtmlStringRGB(planeColor);
-        for (int i = 0; i < planeLines.Count; i++)
-        {
-            if (planeLines[i] != null)
-            {
-                planeLines[i].SetLineColor(i == highlightedPlane ? trackedHex : planeHex);
-
-                // Transparent rings share nearly the same bounds center, so
-                // distance sorting can swap their blend order as the camera moves.
-                // Draw ideal planes in a fixed order, with the highlighted plane
-                // last. Keep live predictions and maneuvers (order 0) above them.
-                planeLines[i].GetComponent<MeshRenderer>().sortingOrder =
-                    i == highlightedPlane ? -1 : -2 - i;
+                if (!body || body == selected || !body.isActiveAndEnabled ||
+                    ctx.BodyRuntimeCoordinator?.IsImpactHeld(body) == true) continue;
+                Refresh(used++, body, earth);
             }
         }
+        HideFrom(used);
     }
 
-    private bool HasOverlaySelectionChanged()
+    internal void Refresh(int index, NBody body, NBody earth)
     {
-        if (activeConstellation == null)
-            return renderedVisible || renderedConstellationId != null || renderedActivePlaneIndex != -1 || renderedPlaneCount != -1;
-
-        return !renderedVisible ||
-               renderedConstellationId != activeConstellation.Id ||
-               renderedActivePlaneIndex != activePlaneIndex ||
-               renderedPlaneCount != activeConstellation.Definition.Planes;
-    }
-
-    private bool ShouldDrawPlane(int planeIndex, bool isActivePlane)
-    {
-        int occupiedIndex = occupiedPlaneIndices.IndexOf(planeIndex);
-        if (occupiedIndex < 0)
-            return false;
-        if (isActivePlane)
-            return true;
-
-        int maxLines = Mathf.Max(1, maxVisiblePlaneLines);
-        int planeCount = occupiedPlaneIndices.Count;
-        if (planeCount <= maxLines)
-            return true;
-
-        // Empty planes do not consume the display budget or affect spacing.
-        int selectedIndex = occupiedPlaneIndices.IndexOf(activePlaneIndex);
-        int reserved = selectedIndex >= 0 ? 1 : 0;
-        int unselectedBudget = maxLines - reserved;
-        if (unselectedBudget <= 0)
-            return false;
-
-        int unselectedCount = planeCount - reserved;
-        int rank = selectedIndex >= 0 && occupiedIndex > selectedIndex ? occupiedIndex - 1 : occupiedIndex;
-        int previousBucket = rank > 0
-            ? Mathf.FloorToInt((rank - 1) * unselectedBudget / (float)unselectedCount)
-            : -1;
-        int currentBucket = Mathf.FloorToInt(rank * unselectedBudget / (float)unselectedCount);
-        return currentBucket != previousBucket;
-    }
-
-    private Vector3[] GetIdealOrbit(ConstellationRecord constellation, int planeIndex)
-    {
-        ConstellationPlaneRecord plane = constellation.GetPlane(planeIndex);
-        if (plane == null)
-            return BuildPlaneOrbit(constellation.Definition, planeIndex);
-
-        if (!idealOrbitCache.TryGetValue(plane, out var points) || points == null || points.Length < 2)
+        if (index == paths.Count)
         {
-            points = BuildPlaneOrbit(constellation.Definition, planeIndex);
-            idealOrbitCache[plane] = points;
-        }
-
-        return points;
-    }
-
-    private Vector3[] BuildPlaneOrbit(ConstellationDefinition definition, int planeIndex)
-    {
-        int sampleCount = Mathf.Max(24, samplesPerPlane);
-        var points = new Vector3[sampleCount + 1];
-
-        double raanDeg = (definition.RaanStartDeg % 360.0) +
-                         (definition.RaanSpreadDeg / definition.Planes) * planeIndex;
-
-        for (int i = 0; i <= sampleCount; i++)
-        {
-            double trueAnomalyDeg = 360.0 * i / sampleCount;
-            var (rEci, _) = KeplerUtils.FromElements(
-                definition.SemiMajorAxisMeters,
-                definition.Eccentricity,
-                definition.InclinationDeg,
-                raanDeg,
-                definition.ArgumentOfPerigeeDeg,
-                trueAnomalyDeg,
-                mu
-            );
-
-            points[i] = FrameUtils.EciToUnity(rEci, metersPerUnit);
-        }
-
-        return points;
-    }
-
-    private void EnsureLineRoot()
-    {
-        if (lineRoot != null)
-            return;
-
-        var root = new GameObject("ConstellationTrajectoryOverlay");
-        root.layer = gameObject.layer;
-        root.transform.SetParent(transform, false);
-        lineRoot = root.transform;
-    }
-
-    private void EnsureLineCount(int count)
-    {
-        while (planeLines.Count < count)
-        {
-            var go = new GameObject($"ConstellationPlaneLine_{planeLines.Count + 1}");
-            go.layer = gameObject.layer;
-            go.transform.SetParent(lineRoot, false);
-
+            var go = new GameObject($"Constellation orbit {index + 1}") { layer = gameObject.layer };
+            go.transform.SetParent(transform, false);
             var line = go.AddComponent<ProceduralLineRenderer>();
             line.SetLineWidth(lineWidth);
             line.SetScreenSpaceLineWidth(1.75f);
-            planeLines.Add(line);
+            line.SetLineColor("#" + ColorUtility.ToHtmlStringRGB(planeColor));
+            line.GetComponent<MeshRenderer>().sortingOrder = -2 - index;
+            paths.Add(new Path { line = line });
         }
-    }
+        var path = paths[index];
+        var r = body.state.position;
+        var v = body.state.velocity;
+        // Delivered impulse catches burns that begin and end between rendered frames.
+        if (path.body == body && path.delivered == body.DeliveredDeltaVMetersPerSecond &&
+            ((!body.isThrusting && Time.unscaledTime < path.nextRefresh) ||
+             (math.all(path.position == r) && math.all(path.velocity == v)))) return;
 
-    private void SetAllVisible(bool visible)
-    {
-        for (int i = 0; i < planeLines.Count; i++)
+        path.body = body;
+        path.delivered = body.DeliveredDeltaVMetersPerSecond;
+        path.position = r;
+        path.velocity = v;
+        path.nextRefresh = Time.unscaledTime + .18f + .012f * (index % 7);
+        var center = earth.state.position;
+        int count = Mathf.Clamp(samplesPerPlane, 64, 2048);
+        if (TrajectoryConicSampler.TrySampleBoundOrbit(r, v, center, earth.TotalMassKilograms,
+            count, out var points, earth.radius, path.points))
         {
-            ProceduralLineRenderer line = planeLines[i];
-            if (line != null)
-                line.SetVisibility(visible && line.HasPoints &&
-                    activeConstellation?.GetPlane(i)?.RepresentativeBody != null);
+            path.points = points;
+            path.line.UpdateLine(points, smoothClosedLoop: true);
+            path.valid = true;
         }
-    }
-
-    private void ClearLines()
-    {
-        if (lineRoot == null)
-            return;
-
-#if UNITY_EDITOR
-        if (!Application.isPlaying)
-            DestroyImmediate(lineRoot.gameObject);
         else
-            Destroy(lineRoot.gameObject);
-#else
-        Destroy(lineRoot.gameObject);
-#endif
-
-        lineRoot = null;
-        planeLines.Clear();
+        {
+            // Escape and impact paths have no closed loop.
+            path.points ??= new Vector3[count + 1];
+            double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
+            int n = 0;
+            var coast = new CoastPath(r - center, v, body);
+            while (n < path.points.Length && coast.At(mu, n * 30d, out var p) &&
+                   math.length(p) <= SimulationLimits.MaxBodyDistanceUnits)
+            {
+                path.points[n++] = (p + center).ToVector3();
+                if (math.length(p) <= earth.radius) break;
+            }
+            path.valid = n > 1;
+            if (path.valid) path.line.UpdateLine(path.points, n);
+        }
+        path.line.SetVisibility(path.valid);
     }
 }
