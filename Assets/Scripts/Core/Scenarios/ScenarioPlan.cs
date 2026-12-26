@@ -26,6 +26,7 @@ public sealed class ScenarioPlan
     internal static ManeuverNode ManualNode(NBody body,Command b) => new() {
         targetBody=body, batch=b.batch, leg=b.leg, moreInBatch=b.moreInBatch,
         deliveredMps=double.IsFinite(b.deliveredMps) && b.deliveredMps>0 ? b.deliveredMps : 0, isFinalized=true, burnTime=b.start, duration=b.duration,
+        usesVectorDirection=b.vector!=null, vectorDirectionWorld=b.vector==null ? default : ScenarioSnapshot.Vec(b.vector),
         burnType=(BurnType)b.type, isPinned=true, position=ScenarioSnapshot.Vec(b.marker),
         predictedPropulsiveDeltaVMetersPerSecond=b.deltaVMps,
         pinnedWorldPosition=ScenarioSnapshot.Vec(b.marker), trajectorySnapshot=new List<Vector3>()
@@ -43,7 +44,7 @@ public sealed class ScenarioPlan
             if (b==null || !Triple(b.marker) || !Enum.IsDefined(typeof(BurnType),b.type) ||
                 !(b.start>=end) || !Positive(b.duration) || b.duration>172800 ||
                 !double.IsFinite(b.start+b.duration) || !(b.deltaVMps>=0 && b.deltaVMps<1e10)) return false;
-            if (b.vector!=null && (target==null || !Triple(b.vector) ||
+            if (b.vector!=null && (!Triple(b.vector) ||
                 Math.Abs(ScenarioSnapshot.Vec(b.vector).sqrMagnitude-1)>.001)) return false;
             end=b.start+b.duration;
         }

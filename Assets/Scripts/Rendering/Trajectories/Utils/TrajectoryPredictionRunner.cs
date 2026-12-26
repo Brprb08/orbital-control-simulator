@@ -7,6 +7,7 @@ public readonly struct TrajectoryPredictionResult
 {
     public NBody Body { get; }
     public Vector3[] Points { get; }
+    public Vector3[] DisplayPoints { get; }
     public TrajectoryPredictionRequest Request { get; }
     public float SampleDeltaTime { get; }
 
@@ -14,10 +15,11 @@ public readonly struct TrajectoryPredictionResult
         NBody body,
         Vector3[] points,
         TrajectoryPredictionRequest request,
-        float sampleDeltaTime)
+        float sampleDeltaTime, Vector3[] displayPoints = null)
     {
         Body = body;
         Points = points ?? Array.Empty<Vector3>();
+        DisplayPoints = displayPoints;
         Request = request;
         SampleDeltaTime = sampleDeltaTime;
     }
@@ -145,7 +147,7 @@ public sealed class TrajectoryPredictionRunner
         }
 
         TrajectoryMatchedPredictionResult result = completedTask.Result;
-        QueueResult(taskBody, result.Points, taskRequest, result.SampleDeltaTime);
+        QueueResult(taskBody, result.Points, taskRequest, result.SampleDeltaTime, result.DisplayPoints);
     }
 
     public bool TryTakeCompletedResult(out TrajectoryPredictionResult result)
@@ -166,13 +168,13 @@ public sealed class TrajectoryPredictionRunner
         NBody body,
         Vector3[] resultArray,
         TrajectoryPredictionRequest request,
-        float sampleDeltaTime)
+        float sampleDeltaTime, Vector3[] displayPoints = null)
     {
         bufferedResult = new TrajectoryPredictionResult(
             body,
             resultArray,
             request,
-            sampleDeltaTime
+            sampleDeltaTime, displayPoints
         );
         hasBufferedResult = true;
     }

@@ -98,12 +98,11 @@ public class TrajectoryRenderer_EditModeTests
         var body = CreateBodyWithState("High coast", new double3(radius, 0, 0),
             new double3(0, 0, ComputePerigeeSpeed(radius, radius)));
         DragRefreshPolicy.Update(body, rig.BodyService, false);
-        var request = new TrajectoryPredictionRequest(20000, 1, 0, 1, true,
-            TrajectoryPredictionBackend.NativeMatched, samples);
+        Assert.IsTrue(TrajectoryPredictionPlanner.TryBuildFinalPassRequest(body, rig.BodyService, null, 5, out var request));
         Assert.IsTrue(DragRefreshPolicy.DragRefreshOrbitActive);
         Assert.IsFalse(DragRefreshPolicy.ShouldSuppressContinuousRefresh(body, body));
         Assert.AreEqual(TrajectoryPredictionBackend.NativeMatched,
-            DragRefreshPolicy.ResolveRequest(body, body, request).Backend);
+            request.Backend);
         double mu = PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms;
         var work = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity,
             600, 2.2f, 2e-8f, mu, 20000, 1, samples, PhysicsConstants.EarthJ2Scale);
@@ -468,7 +467,7 @@ public class TrajectoryRenderer_EditModeTests
     }
 
     [Test]
-    public void J2_gpu_orbit_refreshes_outside_dense_drag_and_keeps_precessed_endpoint()
+    public void J2_native_orbit_refreshes_outside_dense_drag_and_keeps_precessed_endpoint()
     {
         BuildRenderer();
         var sat = rig.Satellites[0];
@@ -478,8 +477,6 @@ public class TrajectoryRenderer_EditModeTests
         SetPrivateField(DragRefreshPolicy, "<DragRefreshOrbitActive>k__BackingField", true);
         var request = new TrajectoryPredictionRequest(1024, 5f, 10f, 1f, true,
             TrajectoryPredictionBackend.NativeMatched, 256);
-        request = DragRefreshPolicy.ResolveRequest(sat, sat, request);
-        Assert.AreEqual(TrajectoryPredictionBackend.GpuGravity, request.Backend);
         PredictionState.CacheSourceState(sat, request, Time.unscaledTime - 10f, .05f);
         tr.latestPredictionBody = sat;
         tr.latestPrediction = new List<Vector3> { Vector3.right, Vector3.up };
@@ -614,7 +611,7 @@ public class TrajectoryRenderer_EditModeTests
                 requiresContinuousRefresh: true,
                 backend: TrajectoryPredictionBackend.NativeMatched,
                 maxOutputPoints: 128),
-            2f);
+            2f, null);
         PredictionState.CacheSourceState(
             sat,
             new TrajectoryPredictionRequest(

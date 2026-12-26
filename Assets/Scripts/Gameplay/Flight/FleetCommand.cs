@@ -13,7 +13,7 @@ internal sealed class FleetCommand
     internal BurnType Direction;
     internal AttitudeController.PointingMode Pointing;
     internal double Epoch, Delay, Amount, Isp, Scale;
-    internal bool ByDuration;
+    internal bool ByDuration, PreferEarlier;
     internal FleetTiming Timing;
     internal double Degrees, Lifetime, CoordinatedDelay;
     internal string Batch;
@@ -21,7 +21,7 @@ internal sealed class FleetCommand
     internal bool Flexible => Timing!=FleetTiming.Simultaneous && Timing!=FleetTiming.Coordinated;
     internal bool FreeTime => Timing==FleetTiming.Simultaneous || Timing==FleetTiming.AfterReceipt;
     internal NBody Reference;
-    internal bool IsTransfer => Timing==FleetTiming.Reference || Timing==FleetTiming.ReferenceAltitude;
+    internal bool IsTransfer => Timing==FleetTiming.Reference || Timing==FleetTiming.ReferenceAltitude || Timing==FleetTiming.Formation;
 
     internal sealed class Review
     {
@@ -30,7 +30,8 @@ internal sealed class FleetCommand
         internal int Count, Waiting;
         internal string Description, Error, Orbit;
         internal bool Crossing, Estimated, AwaitPass;
-        internal double Fuel, Cost;
+        internal double Fuel, Cost, SlotError;
+        internal bool InSlot;
         // The coast before this ignition may start on a different orbit after queued burns.
         internal double EarliestDelay, CoastPeriod;
         internal bool PreviewOnly, BelowMinimum, IsLeader;
@@ -151,7 +152,8 @@ internal sealed class FleetCommand
             if (existing.burnTime<time || timed && !relative && ManeuverBurnMath.GetBurnEndTime(existing)>start)
             { r.Error="Choose a start after the current queue"; return; }
             if (!Predict(new ManeuverNode { targetBody=b, burnTime=existing.burnTime,
-                duration=existing.duration,burnType=existing.burnType })) return;
+                duration=existing.duration,burnType=existing.burnType,
+                usesVectorDirection=existing.usesVectorDirection,vectorDirectionWorld=existing.vectorDirectionWorld })) return;
         }
         if (relative) start=Math.Max(time,start);
         double Duration(double amount)
@@ -161,7 +163,7 @@ internal sealed class FleetCommand
                 amount*mass/b.EffectiveThrustNewtons :
                 mass*(1-Math.Exp(-amount/exhaust))/b.FuelFlowKilogramsPerSecond;
         }
-        bool Add(double amount,BurnType direction,bool seconds=false)
+        bool Add(double amount,BurnType direction,bool seconds=false,Vector3 vector=default)
         {
             double duration=seconds ? amount : Duration(amount);
             bool belowMinimum=allowMinimumPreview && !IsTransfer &&
@@ -172,6 +174,7 @@ internal sealed class FleetCommand
             if (r.Count+r.Waiting+(r.Node==null ? 1 : 2)>ManeuverNodeManager.MaxManualNodes)
             { r.Error="Transfer needs two free burn slots"; return false; }
             var burn=new ManeuverNode { targetBody=b,burnTime=start,duration=duration,burnType=direction,
+                usesVectorDirection=vector!=default,vectorDirectionWorld=vector,
                 isFinalized=true,isPinned=true,trajectorySnapshot=new List<Vector3>() };
             double before=fuel;
             if (!Predict(burn)) return false;
@@ -199,6 +202,70 @@ internal sealed class FleetCommand
                 r.CoastPeriod=coast.orbitalPeriod;
         }
         double mu=PhysicsConstants.GDouble*central.TotalMassKilograms;
+        if (Timing==FleetTiming.Formation)
+        {
+            if (!FormationTransfer.Shared(ctx,Reference,b,out var group))
+            { r.Error="Choose a reference in this constellation or change the match mode."; return; }
+            if (Reference.isThrusting || ctx.ManeuverNodeManager.PlanUses(Reference) || ctx.Uplinks.WaitingBurns(Reference).Any())
+            { r.Error="Wait for the reference to finish its orders."; return; }
+            var transfer=new FormationTransfer(Reference,b,central,Epoch,group.Definition);
+            bool MeetsSlot(double3 position,double3 velocity,double at,out double3 dp,out double3 dv)
+            {
+                if (!transfer.Target(at,out var wanted,out var speed))
+                { dp=dv=default; return false; }
+                dp=wanted-position;
+                dv=speed-velocity;
+                r.SlotError=math.length(dp)*SimulationUnits.KilometersPerUnit;
+                return FormationTransfer.WithinSlot(r.SlotError*1000,math.length(dv)*SimulationUnits.MetersPerUnit);
+            }
+            if (MeetsSlot(p,v,time,out _,out _))
+            { r.InSlot=true; r.Error="Already in slot   /   No maneuver"; return; }
+            if (r.Count+r.Waiting+2>ManeuverNodeManager.MaxManualNodes)
+            { r.Error="Transfer needs two free burn slots"; return; }
+            var initial=(time,mass,fuel,previous);
+            bool VectorBurn(double center,double3 impulse)
+            {
+                double amount=math.length(impulse)*SimulationUnits.MetersPerUnit;
+                double duration=Duration(amount);
+                start=center-duration*.5;
+                if (!(start>=Math.Max(time,earliestStart)) || start+duration>Epoch+172800)
+                { r.Error="Insufficient time for these burns. Increase thrust or shorten delay."; return false; }
+                return Add(amount,BurnType.Prograde,false,math.normalize(impulse).ToVector3());
+            }
+            string issue=null;
+            foreach(var arc in transfer.Search(p,v,time,Math.Max(time,start),mass,fuel,PreferEarlier))
+            {
+                var first=arc.First;
+                var last=arc.Last;
+                for(int iteration=0;iteration<6;iteration++)
+                {
+                    (time,mass,fuel,previous)=initial;
+                    r.Node=r.Second=null;
+                    r.Cost=r.Fuel=0;
+                    r.Error=null;
+                    if (!VectorBurn(arc.Departure,first) ||
+                        !transfer.Clear(previous.predictedPostBurnPosition,previous.predictedPostBurnVelocity) ||
+                        !VectorBurn(arc.Arrival,last)) break;
+                    var end=previous;
+                    if (MeetsSlot(end.predictedPostBurnPosition,end.predictedPostBurnVelocity,time,out var dp,out var dv))
+                    {
+                        var elements=OrbitalCalculations.CalculateOrbitalParameters(central.TotalMassKilograms,
+                            central.state.position,end.predictedPostBurnPosition,end.predictedPostBurnVelocity);
+                        if (!elements.isValid || elements.perigeeRadius<=central.radius || elements.eccentricity>=1) break;
+                        r.Orbit=$"{(elements.perigeeRadius-central.radius)*SimulationUnits.KilometersPerUnit:N1} / {(elements.apogeeRadius-central.radius)*SimulationUnits.KilometersPerUnit:N1} km";
+                        r.Estimated=relative && !receiving;
+                        r.AwaitPass=r.Estimated && EstimatedReceipts!=null && !forecast;
+                        return;
+                    }
+                    if (!transfer.Refine(r.Node,end,dp,dv,ref first,ref last)) break;
+                }
+                issue??=r.Error;
+            }
+            r.Node=r.Second=null;
+            r.Error=issue ?? (transfer.FuelLimited ? "Insufficient remaining fuel for the available transfers." :
+                "No slot transfer found in 48 h. Try more thrust or another start.");
+            return;
+        }
         double targetA=0, targetFar=0;
         bool match=IsTransfer;
         bool exact=Timing==FleetTiming.Reference;
@@ -213,7 +280,7 @@ internal sealed class FleetCommand
             var normal=math.normalize(math.cross(p,v));
             var h=math.cross(rp,rv);
             if (exact && !(math.dot(normal,math.normalize(h))>0.9999996))
-            { r.Error="Different orbital plane or direction. Use Match reference altitude."; return; }
+            { r.Error="Different orbital plane or direction. Choose Heights only."; return; }
             var eccentricity=math.cross(rv,h)/mu-math.normalize(rp);
             double e=math.length(eccentricity);
             targetA=1/(2/math.length(rp)-math.lengthsq(rv)/mu);
@@ -357,10 +424,10 @@ internal sealed class FleetCommand
             var actualE=math.cross(node.predictedPostBurnVelocity,actualH)/mu-math.normalize(node.predictedPostBurnPosition);
             var refE=math.cross(Reference.state.velocity,refH)/mu-math.normalize(Reference.state.position);
             if (math.dot(math.normalize(actualH),math.normalize(refH))<.9999996)
-            { r.Error="Predicted plane drift exceeds 0.05 degrees. Use Match reference altitude."; return; }
+            { r.Error="Predicted plane drift exceeds 0.05 degrees. Choose Heights only."; return; }
             double miss=math.length(actualE-refE)*targetA*SimulationUnits.KilometersPerUnit;
             if (miss>1)
-            { r.Error=$"Ellipse alignment misses by {miss:N2} km. Use Match reference altitude."; return; }
+            { r.Error=$"Ellipse alignment misses by {miss:N2} km. Choose Heights only."; return; }
         }
         r.Estimated=relative && !receiving;
         r.AwaitPass=r.Estimated && EstimatedReceipts!=null && !forecast;

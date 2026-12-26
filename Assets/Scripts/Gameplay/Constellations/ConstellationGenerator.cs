@@ -81,8 +81,8 @@ public static class ConstellationGenerator
                 var spawn = new PlacementSpawnBuilder.SpawnData(
                     name,
                     definition.Mass,
-                    FrameUtils.EciToUnity(rEci, metersPerUnit),
-                    FrameUtils.VelEciToUnity(vEci, metersPerUnit),
+                    FrameUtils.EciToSimulation(rEci, metersPerUnit),
+                    FrameUtils.EciToSimulation(vEci, metersPerUnit),
                     definition.FuelMassKg
                 );
 

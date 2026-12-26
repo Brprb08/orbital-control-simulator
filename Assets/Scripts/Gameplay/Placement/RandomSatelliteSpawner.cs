@@ -225,14 +225,17 @@ public class RandomSatelliteSpawner : MonoBehaviour
                 if (positionEci.magnitude <= earthRadiusMeters * SimulationLimits.OrbitClearanceRadiusMultiplier)
                     continue;
 
-                var pos = FrameUtils.EciToUnity(positionEci, metersPerUnit);
-                var vel = FrameUtils.VelEciToUnity(velocityEci, metersPerUnit);
+                var pos = FrameUtils.EciToSimulation(positionEci, metersPerUnit);
+                var vel = FrameUtils.EciToSimulation(velocityEci, metersPerUnit);
 
                 string name = $"Rand Sat {satelliteSpawner.NextSatelliteIndex}";
                 if (name.Length > 15)
                     name = name.Substring(0, 15);
 
-                created = satelliteSpawner.SpawnSatellite(name, pos, mass, vel, trackAfterSpawn: false);
+                var spawn = new PlacementSpawnBuilder.SpawnData(name, mass, pos, vel);
+                if (!PlacementSafety.TryValidateGeneratedOrbit(spawn, mu, earthRadiusMeters, metersPerUnit, out _))
+                    continue;
+                created = satelliteSpawner.SpawnOrbit(spawn, trackAfterSpawn: false);
                 return created != null;
             }
             catch

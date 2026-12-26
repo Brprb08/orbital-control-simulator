@@ -13,7 +13,32 @@ public class OrbitPreviewUI : MonoBehaviour
 
     private int lastSecond = -1;
 
-    private void Awake() => Clear();
+    private RectTransform panel;
+
+    private void Awake()
+    {
+        if (previewHeading && previewHeading.transform.parent is RectTransform group)
+        {
+            // The preview has a separate origin from the editable rows below it.
+            panel = FlightPanelStyle.Background(group, "Orbit preview background");
+            FlightPanelStyle.Place(panel, -595, 421, 488, 236);
+            panel.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
+            void Row(TMP_Text label, float y)
+            {
+                if (!label) return;
+                FlightPanelStyle.Place(label, -595, y, 440, 30);
+                label.fontSize = 19;
+                label.raycastTarget = false;
+            }
+            Row(previewHeading, 510);
+            Row(previewPeriapsisLabel, 475);
+            Row(previewApoapsisLabel, 443);
+            Row(previewInclinationLabel, 411);
+            Row(previewPeriodLabel, 379);
+            Row(previewCountdown, 335);
+        }
+        Clear();
+    }
 
     public void Show(OrbitalParameters before, OrbitalParameters after, float radius, double? fuelLimitSeconds = null, bool queued = false)
     {
@@ -23,6 +48,7 @@ public class OrbitPreviewUI : MonoBehaviour
             return;
         }
 
+        if (panel) UIHelpers.SetActive(panel.gameObject, true);
         if (queued && previewCountdown)
         {
             previewCountdown.text = string.Empty;
@@ -93,6 +119,7 @@ public class OrbitPreviewUI : MonoBehaviour
 
     public void Clear()
     {
+        if (panel) UIHelpers.SetActive(panel.gameObject, false);
         lastSecond = -1;
         if (previewHeading != null) previewHeading.text = "";
         if (previewPeriapsisLabel != null) previewPeriapsisLabel.text = "";

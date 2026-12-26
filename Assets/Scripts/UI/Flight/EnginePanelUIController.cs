@@ -50,6 +50,7 @@ public sealed class EnginePanelUIController : IDisposable
 
     public void Initialize()
     {
+        FlightPanelStyle.Engine(refs);
         if (refs.enginePanelButton != null)
             refs.enginePanelButton.onClick.AddListener(Toggle);
         if (refs.enginePresetDropdown != null)
@@ -261,23 +262,25 @@ public sealed class EnginePanelUIController : IDisposable
         // Physics consumption intentionally emits no configuration-edit event.
         SetInput(refs.engineFuelMassInputField, body.FuelMassKilograms.ToString("G9", Numbers), force: false);
         if (refs.engineTargetText != null)
-            refs.engineTargetText.text = $"<b><color=#74DFFF>ENGINE</color></b><pos=122><noparse>{body.name}</noparse>";
+            refs.engineTargetText.text = $"<b><color=#6BDFF8>ENGINE</color></b><pos=130><noparse>{body.name}</noparse>";
 
         var node = maneuvers != null ? maneuvers.EditingNode : null;
         if (node?.targetBody != body) node = null;
         if (refs.engineReadoutText != null)
         {
             string available = body.UnlimitedPropellant ? "Unlimited" : Speed(body.AvailableDeltaVMetersPerSecond);
-            string spacing = node == null ? "30" : "22";
-            string readout = $"<line-height={spacing}><color=#74DFFF><b>PERFORMANCE</b></color>\n" +
-                Row("Total mass", $"{body.TotalMassKilograms:G7} kg", $"Thrust ({body.ThrustScale:0.##}x)", $"{body.EffectiveThrustNewtons:G6} N") +
-                Row("Acceleration", $"{body.FullThrustAccelerationMetersPerSecondSquared:G5} m/s\u00b2", "Delivered \u0394v", Speed(body.DeliveredDeltaVMetersPerSecond)) +
-                $"<color=#C2D6E3>Available \u0394v</color><pos=228>{available}";
+            int spacing = node == null ? 32 : 22;
+            string readout = $"<line-height={spacing}><color=#6BDFF8><b>PERFORMANCE</b></color>" +
+                Row("Total mass", $"{body.TotalMassKilograms:G7} kg") +
+                Row($"Thrust ({body.ThrustScale:0.##}x)", $"{body.EffectiveThrustNewtons:G6} N") +
+                Row("Acceleration", $"{body.FullThrustAccelerationMetersPerSecondSquared:G5} m/s\u00b2") +
+                Row("Delivered \u0394v", Speed(body.DeliveredDeltaVMetersPerSecond)) +
+                Row("Available \u0394v", available);
             if (node != null)
-                readout += "<line-height=29>\n<line-height=24><color=#FFD166><b>PLANNED BURN</b></color>\n" +
-                    Row("Burn \u0394v", Speed(node.predictedPropulsiveDeltaVMetersPerSecond),
-                        "Fuel use", $"{node.predictedFuelUsedKg:G5} kg");
-            refs.engineReadoutText.text = readout.TrimEnd();
+                readout += "<line-height=30>\n<line-height=22><color=#FFD166><b>PLANNED BURN</b></color>" +
+                    Row("Burn \u0394v", Speed(node.predictedPropulsiveDeltaVMetersPerSecond)) +
+                    Row("Fuel use", $"{node.predictedFuelUsedKg:G5} kg");
+            refs.engineReadoutText.text = readout;
         }
         if (refs.engineStatusText != null)
         {
@@ -288,8 +291,8 @@ public sealed class EnginePanelUIController : IDisposable
                 : !editable ? "Stop thrust and clear queued burns to edit."
                 : validationMessage.Length > 0 ? validationMessage
                 : warning.Length > 0 ? ""
-                : body.UnlimitedPropellant ? "Fuel adds mass but is never consumed."
-                : "Burns reduce fuel and mass. Available \u0394v is ideal.";
+                : body.UnlimitedPropellant ? "Fuel adds mass and stays constant during burns."
+                : "Burns consume fuel. Available \u0394v is an ideal estimate.";
             refs.engineStatusText.text = warning.Length > 0
                 ? $"<color=#FFD166>{warning}</color>\n{message}"
                 : validationMessage.Length > 0 ? $"<color=#FFD166>{message}</color>" : $"<color=#C2D6E3>{message}</color>";
@@ -298,6 +301,6 @@ public sealed class EnginePanelUIController : IDisposable
 
     private static string Speed(double value) => value.ToString("0.###", Numbers) + " m/s";
 
-    private static string Row(string left, string value, string right, string other) =>
-        $"<color=#C2D6E3>{left}<pos=228>{right}</color>\n{value}<pos=228>{other}\n";
+    private static string Row(string label, string value) =>
+        $"\n<color=#C2D6E3>{label}</color><pos=228>{value}";
 }

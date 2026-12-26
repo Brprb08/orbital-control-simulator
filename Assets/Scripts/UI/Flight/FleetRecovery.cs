@@ -42,7 +42,7 @@ internal sealed partial class GroundTrackMap
                     Enum.IsDefined(typeof(FleetTiming),operation.timing) && Enum.IsDefined(typeof(BurnType),operation.direction))
                 {
                     var timingMode=(FleetTiming)operation.timing;
-                    bool transfer=timingMode is FleetTiming.Reference or FleetTiming.ReferenceAltitude;
+                    bool transfer=timingMode is FleetTiming.Reference or FleetTiming.ReferenceAltitude or FleetTiming.Formation;
                     var leader=all.FirstOrDefault(e=>e.Body.ScenarioId==operation.reference);
                     if (!transfer || leader!=null)
                         options.Add(($"Review missed burns ({missed.Length})",()=>
@@ -51,7 +51,7 @@ internal sealed partial class GroundTrackMap
                             BeginCommands(new FleetCommand {
                                 Timing=timingMode, Direction=(BurnType)operation.direction,
                                 Lifetime=operation.lifetime, ByDuration=operation.byDuration,
-                                Reference=leader?.Body
+                                PreferEarlier=operation.preferEarlier, Reference=leader?.Body
                             },operation);
                         }));
                 }

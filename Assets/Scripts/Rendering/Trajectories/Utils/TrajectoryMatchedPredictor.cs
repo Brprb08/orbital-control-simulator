@@ -44,11 +44,14 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
 public readonly struct TrajectoryMatchedPredictionResult
 {
     public Vector3[] Points { get; }
+    // Optional nonuniform geometry. Never index these samples by the timed stride.
+    public Vector3[] DisplayPoints { get; }
     public float SampleDeltaTime { get; }
 
-    public TrajectoryMatchedPredictionResult(Vector3[] points, float sampleDeltaTime)
+    public TrajectoryMatchedPredictionResult(Vector3[] points, float sampleDeltaTime, Vector3[] displayPoints = null)
     {
         Points = points ?? Array.Empty<Vector3>();
+        DisplayPoints = displayPoints;
         SampleDeltaTime = Mathf.Max(0f, sampleDeltaTime);
     }
 }
@@ -673,6 +676,57 @@ public static class TrajectoryMatchedPredictor
         return true;
     }
 
+    // The worker integrates one coast with the flight solver. Timed samples stay
+    // uniform for consumers, while the line gets extra vertices on tight turns.
+    private static TrajectoryMatchedPredictionResult PredictLongCoast(
+        TrajectoryMatchedPredictionWorkItem work, int count, float interval, CancellationToken cancellation)
+    {
+        var timed = new Vector3[count];
+        var display = new List<Vector3>(count + 64) { work.StartPosition.ToVector3() };
+        double3 p = work.StartPosition, v = work.StartVelocity;
+        const double radius = PhysicsConstants.EarthRadiusUnits;
+        // Limit only the extra geometry. Long, multi-revolution requests still
+        // need a complete, evenly spaced time series after the first visible lap.
+        const int maxExtraVertices = 8192;
+        int extraVertices = 0;
+        for (int i = 0; i < count; i++)
+        {
+            double remaining = interval;
+            while (remaining > 0)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                // Bound angular travel near periapsis, even if the output stride
+                // spans hundreds of seconds. Refine further near the surface so
+                // the clipper never has to infer a low pass from a long chord.
+                double r = math.length(p);
+                double speed = Math.Max(math.length(v), Math.Sqrt(work.Mu / Math.Max(1, r)));
+                double dt = Math.Min(remaining, Math.Max(.1, .015 * r / Math.Max(1e-6, speed)));
+                if (r < radius + 2)
+                {
+                    double clearance = Wgs84.Height(p);
+                    dt = Math.Min(dt, Math.Max(.1, Math.Sqrt(Math.Max(0, clearance) * 1000)));
+                }
+                if (extraVertices >= maxExtraVertices)
+                    dt = remaining;
+                NativePhysics.CoastEarth(ref p, ref v, work.Mu, dt, work.Mass,
+                    work.DragCoefficient, work.CrossSectionArea, work.J2Scale);
+                remaining -= dt;
+                if (remaining > 0) extraVertices++;
+                bool finite = math.all(math.isfinite(p)) && math.all(math.isfinite(v));
+                if (finite) display.Add(p.ToVector3());
+                if (!finite || Wgs84.Inside(p))
+                {
+                    // Preserve the segment crossing the surface for clipping, but
+                    // never advertise a fractional impact step as a timed sample.
+                    Array.Resize(ref timed, i);
+                    return new TrajectoryMatchedPredictionResult(timed, interval, display.ToArray());
+                }
+            }
+            timed[i] = p.ToVector3();
+        }
+        return new TrajectoryMatchedPredictionResult(timed, interval, display.ToArray());
+    }
+
     public static TrajectoryMatchedPredictionResult Predict(TrajectoryMatchedPredictionWorkItem workItem,
         CancellationToken cancellation = default)
     {
@@ -683,6 +737,9 @@ public static class TrajectoryMatchedPredictor
         // Equal intervals keep the last timestamp accurate for non-divisible horizons.
         int outputCount = Mathf.Min(workItem.Steps, workItem.MaxOutputPoints);
         float chunkDt = (float)((double)workItem.Steps * workItem.DeltaTime / outputCount);
+        if (chunkDt > 20 || workItem.Steps * (double)workItem.DeltaTime > 20000 ||
+            (workItem.J2Scale != 0 && workItem.DragCoefficient == 0))
+            return PredictLongCoast(workItem, outputCount, chunkDt, cancellation);
         int fineSteps = Mathf.Max(1, Mathf.CeilToInt(chunkDt / MaxNativeStepDt));
         bool adaptive = workItem.DragCoefficient > 0 && workItem.CrossSectionArea > 0 && chunkDt <= 60f;
         double nextStep = 10;

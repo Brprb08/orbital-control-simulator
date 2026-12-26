@@ -75,7 +75,7 @@ public sealed class ScenarioData
         // Missing timing in legacy saves means a fixed ignition.
         public int timing;
         public double delay, amount, angle;
-        public bool byDuration;
+        public bool byDuration, preferEarlier;
         public string batch;
         internal bool Flexible => timing!=0 && timing!=(int)FleetTiming.Coordinated;
         public float thrust, isp, scale;

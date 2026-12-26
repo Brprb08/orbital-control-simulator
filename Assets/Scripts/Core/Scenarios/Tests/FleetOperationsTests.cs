@@ -700,6 +700,237 @@ public sealed class FleetOperationsTests
         }
     }
 
+    private ConstellationDefinition Formation(double axis=7100000,double ecc=0,double tilt=55)
+    {
+        var def=new ConstellationDefinition("Test",900,7000000,0,55,0,0,360,5,10,1,0,100);
+        var target=new ConstellationDefinition("Test",900,axis,ecc,tilt,23,0,360,5,10,1,0,100);
+        ctx.ConstellationRegistry=root.AddComponent<ConstellationRegistry>();
+        ctx.ConstellationRegistry.Initialize(ctx);
+        ctx.ConstellationRegistry.RegisterConstellation("fleet",def,craft);
+        double mu=PhysicsConstants.GDouble*ctx.BodyService.CentralBody.TotalMassKilograms*1e12;
+        var initial=ConstellationGenerator.Generate(def,mu,10000);
+        var moved=ConstellationGenerator.Generate(target,mu,10000);
+        for(int i=0;i<craft.Count;i++)
+        {
+            var b=craft[i];
+            Circular(b,700);
+            b.TryConfigurePropulsion(10000,350);
+            b.TrySetUnlimitedPropellant(true);
+            var s=(i==0 ? moved : initial)[i].Spawn;
+            b.state.position=s.Position.ToDouble3();
+            b.state.velocity=s.Velocity.ToDouble3();
+        }
+        return def;
+    }
+
+    [Test]
+    public void TransferPanelFollowsItsOwnOperationAndCollapses()
+    {
+        Formation();
+        var transfer=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0],Delay=60};
+        var journal=ctx.Uplinks.Journal;
+        var review=transfer.Preview(ctx,craft[1]);
+        Assert.AreEqual(1,journal.Submit(ctx,transfer,new[]{review}));
+        var unrelated=new FleetCommand {Delay=15,Amount=5};
+        Assert.AreEqual(1,journal.Submit(ctx,unrelated,new[]{unrelated.Preview(ctx,craft[2])}));
+        map.TickTransfer(true);
+        bool Shown(string text)=>root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(text));
+        Assert.IsTrue(Shown("Awaiting departure"));
+        Click("Hide");
+        Assert.IsFalse(Shown("View operation"));
+        Click("Show");
+        Click("View operation");
+        Assert.IsTrue(map.FleetOpen);
+        Assert.IsTrue(Shown("Restore slots"));
+        Assert.IsTrue(Shown("Back to fleet"));
+        Assert.IsFalse(Shown("View operation"));
+    }
+
+    [Test]
+    public void TransferProgressSeparatesPendingStoppedAndCoastingOrders()
+    {
+        Formation();
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0],Delay=60};
+        var reviews=craft.Skip(1).Take(4).Select(b=>cmd.Preview(ctx,b)).ToArray();
+        Assert.AreEqual(4,ctx.Uplinks.Journal.Submit(ctx,cmd,reviews));
+        var op=ctx.Uplinks.Journal.Records.Single();
+        var progress=new TransferProgress();
+        progress.Update(ctx,op);
+        Assert.AreEqual(4,progress.Departures);
+        Assert.AreEqual(reviews.Max(r=>r.Second.predictedBurnEndTime),progress.Remaining,.001);
+        op.results[0].state=FleetState.Interrupted;
+        op.results[1].state=FleetState.Canceled;
+        op.results[2].completed=1;
+        op.results[3].state=FleetState.Executing;
+        progress.Update(ctx,op);
+        Assert.AreEqual(1,progress.Uploads);
+        Assert.AreEqual(1,progress.Attention);
+        Assert.AreEqual(2,progress.Transferring);
+        Assert.AreEqual(0,progress.InPosition);
+        Assert.IsTrue(double.IsNaN(progress.Remaining));
+    }
+
+    [Test]
+    public void FormationMenuFliesTheWholeFleetToItsAssignedSlots()
+    {
+        var layout=Formation();
+        foreach(var b in craft)
+        {
+            b.radius=.0001f;
+            b.TrySetUnlimitedPropellant(false);
+        }
+        map.OpenFleet();
+        Click("Select matches");
+        Click("Choose command (50)");
+        Click("Match reference orbit");
+        Click("Prefer lower fuel use");
+        for(int i=0;i<60;i++) map.TickFleet();
+        Assert.IsTrue(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("98 burns")),string.Join(" / ",
+            root.GetComponentsInChildren<TMP_Text>().Select(t=>t.text).Where(t=>t.Contains("blocked") || t.Contains("fuel"))));
+        Click("Confirm for 49 ready spacecraft");
+        Click("Close   [F]");
+        Assert.AreEqual(0,craft[0].Onboard.Count);
+        Assert.IsTrue(ctx.Uplinks.Journal.Records.Single().preferEarlier);
+        var earth=ctx.BodyService.CentralBody;
+        double finish=craft.Skip(1).Max(b=>b.Onboard.Last().predictedBurnEndTime);
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        int until=(int)System.Math.Ceiling(finish)+1;
+        for(int i=0;i<until;i++) runner.Step(1);
+        double worst=0;
+        foreach(var b in craft.Skip(1))
+        {
+            Assert.AreEqual(0,b.Onboard.Count);
+            var transfer=new FormationTransfer(craft[0],b,earth,until,layout);
+            Assert.IsTrue(transfer.Target(until,out var p,out _));
+            worst=math.max(worst,math.distance(b.state.position,p)*SimulationUnits.KilometersPerUnit);
+        }
+        TestContext.WriteLine($"Final maximum slot error {worst} km at {until} s");
+        Assert.Less(worst,1);
+        var progress=new TransferProgress();
+        var op=ctx.Uplinks.Journal.Records.Single();
+        progress.Update(ctx,op);
+        Assert.IsTrue(progress.Finished);
+        Assert.AreEqual(49,progress.InPosition);
+        craft[1].state.position.x+=1;
+        craft[2].state.velocity.z+=.01;
+        progress.Update(ctx,op);
+        Assert.AreEqual(47,progress.InPosition);
+        Assert.AreEqual(2,progress.Attention);
+        Assert.IsTrue(op.results.All(row=>row.state==FleetState.Verified));
+    }
+
+    [Test]
+    public void FormationUsesTheInspectedMemberAsAnchorUnderJ2()
+    {
+        var def=Formation();
+        ctx.EnableJ2=true;
+        var leader=craft[25];
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=leader,Delay=30};
+        var b=craft[0];
+        var review=cmd.Preview(ctx,b);
+        Assert.IsNull(review.Error,review.Error);
+        Assert.IsTrue(cmd.Apply(ctx,review));
+        foreach(var other in craft.Where(x=>x!=b && x!=leader)) ctx.BodyService.Deregister(other);
+        b.radius=leader.radius=.0001f;
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        int until=(int)System.Math.Ceiling(review.Second.predictedBurnEndTime)+1;
+        for(int i=0;i<until;i++) runner.Step(1);
+        var target=new FormationTransfer(leader,b,ctx.BodyService.CentralBody,until,def);
+        Assert.IsTrue(target.Target(until,out var p,out _));
+        Assert.Less(math.distance(p,b.state.position),.1);
+    }
+
+    [Test]
+    public void FormationLeavesCorrectSlotsAlone()
+    {
+        Formation(7000000);
+        Circular(craft[0],700);
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0],Delay=60};
+        var b=craft[1];
+        Circular(b,700,math.PI/5);
+        var review=cmd.Preview(ctx,b);
+        Assert.IsTrue(review.InSlot);
+        Assert.IsFalse(cmd.Apply(ctx,review));
+        Assert.IsNull(b.NextCommand);
+    }
+
+    [Test]
+    public void FormationUploadReplansOnLateReceiptAfterReload()
+    {
+        Formation();
+        ctx.RequireUplink=true;
+        var b=craft[1];
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0]};
+        var review=cmd.Preview(ctx,b);
+        Assert.IsNull(review.Error,review.Error);
+        Assert.AreEqual(1,ctx.Uplinks.Journal.Submit(ctx,cmd,new[]{review}));
+        var saved=map.CaptureSettings(0);
+        Assert.IsTrue(GroundUplinks.Valid(saved.outbox.Single(),craft.Select(x=>x.ScenarioId).ToHashSet(),0));
+        map.LoadSettings(saved,craft.ToDictionary(x=>x.ScenarioId));
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(130);
+        Assert.IsNull(b.NextCommand);
+        AddSite();
+        ctx.Uplinks.Stations[0]=b.state.position.ToVector3().normalized;
+        runner.Step(7);
+        Assert.AreEqual(2,b.Onboard.Count);
+        Assert.IsTrue(b.NextCommand.usesVectorDirection);
+        Assert.Greater(b.NextCommand.burnTime,136);
+        Assert.AreNotEqual(review.Node.burnTime,b.NextCommand.burnTime);
+    }
+
+    [Test]
+    public void WalkerTransferAcrossAllPlanesKeepsReferenceAndRestoresSlots()
+    {
+        Formation();
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0],Delay=60};
+        Assert.IsTrue(cmd.Preview(ctx,craft[0]).IsLeader);
+        var expected=ConstellationGenerator.Generate(new ConstellationDefinition("Test",900,7100000,0,55,23,0,360,5,10,1,0,100),
+            PhysicsConstants.GDouble*ctx.BodyService.CentralBody.TotalMassKilograms*1e12,10000);
+        for(int i=1;i<craft.Count;i++)
+        {
+            var b=craft[i];
+            var review=cmd.Preview(ctx,b);
+            Assert.IsNull(review.Error,$"{i} {review.Error}");
+            Assert.IsTrue(review.Node.usesVectorDirection && review.Second.usesVectorDirection);
+            Assert.GreaterOrEqual(review.Node.burnTime,60);
+            var end=review.Second;
+            double mu=PhysicsConstants.GDouble*ctx.BodyService.CentralBody.TotalMassKilograms;
+            Assert.IsTrue(KeplerPropagator.TryPropagateUniversal(expected[i].Spawn.Position.ToDouble3(),
+                expected[i].Spawn.Velocity.ToDouble3(),mu,end.predictedBurnEndTime,out var p,out var v));
+            Assert.Less(math.distance(p,end.predictedPostBurnPosition),.08);
+            Assert.Less(math.distance(v,end.predictedPostBurnVelocity),.00008);
+        }
+    }
+
+    [TestCase(7100000,0,55)]
+    [TestCase(8000000,.08,56)]
+    [TestCase(7000000,0,55)]
+    public void FlyFormationTransferAndRestoreVectorOrders(double axis,double ecc,double tilt)
+    {
+        var def=Formation(axis,ecc,tilt);
+        var b=craft[13];
+        var cmd=new FleetCommand {Timing=FleetTiming.Formation,Reference=craft[0],Delay=60};
+        var review=cmd.Preview(ctx,b);
+        Assert.IsNull(review.Error,review.Error);
+        Assert.IsTrue(cmd.Apply(ctx,review));
+        var saved=b.CaptureOnboard();
+        Assert.IsNotNull(saved[0].vector);
+        b.Onboard.Clear();
+        b.LoadOnboard(new ScenarioData.Craft { orders=saved });
+        Assert.IsTrue(b.NextCommand.usesVectorDirection);
+        foreach(var other in craft.Where(x=>x!=b && x!=craft[0])) ctx.BodyService.Deregister(other);
+        b.radius=craft[0].radius=.0001f;
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        int until=(int)System.Math.Ceiling(review.Second.predictedBurnEndTime)+1;
+        for(int i=0;i<until;i++) runner.Step(1);
+        Assert.AreEqual(0,b.Onboard.Count);
+        var target=new FormationTransfer(craft[0],b,ctx.BodyService.CentralBody,until,def);
+        Assert.IsTrue(target.Target(until,out var p,out var v));
+        Assert.Less(math.distance(p,b.state.position),.1);
+        Assert.Less(math.distance(v,b.state.velocity),.0001);
+    }
+
     [Test]
     public void ReferenceTransferSchedulesBothBurnsAndLeavesLeaderAlone()
     {
@@ -788,7 +1019,7 @@ public sealed class FleetOperationsTests
         map.OpenFleet();
         Click("Select matches");
         Click("Choose command (50)");
-        Click("Match reference altitude");
+        Click("Match reference orbit");
         for(int i=0;i<60;i++) map.TickFleet();
         Assert.IsTrue(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("0 blocked") && t.text.Contains("1 reference")));
         Click("Confirm for 49 ready spacecraft");
@@ -843,6 +1074,67 @@ public sealed class FleetOperationsTests
         Assert.AreEqual(second.Node.predictedPostBurnFuelKg,b.FuelMassKilograms,1e-5);
         Assert.IsFalse(a.isThrusting || b.isThrusting);
         Assert.IsTrue(math.abs(b.state.velocity.y)>.0001);
+    }
+
+    [Test]
+    public void StaggeredAntiNormalBurnsAt500xMatchEachAscendingNodePreview()
+    {
+        var def=new ConstellationDefinition("Test",900,7000000,0,52,0,0,360,5,10,1,0,100);
+        double mu=PhysicsConstants.GDouble*ctx.BodyService.CentralBody.TotalMassKilograms;
+        var initial=ConstellationGenerator.Generate(def,mu*1e12,10000);
+        var command=new FleetCommand {Timing=FleetTiming.Ascending,Direction=BurnType.AntiNormal,
+            Delay=60,ByDuration=true,Amount=10.123};
+        var nodes=new List<ManeuverNode>();
+        for (int i=0;i<craft.Count;i++)
+        {
+            var b=craft[i];
+            b.radius=.0001f;
+            b.dragCoefficient=0;
+            Assert.IsTrue(b.TrySetMassesKilograms(900,100));
+            Assert.IsTrue(b.TryConfigurePropulsion(10000,350));
+            Assert.IsTrue(b.TrySetUnlimitedPropellant(false));
+            b.state.position=initial[i].Spawn.Position.ToDouble3();
+            b.state.velocity=initial[i].Spawn.Velocity.ToDouble3();
+            var review=command.Preview(ctx,b);
+            Assert.IsNull(review.Error,review.Error);
+            Assert.IsTrue(command.Apply(ctx,review));
+            nodes.Add(review.Node);
+        }
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        for (int i=0;i<600;i++) runner.Step(500*BodyRuntimeCoordinator.BaseSimulationStep);
+        foreach (var node in nodes)
+        {
+            var b=node.targetBody;
+            Assert.IsNull(b.NextCommand,b.name);
+            Assert.AreEqual(node.predictedPostBurnFuelKg,b.FuelMassKilograms,1e-6,b.name);
+            Assert.AreEqual(node.predictedPropulsiveDeltaVMetersPerSecond,b.DeliveredDeltaVMetersPerSecond,1e-4,b.name);
+            var coast=new CoastPath(node.predictedPostBurnPosition,node.predictedPostBurnVelocity,b);
+            Assert.IsTrue(coast.At(mu,6000-node.predictedBurnEndTime,out var p,out var v));
+            Assert.Less(math.distance(p,b.state.position)*SimulationUnits.MetersPerUnit,.1,b.name);
+            Assert.Less(math.distance(v,b.state.velocity)*SimulationUnits.MetersPerUnit,.0001,b.name);
+        }
+    }
+
+    [Test]
+    public void CoastingPairStillCollidesDuringAnotherSpacecraftsOnboardBurn()
+    {
+        foreach (var other in craft.Skip(3)) ctx.BodyService.Deregister(other);
+        Circular(craft[0],700);
+        Schedule(craft[0],.1,5,BurnType.AntiNormal);
+        for (int i=1;i<=2;i++)
+        {
+            var b=craft[i];
+            Circular(b,800);
+            b.radius=.001f;
+            b.state.position.z=i==1 ? -1 : 1;
+            b.state.velocity.z=i==1 ? .75 : -.75;
+        }
+        int impacts=0;
+        ctx.BodyRuntimeCoordinator.SatellitesCollided+=(a,b,position)=>impacts++;
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(10);
+        Assert.AreEqual(1,impacts);
+        Assert.Greater(craft[0].DeliveredDeltaVMetersPerSecond,0);
     }
 
     [Test]

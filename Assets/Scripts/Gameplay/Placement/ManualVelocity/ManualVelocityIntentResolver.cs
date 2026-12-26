@@ -68,7 +68,7 @@ public static class ManualVelocityIntentResolver
         }
 
         // Circular speed follows v^2 = GM/r, using simulation distance units.
-        double mu = PhysicsConstants.G * centralBody.TotalMassKilograms;
+        double mu = PhysicsConstants.GDouble * centralBody.TotalMassKilograms;
         float circularSpeed = Mathf.Sqrt((float)(mu / radius));
         if (!float.IsFinite(circularSpeed) || circularSpeed <= 0f)
         {

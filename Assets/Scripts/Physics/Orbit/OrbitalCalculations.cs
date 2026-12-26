@@ -30,7 +30,7 @@ public static class OrbitalCalculations
     {
         var result = new OrbitalParameters(false);
 
-        double mu = PhysicsConstants.G * centralMass;
+        double mu = PhysicsConstants.GDouble * centralMass;
         if (!(mu > 0.0))
             return result;
 
@@ -432,7 +432,7 @@ public static class OrbitalCalculations
         if (body == null || svc?.CentralBody == null)
             return dbg;
 
-        double mu = PhysicsConstants.G * svc.CentralBody.TotalMassKilograms;
+        double mu = PhysicsConstants.GDouble * svc.CentralBody.TotalMassKilograms;
         if (!(mu > 0.0))
             return dbg;
 

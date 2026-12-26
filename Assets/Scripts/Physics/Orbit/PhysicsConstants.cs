@@ -11,6 +11,12 @@ public static class PhysicsConstants
     public const double GDouble = 6.67430e-23;
     public const float G = (float)GDouble;
     public const double EarthMuMeters = 3.986004418e14;
+    // Flight uses the registered body's actual mass, including in custom scenes.
+    public static double MuMeters(NBody central)
+    {
+        const double unit = SimulationUnits.MetersPerUnit;
+        return GDouble * central.TotalMassKilograms * unit * unit * unit;
+    }
     // Unnormalized degree-two zonal coefficient. The equatorial radius is in world units.
     public const double EarthJ2 = 1.08262668e-3;
     public const double EarthJ2Scale = 1.5 * EarthJ2 * EarthRadiusUnits * EarthRadiusUnits;

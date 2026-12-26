@@ -91,7 +91,25 @@ A delta-v order lets the sim calculate a different duration for each spacecraft.
 
 A simultaneous prograde burn on evenly spaced satellites raises the far side of each orbit in a different direction. To line up the burns within a plane, choose **Orbital position** and enter an angle measured along the orbit from its ascending node. Each satellite waits for its own crossing. **Next apogee** and **Next perigee** also lock the ignition slider. A circular orbit has no unique apogee or perigee.
 
-For a transfer, inspect the reference satellite and select the followers. **Match reference altitude** targets the reference perigee and apogee while preserving each follower’s plane. **Match reference orbit** also requires compatible planes and apsidal directions. Neither command restores the original spacing between satellites.
+### Match a reference orbit
+
+Let the satellite on the desired orbit finish its burns. Select a plane or the whole constellation, then click the name of that satellite to inspect it. Open **Choose command → Match reference orbit**. The reference stays on its current path even if it’s checked.
+
+**Restore slots** is the default for members of the same constellation. Each satellite gets two burns. The first puts it on a transfer orbit where it can gain or lose ground. The second matches the speed and direction of its assigned slot. A satellite already in place can skip both burns.
+
+The reference sets the size, shape and tilt of the new orbits. The original layout sets the angle between planes and the spacing of satellites within and across them. In an oval orbit, spacing is measured in travel time. Satellites spread out near the low point where they fly faster.
+
+The planner searches up to 48 hours ahead. **Prefer lower fuel use** allows longer coasts. Click it to favor an earlier arrival. Check the ready count before confirming. Only ready satellites receive orders. **View nodes** steps through both burns for each satellite.
+
+In Ground control, each satellite waits for its own upload. It recalculates the transfer on receipt, so the actual arrival can change. Keep the reference coasting until everyone arrives. The planner targets spacing at arrival. It does not check for collisions along the way or correct later drift.
+
+For other transfers, open **Match** in the review. **Heights only** matches the high and low points in each satellite’s current plane. **Same path** also requires a compatible plane and an aligned ellipse. Both leave the final spacing open.
+
+### Follow a transfer in Earth Cam
+
+The transfer panel opens automatically for **Restore slots**. Satellites stay under **Transferring** during the coast between burns. Once all uploads arrive, the countdown shows simulated time until the last scheduled burn ends. **Hide** leaves a compact progress bar.
+
+**In position** means both burns were verified and the satellite is currently within 100 m of its assigned position with less than 0.05 m/s of velocity error. **View operation** opens the corresponding Activity grid. Select a satellite there to check its current error or find out why it stopped.
 
 ### Send commands through ground stations
 

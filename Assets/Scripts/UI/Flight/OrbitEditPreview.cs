@@ -76,7 +76,7 @@ internal sealed partial class GroundTrackMap
             }
         }
         var proposed = edit.Draft[p.Selected].Spawn;
-        Trace(p.Track, proposed.Position.ToDouble3(), proposed.Velocity.ToDouble3());
+        Trace(p.Track, proposed.ExactPosition, proposed.ExactVelocity);
         p.OriginalTrack.Clear();
         if (compare && changed) Trace(p.OriginalTrack, edit.Target.state.position - edit.Earth.state.position,
             edit.Target.state.velocity - edit.Earth.state.velocity);

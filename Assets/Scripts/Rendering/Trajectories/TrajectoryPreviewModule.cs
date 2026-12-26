@@ -224,7 +224,7 @@ public sealed class TrajectoryPreviewModule
         }
 
         // μ = G * M
-        float mu = (float)(PhysicsConstants.G * cb.TotalMassKilograms);
+        float mu = (float)(PhysicsConstants.GDouble * cb.TotalMassKilograms);
 
         // Specific orbital energy ε = v^2/2 - μ / r
         float energy = 0.5f * v * v - mu / r;

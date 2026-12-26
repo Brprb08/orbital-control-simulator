@@ -29,77 +29,45 @@ public partial class ManeuverNodeUIController
         private Button precision;
         private TMP_Text precisionLabel;
 
-        // Keep the inspector's row positions. In the compact flight panel, give each
-        // step button its own target instead of layering tiny arrows over the input.
-        public void LayoutRow(TMP_Text caption, float span, float smallStep)
+        public void LayoutRow(TMP_Text caption, float x, float y, float span, float smallStep, string hint = "Seconds")
         {
             if (!slider || !input || !decreaseButton || !increaseButton || !caption || precision) return;
-            var track=(RectTransform)slider.transform;
-            var field=(RectTransform)input.transform;
-            if (track.parent!=field.parent || track.rect.width<400) return;
-            fineSpan=span;
-            fineStep=smallStep;
-            float x=track.anchoredPosition.x, y=field.anchoredPosition.y;
-            var ink=new Color32(211,231,245,255);
-            void Place(RectTransform rect,float offset,float width)
-            {
-                rect.anchoredPosition=new Vector2(x+offset,y);
-                rect.sizeDelta=new Vector2(width,40);
-            }
-            Place(caption.rectTransform,-144,124);
-            caption.alignment=TextAlignmentOptions.MidlineLeft;
-            caption.color=ink;
-            caption.enableAutoSizing=true;
-            caption.fontSizeMax=19;
-            caption.fontSizeMin=15;
-            Place(field,10,100);
-            field.localScale=Vector3.one;
-            input.colors=ColorBlock.defaultColorBlock;
-            if (input.image) { input.image.sprite=null; input.image.color=new Color32(20,60,82,255); }
-            if (input.textViewport)
-            {
-                input.textViewport.sizeDelta=new Vector2(-8,-4);
-                input.textViewport.anchoredPosition=Vector2.zero;
-            }
-            if (input.textComponent)
-            {
-                input.textComponent.alignment=TextAlignmentOptions.Center;
-                input.textComponent.color=ink;
-                input.textComponent.fontSize=18;
-            }
-            if (slider.handleRect && slider.handleRect.TryGetComponent<Image>(out var grip))
-            {
-                slider.colors=ColorBlock.defaultColorBlock;
-                grip.sprite=null;
-                grip.color=new Color32(93,217,244,255);
-                slider.handleRect.sizeDelta=new Vector2(14,6);
-            }
-            if (slider.fillRect && slider.fillRect.TryGetComponent<Image>(out var fill))
-                fill.color=new Color32(42,139,168,255);
-            if (track.Find("Background") is RectTransform bg && bg.TryGetComponent<Image>(out var rail))
-                rail.color=new Color32(29,71,93,255);
+            var track = (RectTransform)slider.transform;
+            var field = (RectTransform)input.transform;
+            if (track.parent != field.parent || track.rect.width < 400) return;
+            fineSpan = span;
+            fineStep = smallStep;
+            FlightPanelStyle.Place(caption, x - 158, y, 124, 40);
+            caption.alignment = TextAlignmentOptions.MidlineLeft;
+            caption.color = FlightPanelStyle.Ink;
+            caption.enableAutoSizing = true;
+            caption.fontSizeMax = 18;
+            caption.fontSizeMin = 15;
+            FlightPanelStyle.Place(field, x + 12, y, 108, 40);
+            field.localScale = Vector3.one;
+            FlightPanelStyle.NumberField(input, caption.font, hint);
+            FlightPanelStyle.Place(track, x, y - 36, 440, 20);
+            FlightPanelStyle.StyleSlider(slider);
 
-            void StepButton(Button button,float offset,string symbol)
+            void StepButton(Button button, float offset, string symbol)
             {
-                Place((RectTransform)button.transform,offset,40);
-                if (button.image) { button.image.sprite=null; button.image.color=new Color32(26,65,88,255); }
+                FlightPanelStyle.StyleButton(button, x + offset, y, 40);
                 if (button.GetComponentInChildren<TMP_Text>(true) is TMP_Text text)
                 {
-                    text.rectTransform.anchoredPosition=Vector2.zero;
-                    text.rectTransform.localRotation=Quaternion.identity;
-                    text.font=caption.font;
-                    text.alignment=TextAlignmentOptions.Center;
-                    text.color=ink;
-                    text.enableAutoSizing=false;
-                    text.fontSize=22;
-                    text.text=symbol;
+                    text.rectTransform.anchoredPosition = Vector2.zero;
+                    text.rectTransform.localRotation = Quaternion.identity;
+                    text.font = caption.font;
+                    text.alignment = TextAlignmentOptions.Center;
+                    text.enableAutoSizing = false;
+                    text.fontSize = 22;
+                    text.text = symbol;
                 }
             }
-            StepButton(decreaseButton,-68,"-");
-            StepButton(increaseButton,88,"+");
+            StepButton(decreaseButton, -70, "-");
+            StepButton(increaseButton, 94, "+");
             var toggle=new GameObject(slider.name+" precision",typeof(RectTransform),typeof(Image),typeof(Button));
             toggle.transform.SetParent(field.parent,false);
-            Place((RectTransform)toggle.transform,161,90);
+            FlightPanelStyle.Place(toggle.transform, x + 171, y, 98, 40);
             precision=toggle.GetComponent<Button>();
             precision.targetGraphic=toggle.GetComponent<Image>();
             precision.navigation=new Navigation {mode=Navigation.Mode.None};
@@ -107,8 +75,8 @@ public partial class ManeuverNodeUIController
             precisionLabel.transform.SetParent(toggle.transform,false);
             precisionLabel.rectTransform.sizeDelta=new Vector2(88,38);
             precisionLabel.font=caption.font;
-            precisionLabel.fontSize=16;
-            precisionLabel.color=ink;
+            precisionLabel.fontSize=17;
+            precisionLabel.color=FlightPanelStyle.Ink;
             precisionLabel.alignment=TextAlignmentOptions.Center;
             precisionLabel.raycastTarget=false;
             precision.onClick.AddListener(()=>{ fine=!fine; SetWindow(value); });
@@ -127,7 +95,7 @@ public partial class ManeuverNodeUIController
             slider.SetValueWithoutNotify(center);
             suppressSync=false;
             if (!precision) return;
-            precision.image.color=fine ? new Color32(10,107,132,255) : new Color32(26,65,88,255);
+            precision.image.color = fine ? FlightPanelStyle.Primary : FlightPanelStyle.Secondary;
             precisionLabel.text=fine ? "Full range" : "Fine";
         }
 

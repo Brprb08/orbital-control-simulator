@@ -88,7 +88,7 @@ public sealed class GlobeComms : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (map == null || map.IsOpen || map.HideCurrentOrbit) return;
+        if (map == null || map.IsOpen || map.FleetOpen || map.HideCurrentOrbit) return;
         var earth = ctx.BodyService.CentralBody;
         if (!view) view = Camera.main;
         if (!earth || !view) return;

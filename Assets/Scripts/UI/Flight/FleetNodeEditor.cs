@@ -284,7 +284,7 @@ internal sealed partial class GroundTrackMap
                 return;
             }
 
-            nodeInfo.text=$"{body.name}    /    {burn.burnType.ToDisplayName()}";
+            nodeInfo.text=$"{body.name}    /    {(burn.usesVectorDirection ? "Transfer vector" : burn.burnType.ToDisplayName())}";
             if (nodeDraft.Timing==FleetTiming.AfterReceipt) nodeInfo.text+=$"    ~+{ignition:0.##} s";
             engineInfo.text=$"Engine    {body.EffectiveThrustNewtons:N1} N    /    {body.ThrustScale:G4}x";
             Metric(0,"Delta-v",$"{burn.predictedPropulsiveDeltaVMetersPerSecond:N3} m/s");

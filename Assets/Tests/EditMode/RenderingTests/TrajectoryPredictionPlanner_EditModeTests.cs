@@ -6,6 +6,52 @@ public class TrajectoryPredictionPlanner_EditModeTests
 {
     private SimTestRig rig;
 
+    [Test]
+    public void LongInboundPass_refines_the_line_without_changing_timed_samples()
+    {
+        rig = SimTestBootstrap.CreateBasic(0);
+        rig.Earth.radius = 637.8137f;
+        // 200 km perigee altitude, 399,900 km apogee radius, inbound at 310 degrees.
+        var work = new TrajectoryMatchedPredictionWorkItem(
+            new double3(512.9421264767049, -178.72700495850307, -584.5896921623478),
+            new double3(.42510799734599863, .2612883845324254, .8546357967273746),
+            1000, 2.2f, 4e-8f, 398.600408824, 100000, 11.398083f, 2200, PhysicsConstants.EarthJ2Scale);
+        var result = TrajectoryMatchedPredictor.Predict(work);
+        var earth = new TrajectoryCentralBodyCache(rig.Earth);
+        Assert.AreEqual(2200, result.Points.Length);
+        Assert.AreEqual(work.Steps * (double)work.DeltaTime, result.SampleDeltaTime * 2200d, .1);
+        Assert.Less(earth.ClipTrajectorySphere(result.Points).Length, result.Points.Length);
+        Assert.Greater(result.DisplayPoints.Length, result.Points.Length);
+        Assert.AreSame(result.DisplayPoints, earth.ClipTrajectorySphere(result.DisplayPoints));
+    }
+
+    [Test]
+    public void LongCoast_keeps_real_impact_segment_out_of_timed_samples()
+    {
+        rig = SimTestBootstrap.CreateBasic(0);
+        rig.Earth.radius = 637.8137f;
+        var earth = new TrajectoryCentralBodyCache(rig.Earth);
+        var result = TrajectoryMatchedPredictor.Predict(new TrajectoryMatchedPredictionWorkItem(
+            new double3(660, 0, 0), new double3(-.1, 0, 0), 1000, 0, 0, 398.600408824, 4, 500, 4));
+        Assert.IsEmpty(result.Points);
+        var line = earth.ClipTrajectorySphere(result.DisplayPoints);
+        Assert.Greater(line.Length, 1);
+        Assert.AreEqual(earth.RadiusWorld, line[line.Length - 1].magnitude, .001);
+    }
+
+    [Test]
+    public void GeneratedOrbit_checks_actual_velocity_near_map_boundary()
+    {
+        const double ra = 399999, rp = 6600, mu = 398.600408824e12;
+        var layout = new ConstellationDefinition("Boundary", 600, (ra + rp) * 500, (ra - rp) / (ra + rp),
+            90, 0, 117, 360, 1, 1, 0, 0, 400);
+        var initial = ConstellationGenerator.Generate(layout, mu, 10000)[0].Spawn;
+        Assert.IsTrue(PlacementSafety.TryValidateGeneratedOrbit(initial, mu, 6378137, 10000, out string error), error);
+        var overshoot = new PlacementSpawnBuilder.SpawnData("Overshoot", 600,
+            initial.ExactPosition, initial.ExactVelocity * 1.00001);
+        Assert.IsFalse(PlacementSafety.TryValidateGeneratedOrbit(overshoot, mu, 6378137, 10000, out _));
+    }
+
     [TearDown]
     public void TearDown()
     {
@@ -14,7 +60,7 @@ public class TrajectoryPredictionPlanner_EditModeTests
     }
 
     [Test]
-    public void TryBuildFinalPassRequest_uses_gpu_backend_for_long_drag_relevant_transfer_orbit()
+    public void TryBuildFinalPassRequest_preserves_drag_and_full_horizon_for_long_transfer_orbit()
     {
         rig = SimTestBootstrap.CreateBasic(0);
 
@@ -36,7 +82,8 @@ public class TrajectoryPredictionPlanner_EditModeTests
         );
 
         Assert.IsTrue(built);
-        Assert.AreEqual(TrajectoryPredictionBackend.GpuGravity, request.Backend);
+        Assert.AreEqual(TrajectoryPredictionBackend.NativeMatched, request.Backend);
+        Assert.Greater(request.Steps * request.DeltaTime, 37000f);
     }
 
     [Test]

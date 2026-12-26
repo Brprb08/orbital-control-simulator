@@ -877,7 +877,6 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
-        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
         StartPrediction(body, continuous ? PrepareContinuousRequest(request) : PrepareRealtimeRequest(request));
     }
 
@@ -896,7 +895,6 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
-        request = dragRefreshPolicy.ResolveRequest(body, trackedBody, request);
         if (request.Backend == TrajectoryPredictionBackend.NativeMatched)
         {
             predictionState.ScheduleNextHighQualityPass(Time.unscaledTime, continuousHighQualityInterval);
@@ -913,8 +911,9 @@ public class TrajectoryRenderer : MonoBehaviour
         {
             forceFastSwitchPreview = false;
 
+            // Reduce the display budget on a switch without dropping drag or J2.
             if (request.Backend == TrajectoryPredictionBackend.NativeMatched)
-                request = request.WithBackend(TrajectoryPredictionBackend.GpuGravity);
+                return request.WithMaxOutputPoints(Mathf.Max(128, continuousCoarseMaxOutputPoints));
         }
 
         if (request.Backend != TrajectoryPredictionBackend.NativeMatched)
@@ -999,7 +998,7 @@ public class TrajectoryRenderer : MonoBehaviour
         NBody body,
         Vector3[] resultArray,
         TrajectoryPredictionRequest request,
-        float sampleDeltaTime)
+        float sampleDeltaTime, Vector3[] displayPoints)
     {
         if (trackedBody != body)
             return;
@@ -1013,9 +1012,9 @@ public class TrajectoryRenderer : MonoBehaviour
             (request.Backend == TrajectoryPredictionBackend.NativeMatched ? sampleDeltaTime : 0f);
         latestPredictionDeltaTime = sampleDeltaTime;
 
-        Vector3[] rawPoints = resultArray ?? Array.Empty<Vector3>();
+        Vector3[] rawPoints = displayPoints ?? resultArray ?? Array.Empty<Vector3>();
         // Native samples start after step one. Include the launch state for display only.
-        if (body.J2Scale != 0 && request.Backend == TrajectoryPredictionBackend.NativeMatched && rawPoints.Length > 0)
+        if (displayPoints == null && request.Backend == TrajectoryPredictionBackend.NativeMatched && rawPoints.Length > 0)
         {
             var display = new Vector3[rawPoints.Length + 1];
             display[0] = predictionOrigin;
@@ -1118,7 +1117,8 @@ public class TrajectoryRenderer : MonoBehaviour
 
         if (clipToSingleOrbit && centralBodyCache != null)
             points = centralBodyCache.ClipToSingleOrbit(points, fullTurnEpsilon,
-                closeLoop: trackedBody == null || trackedBody.J2Scale == 0);
+                closeLoop: trackedBody == null ||
+                    (trackedBody.J2Scale == 0 && !dragRefreshPolicy.DragRefreshOrbitActive));
 
         return points;
     }
@@ -1291,7 +1291,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (!predictionRunner.TryTakeCompletedResult(out TrajectoryPredictionResult result))
             return;
 
-        ApplyPredictionResult(result.Body, result.Points, result.Request, result.SampleDeltaTime);
+        ApplyPredictionResult(result.Body, result.Points, result.Request, result.SampleDeltaTime, result.DisplayPoints);
     }
 
     private void ReplaceLatestPrediction(Vector3[] resultArray)

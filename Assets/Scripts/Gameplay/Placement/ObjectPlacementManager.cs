@@ -51,7 +51,8 @@ public class ObjectPlacementManager : MonoBehaviour
     // Public for RandomSatelliteSpawner
     internal SatelliteSpawner OrbitSpawner => _satelliteSpawner;
     internal int ConstellationLimit => _maxConstellationSatellites;
-    public double Mu => _mu;
+    public double Mu => _ctx?.BodyService?.CentralBody is NBody earth && earth
+        ? PhysicsConstants.MuMeters(earth) : _mu;
     public double EarthRadiusMeters => _earthRadiusMeters;
     public double MetersPerUnit => _metersPerUnit;
 
@@ -82,7 +83,7 @@ public class ObjectPlacementManager : MonoBehaviour
             _mainCamera,
             _satelliteSpawner,
             _metersPerUnit,
-            _mu,
+            Mu,
             _earthRadiusMeters
         );
         _fields.BindTutorialHooks();
@@ -182,10 +183,6 @@ public class ObjectPlacementManager : MonoBehaviour
             foreach (var item in imports)
             {
                 var body = Spawn(item.Spawn, trackAfterSpawn: false);
-                // Preserve SGP4 precision through Start, as for restored scenarios.
-                body.state.position = item.Position;
-                body.state.velocity = item.Velocity;
-                body.RestoredState = true;
                 if (!first) first = body;
                 if (Math.Abs((item.WhenUtc - item.EpochUtc).TotalDays) > 14) stale++;
             }
@@ -280,8 +277,7 @@ public class ObjectPlacementManager : MonoBehaviour
 
     private NBody Spawn(PlacementSpawnBuilder.SpawnData spawn, bool trackAfterSpawn)
     {
-        return _satelliteSpawner.SpawnSatellite(spawn.Name, spawn.Position, spawn.Mass,
-            spawn.Velocity, trackAfterSpawn, fuelMassKg: spawn.FuelMassKg);
+        return _satelliteSpawner.SpawnOrbit(spawn, trackAfterSpawn);
     }
 
     private void SpawnTracked(PlacementSpawnBuilder.SpawnData spawn, string feedback)

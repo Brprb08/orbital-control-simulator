@@ -171,6 +171,9 @@ public partial class UIRoot
         lines.SetLineVisibility(LineVisibilityController.LineType.Prediction,state.trajectory);
         lines.SetLineVisibility(LineVisibilityController.LineType.Origin,state.origin);
         lines.SetLineVisibility(LineVisibilityController.LineType.ApogeePerigee,state.apsides);
+        if (refs.trajectory.toggleOptionsPanel)
+            foreach (var toggle in refs.trajectory.toggleOptionsPanel.GetComponentsInChildren<ToggleButton>(true))
+                toggle.RefreshVisibility();
         if (vectorOverlayController && state.vectors!=vectorOverlayController.showVectors) vectorUI.Toggle();
         RefreshAll();
     }

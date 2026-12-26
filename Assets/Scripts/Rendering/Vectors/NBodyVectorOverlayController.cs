@@ -1,28 +1,21 @@
 using UnityEngine;
 
-/// <summary>
-/// Draws orbit-related vectors (velocity, radial, normal) for the currently tracked NBody
-/// and optional world-space labels. Lives once in the scene (e.g., on a RenderManager) and
-/// follows whatever body the camera is tracking.
-/// </summary>
+/// <summary>Projects the tracked body's orbital frame after camera movement and interpolation.</summary>
 [DefaultExecutionOrder(100)]
 public class NBodyVectorOverlayController : MonoBehaviour
 {
+    private const float PixelsPerLengthUnit = 83f;
+    private const float MaxWorldLength = 50f;
     private const float EPS = 1e-8f;
     private const float H_MIN = 1e-5f;
-
-    [Header("Core References")]
     private CameraController _cameraController;
-    private CameraMovement _cameraMovement;
     private BodyService _bodyService;
     private Camera _mainCamera;
-
-    [Header("Vector Lines")]
-    [SerializeField] private ProceduralLineRenderer velocityLine;
-    [SerializeField] private ProceduralLineRenderer radialLine;
-    [SerializeField] private ProceduralLineRenderer normalLine;
+    private VectorOverlayMesh _overlay;
+    private bool _drawing;
 
     [Header("Appearance")]
+    [Tooltip("Length multiplier. The default gives a 166 px arrow at 1080p before foreshortening.")]
     [Min(0.01f)]
     [SerializeField] private float vectorLength = 2f;
     [SerializeField] private Color velocityColor = new(0x00 / 255f, 0xE5 / 255f, 0xFF / 255f, 1f);
@@ -40,325 +33,220 @@ public class NBodyVectorOverlayController : MonoBehaviour
     [SerializeField] private VectorLabel3D radialLabel3D;
     [SerializeField] private VectorLabel3D normalLabel3D;
 
-    // Internal state
-    private readonly Vector3[] _twoPoints = new Vector3[2];
-    private Transform _lineRoot;
-    private NBody _trackedBody;
+    [Tooltip("Zoom range over which names fade out together, in simulation distance units.")]
+    [SerializeField] private Vector2 labelFadeRange = new(120, 200);
 
-    // Cached per-frame data (computed in Update, consumed in LateUpdate)
-    private Vector3 _posCached;
-    private Vector3 _velDirCached;
-    private Vector3 _radialDirCached;
-    private Vector3 _normalDirCached;
-    private float _scaledLengthCached;
+    private readonly Rect[] _plates = new Rect[3];
+    private int _plateCount;
 
-    private bool _hasVelCached;
-    private bool _hasRadialCached;
-    private bool _hasNormalCached;
-    private bool _canDrawCached;
-
-    /// <summary>
-    /// Injects dependencies from the simulation context and initializes line renderers and labels.
-    /// </summary>
     public void Initialize(SimContext ctx)
     {
-        _cameraController = ctx.CameraController ?? _cameraController;
-        _cameraMovement = ctx.CameraMovement ?? _cameraMovement;
-        _bodyService = ctx.BodyService ?? _bodyService;
-        _mainCamera = _mainCamera != null ? _mainCamera : Camera.main;
+        _cameraController = ctx.CameraController;
+        _bodyService = ctx.BodyService;
+        _mainCamera = Camera.main;
+        ClearAll();
+    }
 
-        EnsureLineRenderers();
+    private void PrepareOverlay()
+    {
+        _overlay = new VectorOverlayMesh(transform);
+        velocityLabel3D?.Initialize(_overlay.Frame, velocityColor);
+        radialLabel3D?.Initialize(_overlay.Frame, radialColor);
+        normalLabel3D?.Initialize(_overlay.Frame, normalColor);
+    }
 
-        if (_cameraController != null)
+    private void OnDisable() => ClearAll();
+    private void OnDestroy() => _overlay?.Dispose();
+
+    // Cache the rigid model in body space. Exhaust, trails and trajectory renderers
+    // must not push the HUD away when they appear or change length.
+    private readonly System.Collections.Generic.List<MeshFilter> _filters = new();
+    private NBody _modelBody;
+    private Bounds _modelBounds;
+
+    private static Vector3 Corner(Bounds bounds, int i)
+    {
+        Vector3 min = bounds.min, max = bounds.max;
+        return new Vector3((i & 1) == 0 ? min.x : max.x,
+                           (i & 2) == 0 ? min.y : max.y,
+                           (i & 4) == 0 ? min.z : max.z);
+    }
+
+    private void CacheModel(NBody body)
+    {
+        _modelBody = body;
+        _modelBounds = default;
+        if (!body.CompareTag("Satellite")) return;
+
+        body.GetComponentsInChildren(false, _filters);
+        var toBody = body.transform.worldToLocalMatrix;
+        foreach (var filter in _filters)
         {
-            _cameraController.OnTrackedBodyChanged += HandleTrackedBodyChanged;
-
-            var current = _cameraController.CurrentBody;
-            if (current != null)
-                _trackedBody = current;
+            if (!filter.sharedMesh || filter.TryGetComponent<ProceduralLineRenderer>(out _) ||
+                !filter.TryGetComponent<MeshRenderer>(out var renderer) || !renderer.enabled) continue;
+            var local = toBody * filter.transform.localToWorldMatrix;
+            var bounds = filter.sharedMesh.bounds;
+            for (int i = 0; i < 8; i++)
+                _modelBounds.Encapsulate(local.MultiplyPoint3x4(Corner(bounds, i)));
         }
-
-        if (velocityLabel3D != null) velocityLabel3D.Initialize(_mainCamera);
-        if (radialLabel3D != null) radialLabel3D.Initialize(_mainCamera);
-        if (normalLabel3D != null) normalLabel3D.Initialize(_mainCamera);
+        _filters.Clear();
     }
 
-    private void Awake()
+    private Bounds ProjectModel(NBody body, Vector3 pos, Vector3 origin)
     {
-        if (_mainCamera == null)
-            _mainCamera = Camera.main;
-
-        if (_lineRoot == null && (velocityLine || radialLine || normalLine))
-            _lineRoot = transform;
+        if (_modelBody != body) CacheModel(body);
+        var projected = new Bounds(Vector3.zero, Vector3.zero);
+        if (_modelBounds.size == Vector3.zero) return projected;
+        var rotationScale = body.transform.localToWorldMatrix;
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 offset = rotationScale.MultiplyVector(Corner(_modelBounds, i));
+            projected.Encapsulate(_mainCamera.WorldToScreenPoint(pos + offset) - origin);
+        }
+        return projected;
     }
 
-    private void OnDestroy()
-    {
-        if (_cameraController != null)
-            _cameraController.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
-    }
+    // Distance along a projected direction to the edge of a box enclosing the origin.
+    private static float ExitDistance(Vector2 axis, Vector2 extent) =>
+        Mathf.Min(extent.x / Mathf.Max(.001f, Mathf.Abs(axis.x)),
+                  extent.y / Mathf.Max(.001f, Mathf.Abs(axis.y)));
 
     private void LateUpdate()
     {
-        if (!showVectors || _trackedBody == null)
+        var body = showVectors && _cameraController ? _cameraController.CurrentBody : null;
+        if (!body || body.isCentralBody)
         {
-            InvalidateCachedVectors();
-            SetAllVisible(false);
+            if (_drawing) ClearAll();
             return;
         }
 
-        if (_trackedBody.isCentralBody)
+        if (!_mainCamera) _mainCamera = Camera.main;
+        if (!_mainCamera) { ClearAll(); return; }
+
+        Vector3 pos = body.RenderPosition;
+        Vector3 origin = _mainCamera.WorldToScreenPoint(pos);
+        if (origin.z <= _mainCamera.nearClipPlane)
         {
-            InvalidateCachedVectors();
-            SetAllVisible(false);
+            if (_drawing) ClearAll();
             return;
         }
 
-        // No camera controller, or not tracking a body
-        if (_cameraController == null || _cameraController.CurrentBody != _trackedBody)
+        if (_overlay == null) PrepareOverlay();
+        var frame = _overlay.Frame;
+        if (!_drawing) frame.gameObject.SetActive(true);
+        _drawing = true;
+
+        // A local pixel at the satellite's depth. Project the actual 3D endpoints
+        // before styling the arrows so foreshortening and perspective are preserved.
+        float height = _mainCamera.pixelHeight;
+        float scale = Mathf.Clamp(height / 1080f, .85f, 2f);
+        float unitsPerPixel = 2f * (_mainCamera.orthographic ? 1 : origin.z)
+            / (Mathf.Max(height, 1) * _mainCamera.projectionMatrix.m11);
+        // Pull the overlay just in front of the hull, on the same camera ray.
+        // Compensate for perspective so the anchor and arrow lengths stay put.
+        var hull = origin.z < 20 * body.cameraDistanceRadius ? ProjectModel(body, pos, origin) : default;
+        float frameDepth = Mathf.Max(_mainCamera.nearClipPlane + .001f, origin.z + hull.min.z - .001f);
+        float frameScale = unitsPerPixel;
+        Vector3 anchor = pos;
+        if (hull.min.z < 0)
         {
-            InvalidateCachedVectors();
-            SetAllVisible(false);
-            return;
+            anchor = _mainCamera.ScreenToWorldPoint(new Vector3(origin.x, origin.y, frameDepth));
+            if (!_mainCamera.orthographic) frameScale *= frameDepth / origin.z;
+        }
+        frame.SetPositionAndRotation(anchor, _mainCamera.transform.rotation);
+        frame.localScale = Vector3.one * frameScale;
+        float length = Mathf.Min(MaxWorldLength, vectorLength * PixelsPerLengthUnit * scale * unitsPerPixel);
+        float opacity = 1 - Mathf.InverseLerp(labelFadeRange.x, labelFadeRange.y, origin.z);
+        _plateCount = 0;
+
+        Vector3 vel = body.velocity;
+        var central = _bodyService?.CentralBody;
+        Vector3 r = central ? pos - central.RenderPosition : Vector3.zero;
+        bool moving = vel.sqrMagnitude > EPS;
+        Vector3 normal = Vector3.zero;
+        if (showNormal && central && moving)
+        {
+            Vector3 h = Vector3.Cross(r, vel);
+            // Preserve the simulator's handedness, including its degenerate fallback.
+            if (h.sqrMagnitude > H_MIN * H_MIN) normal = -h.normalized;
+            else BuildTangentFrame(SafeNorm(r, Vector3.up), out _, out normal);
         }
 
-        // No main camera
-        if (_mainCamera == null)
+        Draw(showVelocity && moving ? vel.normalized : Vector3.zero, velocityColor, velocityLabel3D);
+        Draw(showRadial && r.sqrMagnitude > EPS ? r.normalized : Vector3.zero, radialColor, radialLabel3D);
+        Draw(normal, normalColor, normalLabel3D);
+        _overlay.Upload();
+
+        void Draw(Vector3 direction, Color color, VectorLabel3D label)
         {
-            _mainCamera = Camera.main;
-            if (_mainCamera == null)
+            var end = _mainCamera.WorldToScreenPoint(pos + direction * length);
+            Vector2 tip = end - origin;
+            float pixels = tip.magnitude;
+            if (end.z <= 0 || pixels < 2f)
             {
-                InvalidateCachedVectors();
-                SetAllVisible(false);
+                if (label) label.HideImmediate();
                 return;
             }
-        }
-
-        DrawVectorsLate();
-        UpdateLabelsLate();
-    }
-
-    /// <summary>
-    /// Clears cached per-frame vector state so LateUpdate will not draw stale labels.
-    /// </summary>
-    private void InvalidateCachedVectors()
-    {
-        _canDrawCached = false;
-        _hasVelCached = false;
-        _hasRadialCached = false;
-        _hasNormalCached = false;
-    }
-
-    private void EnsureLineRenderers()
-    {
-        if (_lineRoot == null)
-        {
-            _lineRoot = new GameObject("VectorLines").transform;
-            _lineRoot.SetParent(transform, false);
-            _lineRoot.gameObject.layer = gameObject.layer;
-        }
-
-        if (!velocityLine)
-            velocityLine = CreateLine("VelocityVector", velocityColor, _lineRoot);
-
-        if (!radialLine)
-            radialLine = CreateLine("RadialVector", radialColor, _lineRoot);
-
-        if (!normalLine)
-            normalLine = CreateLine("NormalVector", normalColor, _lineRoot);
-    }
-
-    /// <summary>
-    /// Computes vectors and updates line geometry after physics interpolation and camera movement.
-    /// Caches data so lines and labels share the same render-time position.
-    /// </summary>
-    private void DrawVectorsLate()
-    {
-        if (_trackedBody == null)
-        {
-            InvalidateCachedVectors();
-            return;
-        }
-
-        EnsureLineRenderers();
-
-        Vector3 pos = _trackedBody.RenderPosition;
-        Vector3 vel = _trackedBody.velocity;
-
-        _posCached = pos;
-
-        float distance = Vector3.Distance(_mainCamera.transform.position, pos);
-        float scaledLength = Mathf.Clamp(vectorLength * (distance * 0.05f), 2f, 50f);
-        _scaledLengthCached = scaledLength;
-
-        Vector3 center = Vector3.zero;
-        bool haveCentral = false;
-
-        if (_bodyService != null && _bodyService.CentralBody != null)
-        {
-            center = _bodyService.CentralBody.RenderPosition;
-            haveCentral = true;
-        }
-
-        _hasVelCached = false;
-        _hasRadialCached = false;
-        _hasNormalCached = false;
-
-        // velocity
-        if (showVelocity && velocityLine != null && vel.sqrMagnitude > EPS)
-        {
-            Vector3 dir = vel.normalized;
-            _velDirCached = dir;
-            _hasVelCached = true;
-
-            _twoPoints[0] = pos;
-            _twoPoints[1] = pos + dir * scaledLength;
-            velocityLine.UpdateLine(_twoPoints);
-            velocityLine.SetVisibility(true);
-        }
-        else
-        {
-            velocityLine?.SetVisibility(false);
-        }
-
-        // radial
-        if (showRadial && radialLine != null && haveCentral)
-        {
-            Vector3 r = pos - center;
-            if (r.sqrMagnitude > EPS)
+            var axis = tip / pixels;
+            // Leave enough shaft beyond the model for a foreshortened arrowhead.
+            var extent = new Vector2(axis.x < 0 ? -hull.min.x : hull.max.x,
+                                     axis.y < 0 ? -hull.min.y : hull.max.y);
+            float clearance = ExitDistance(axis, extent);
+            tip = axis * Mathf.Max(pixels, clearance + Mathf.Min(pixels, 32 * scale));
+            _overlay.Arrow(tip, axis, Mathf.Min(scale, pixels / 24), color);
+            if (!label) return;
+            // An end-on axis has no readable projected direction. Fade its name
+            // before it covers the spacecraft, independent of the zoom fade.
+            float alpha = opacity * Mathf.InverseLerp(16 * scale, 37 * scale, pixels);
+            if (alpha < .04f)
             {
-                Vector3 dir = r.normalized;
-                _radialDirCached = dir;
-                _hasRadialCached = true;
-
-                _twoPoints[0] = pos;
-                _twoPoints[1] = pos + dir * scaledLength;
-                radialLine.UpdateLine(_twoPoints);
-                radialLine.SetVisibility(true);
+                label.HideImmediate();
+                return;
             }
-            else
-            {
-                radialLine.SetVisibility(false);
-            }
+            var size = new Vector2(label.Width(scale), 30 * scale);
+            var plate = LabelRect(tip, axis, extent, size, scale);
+            _overlay.Plate(plate, scale, color, alpha);
+            label.Show(plate.center + Vector2.right * scale, scale, alpha);
         }
-        else
-        {
-            radialLine?.SetVisibility(false);
-        }
-
-        // normal (right-hand-rule orbit normal)
-        if (showNormal && normalLine != null && haveCentral && vel.sqrMagnitude > EPS)
-        {
-            Vector3 r = pos - center;
-            Vector3 h = Vector3.Cross(r, vel);   // r × v
-
-            Vector3 normalDir;
-            if (h.sqrMagnitude > H_MIN * H_MIN)
-            {
-                // ALWAYS +h = right-hand-rule orbit normal
-                normalDir = -h.normalized;
-            }
-            else
-            {
-                // Degenerate fallback if orbit normal is tiny or undefined
-                Vector3 rHat = SafeNorm(r, Vector3.up);
-                BuildTangentFrame(rHat, out _, out var nFallback);
-                normalDir = nFallback;
-            }
-
-            _normalDirCached = normalDir;
-            _hasNormalCached = true;
-
-            _twoPoints[0] = pos;
-            _twoPoints[1] = pos + normalDir * scaledLength;
-            normalLine.UpdateLine(_twoPoints);
-            normalLine.SetVisibility(true);
-        }
-        else
-        {
-            normalLine?.SetVisibility(false);
-        }
-
-        _canDrawCached = true;
     }
 
-    /// <summary>
-    /// Updates label positions/orientations from the same cached vectors used for the lines.
-    /// </summary>
-    private void UpdateLabelsLate()
+    private Rect LabelRect(Vector2 tip, Vector2 axis, Vector2 extent, Vector2 size, float scale)
     {
-        if (!_canDrawCached)
-            return;
-
-        // velocity label
-        if (velocityLabel3D != null)
+        // Clear the hull with the whole nameplate, including on diagonal axes.
+        float inset = ExitDistance(axis, size * .5f);
+        float distance = Mathf.Max(tip.magnitude + inset, ExitDistance(axis, extent + size * .5f));
+        Vector2 center = axis * (distance + 8 * scale);
+        var rect = new Rect(center - size * .5f, size);
+        // Push only the label, never the arrow. A move past the second name
+        // can intersect the first, so recheck after each move.
+        for (int pass = 0; pass < _plateCount; pass++)
         {
-            if (_hasVelCached)
-                velocityLabel3D.UpdateLabel(_posCached, _velDirCached, _scaledLengthCached, true);
-            else
-                velocityLabel3D.UpdateLabel(_posCached, Vector3.zero, 0f, false);
+            bool moved = false;
+            for (int i = 0; i < _plateCount; i++)
+            {
+                if (!rect.Overlaps(_plates[i])) continue;
+                rect.y = axis.y >= 0 ? _plates[i].yMax + 4 * scale : _plates[i].yMin - size.y - 4 * scale;
+                moved = true;
+            }
+            if (!moved) break;
         }
-
-        // radial label
-        if (radialLabel3D != null)
-        {
-            if (_hasRadialCached)
-                radialLabel3D.UpdateLabel(_posCached, _radialDirCached, _scaledLengthCached, true);
-            else
-                radialLabel3D.UpdateLabel(_posCached, Vector3.zero, 0f, false);
-        }
-
-        // normal label
-        if (normalLabel3D != null)
-        {
-            if (_hasNormalCached)
-                normalLabel3D.UpdateLabel(_posCached, _normalDirCached, _scaledLengthCached, true);
-            else
-                normalLabel3D.UpdateLabel(_posCached, Vector3.zero, 0f, false);
-        }
+        _plates[_plateCount++] = rect;
+        return rect;
     }
 
-    /// <summary>Toggles all vectors from a UI button.</summary>
     public void ToggleFromUI() => ToggleAllVectors();
 
-    /// <summary>Toggles the global vector visibility flag.</summary>
     public void ToggleAllVectors()
     {
         showVectors = !showVectors;
-        if (!showVectors)
-        {
-            InvalidateCachedVectors();
-            SetAllVisible(false);
-        }
+        if (!showVectors) ClearAll();
     }
 
-    /// <summary>Clears all line data from the renderers.</summary>
     public void ClearAll()
     {
-        velocityLine?.Clear();
-        radialLine?.Clear();
-        normalLine?.Clear();
-    }
-
-    private ProceduralLineRenderer CreateLine(string name, Color color, Transform parent)
-    {
-        var go = new GameObject(name) { layer = gameObject.layer };
-        go.transform.SetParent(parent, false);
-
-        var lr = go.AddComponent<ProceduralLineRenderer>();
-        lr.SetLineColor("#" + ColorUtility.ToHtmlStringRGB(color));
-        lr.SetLineWidth(0.1f);
-
-        return lr;
-    }
-
-    private void SetAllVisible(bool visible)
-    {
-        velocityLine?.SetVisibility(visible);
-        radialLine?.SetVisibility(visible);
-        normalLine?.SetVisibility(visible);
-
-        if (!visible)
+        _drawing = false;
+        if (_overlay != null && _overlay.Frame) _overlay.Frame.gameObject.SetActive(false);
+        else
         {
             velocityLabel3D?.HideImmediate();
             radialLabel3D?.HideImmediate();
@@ -389,10 +277,5 @@ public class NBodyVectorOverlayController : MonoBehaviour
 
         nFallback = Vector3.Cross(rHat, tHat);
         nFallback.Normalize();
-    }
-
-    private void HandleTrackedBodyChanged(NBody newBody)
-    {
-        _trackedBody = newBody;
     }
 }

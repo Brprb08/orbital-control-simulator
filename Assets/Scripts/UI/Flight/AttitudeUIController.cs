@@ -18,7 +18,7 @@ public class AttitudeUIController : MonoBehaviour
     private Dictionary<AttitudeController.PointingMode, Button> modeToButton;
 
     // ui state
-    private bool attitudeLocked = false;
+    private TMP_Text slewLabel;
     private AttitudeController.PointingMode lastAutoMode = AttitudeController.PointingMode.Velocity;
 
     AttitudeController CurrentAtt =>
@@ -43,6 +43,7 @@ public class AttitudeUIController : MonoBehaviour
 
     void Awake()
     {
+        slewLabel = FlightPanelStyle.Attitude(this);
         modeToButton = new Dictionary<AttitudeController.PointingMode, Button>
         {
             { AttitudeController.PointingMode.Velocity,    btnPrograde   },
@@ -56,7 +57,7 @@ public class AttitudeUIController : MonoBehaviour
 
     void Start()
     {
-        if (btnHold) btnText = btnHold.GetComponentInChildren<TextMeshProUGUI>();
+        if (btnHold) btnText = btnHold.GetComponentInChildren<TextMeshProUGUI>(true);
         SetHoldUI(false); // start in auto
         ForceFullRefresh();
     }
@@ -121,13 +122,6 @@ public class AttitudeUIController : MonoBehaviour
         var att = CurrentAtt;
         if (!att) return;
 
-        // if holding and user selects an auto mode, exit hold
-        if (att.mode == AttitudeController.PointingMode.HoldCurrent &&
-            m != AttitudeController.PointingMode.HoldCurrent)
-        {
-            SetHoldUI(false);
-        }
-
         if (m != AttitudeController.PointingMode.HoldCurrent)
             lastAutoMode = m;
 
@@ -158,13 +152,11 @@ public class AttitudeUIController : MonoBehaviour
                 lastAutoMode = att.mode;
 
             att.FreezeCurrentAttitude();
-            SetHoldUI(true);
         }
         else
         {
             // leaving hold restore last auto mode
             att.SetMode(lastAutoMode);
-            SetHoldUI(false);
         }
 
         _lastModeMirror = att.mode; // keep mirror in sync
@@ -176,41 +168,22 @@ public class AttitudeUIController : MonoBehaviour
 
     void SetHoldUI(bool isLocked)
     {
-        attitudeLocked = isLocked;
-        if (btnText) btnText.text = isLocked ? "Auto Track" : "Lock Attitude";
+        if (btnText) btnText.text = isLocked ? "Resume tracking" : "Lock attitude";
         if (currentAttitudeLockText)
-            currentAttitudeLockText.text = isLocked ? "Attitude is Locked" : "Attitude is Auto Tracking";
+            currentAttitudeLockText.text = isLocked ? "Locked" : "Auto tracking";
     }
 
     void UpdateModeButtons(AttitudeController.PointingMode active)
     {
         bool lockedByNodeBurn = IsLockedByNodeBurn();
-
-        // reset all first so old satellite disabled button doesn't stay
+        SetHoldUI(active == AttitudeController.PointingMode.HoldCurrent);
         foreach (var kv in modeToButton)
         {
-            var b = kv.Value;
-            if (b) b.interactable = !lockedByNodeBurn;
-        }
-
-        bool holding = active == AttitudeController.PointingMode.HoldCurrent;
-
-        if (!lockedByNodeBurn)
-        {
-            foreach (var kv in modeToButton)
-            {
-                var b = kv.Value;
-                if (!b) continue;
-
-                if (holding)
-                {
-                    b.interactable = true;   // in Hold, none are selected
-                }
-                else
-                {
-                    b.interactable = kv.Key != active; // disable the active one
-                }
-            }
+            var button = kv.Value;
+            if (!button) continue;
+            bool selected = kv.Key == active;
+            FlightPanelStyle.MarkDirection(button, selected && !lockedByNodeBurn);
+            button.interactable = !lockedByNodeBurn && !selected;
         }
 
         if (btnHold) btnHold.interactable = !lockedByNodeBurn;
@@ -228,7 +201,6 @@ public class AttitudeUIController : MonoBehaviour
         if (!att) return;
 
         bool lockedNow = att.mode == AttitudeController.PointingMode.HoldCurrent;
-        SetHoldUI(lockedNow);
 
         if (!lockedNow)
             lastAutoMode = att.mode;
@@ -244,6 +216,12 @@ public class AttitudeUIController : MonoBehaviour
     {
         if (tSnap) tSnap.SetIsOnWithoutNotify(att.snapAttitude);
         if (slewRate) slewRate.SetValueWithoutNotify(att.maxSlewRateDegPerSec);
+        ShowSlewRate(att.maxSlewRateDegPerSec);
+    }
+
+    void ShowSlewRate(float rate)
+    {
+        if (slewLabel) slewLabel.text = $"Slew rate  <color=#EBF6FF>{rate:0.##}\u00B0/s</color>";
     }
 
     void SetSnap(bool snap)
@@ -268,6 +246,7 @@ public class AttitudeUIController : MonoBehaviour
         if (att)
         {
             att.maxSlewRateDegPerSec = degs;
+            ShowSlewRate(degs);
             scenarioContext?.Scenarios?.Modified();
         }
     }

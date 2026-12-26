@@ -159,6 +159,14 @@ internal sealed partial class GroundTrackMap
             Refresh();
         }
 
+        internal void OpenTransfer(FleetOperation op,string focusBody)
+        {
+            if (!activity.gameObject.activeSelf) ToggleActivity();
+            ShowOperation(op);
+            if (focusBody!=null) focusId=focusBody;
+            Refresh();
+        }
+
         private void ShowOperation(FleetOperation op)
         {
             operation=op;
@@ -271,7 +279,7 @@ internal sealed partial class GroundTrackMap
                 return r.state switch {
                     FleetState.Verified=>"OK", FleetState.Applied=>"Set", FleetState.Waiting=>"Wait",
                     FleetState.Uploading=>"Send", FleetState.Interrupted=>"Retry", FleetState.Executing=>"Burn",
-                    FleetState.Onboard=>"Ready", FleetState.Canceled=>"Stop", FleetState.Withdrawn=>"Pulled",
+                    FleetState.Onboard=>r.completed>0 ? "Coast" : "Ready", FleetState.Canceled=>"Stop", FleetState.Withdrawn=>"Pulled",
                     FleetState.Unverified=>"Check", _=>r.state.ToString()
                 };
             }
@@ -319,7 +327,7 @@ internal sealed partial class GroundTrackMap
                 string timingText=operation.kind!=(int)FleetCommand.Kind.Burn ? "" : (FleetTiming)operation.timing switch
                 {
                     FleetTiming.Simultaneous=>operation.ground ? "Fixed time" : "Simultaneous",
-                    FleetTiming.Reference or FleetTiming.ReferenceAltitude=>"",
+                    FleetTiming.Reference or FleetTiming.ReferenceAltitude or FleetTiming.Formation=>"",
                     _=>TimingLabel((FleetTiming)operation.timing)
                 };
                 activityName.text=operation.title+(timingText.Length>0 ? "   /   "+timingText : "")+$"   /   T+{operation.created:N1}s";
@@ -416,6 +424,16 @@ internal sealed partial class GroundTrackMap
                 FleetState.Canceled=>"The onboard schedule was canceled.",
                 _=>r.reason ?? "Review this spacecraft before sending another order."
             };
+            if (operation.timing==(int)FleetTiming.Formation && r.state==FleetState.Verified)
+            {
+                var leader=all.FirstOrDefault(entry=>entry.Body.ScenarioId==operation.reference)?.Body;
+                bool measured=TransferProgress.MeasureSlot(Ctx,leader,e?.Body,out var meters,out var speed);
+                bool aligned=measured && FormationTransfer.WithinSlot(meters,speed);
+                cellState.text=!measured ? "Slot unavailable" : aligned ? "In position" : "Outside slot";
+                cellState.color=aligned ? Green : Amber;
+                cellNote.text=measured ? $"Burns verified. Current slot error\n{meters:N1} m    /    {speed:N3} m/s\nTarget under 100 m and 0.05 m/s." :
+                    "Burns verified. The reference or assigned slot is no longer available.";
+            }
             if (operation.kind==(int)FleetCommand.Kind.Burn && r.Expected>0)
             {
                 double delivered=r.actual;

@@ -69,7 +69,10 @@ public static class TrajectoryPredictionPlanner
     private const float MaxHorizonSeconds = 10f * DaySeconds;
     private const float MinHorizonSeconds = 20000f;
     private const float MaxFastHorizonSeconds = 2f * DaySeconds;
-    public const float MaxMatchedHorizonSeconds = 20000f;
+    // Beyond this length the renderer refreshes drag passages separately.
+    private const float LongTransferSeconds = 20000f;
+    // A full revolution at the 400,000 km boundary plus the planner's 25% margin.
+    private const float MaxCoastSeconds = 40f * DaySeconds;
     private const float DragRefreshNearSeconds = 0.6f;
     private const float DragRefreshMidSeconds = 1.2f;
     private const float DragRefreshFarSeconds = 2.5f;
@@ -109,8 +112,6 @@ public static class TrajectoryPredictionPlanner
         float horizonSeconds = ComputeHorizonSeconds(body, useFastPath, orbitalParameters);
         bool useMatchedBackend = ShouldUseMatchedBackend(body, bodyService, orbitalParameters, isThrusting);
         float refreshInterval = ResolveRefreshInterval(body, bodyService, orbitalParameters, useMatchedBackend);
-        if (useMatchedBackend)
-            horizonSeconds = Mathf.Min(horizonSeconds, MaxMatchedHorizonSeconds);
 
         float effectiveDeltaTime = preferredDeltaTime;
         int steps = Mathf.CeilToInt(horizonSeconds / effectiveDeltaTime);
@@ -165,16 +166,7 @@ public static class TrajectoryPredictionPlanner
         float horizonSeconds = ComputeHorizonSeconds(body, fast: false, orbitalParameters);
         bool useMatchedBackend = ShouldUseMatchedBackend(body, bodyService, orbitalParameters, isThrusting: false);
 
-        // Matched drag-aware prediction is intentionally horizon-limited. For long transfer
-        // orbits (for example, LEO -> GEO raises with periapsis still in drag-relevant range),
-        // that cap can truncate the final rendered orbit. Prefer the uncapped final GPU pass
-        // so the user still gets a full post-burn path.
-        if (useMatchedBackend && horizonSeconds > MaxMatchedHorizonSeconds)
-            useMatchedBackend = false;
-
         float refreshInterval = ResolveRefreshInterval(body, bodyService, orbitalParameters, useMatchedBackend);
-        if (useMatchedBackend)
-            horizonSeconds = Mathf.Min(horizonSeconds, MaxMatchedHorizonSeconds);
 
         float effectiveDeltaTime = preferredDeltaTime;
         int steps = Mathf.CeilToInt(horizonSeconds / effectiveDeltaTime);
@@ -226,7 +218,7 @@ public static class TrajectoryPredictionPlanner
             return false;
 
         float horizonSeconds = ComputeHorizonSeconds(body, fast: false, orbitalParameters);
-        return horizonSeconds > MaxMatchedHorizonSeconds;
+        return horizonSeconds > LongTransferSeconds;
     }
 
     private static float ComputeHorizonSeconds(NBody body, bool fast, OrbitalParameters orbitalParameters)
@@ -234,12 +226,8 @@ public static class TrajectoryPredictionPlanner
         if (!orbitalParameters.isValid)
             return Mathf.Clamp(30000f, MinHorizonSeconds, MaxHorizonSeconds);
 
-        float mu = PhysicsConstants.G * body.state.centralBodyMass;
-        bool isBoundOrbit = orbitalParameters.eccentricity < 1f && orbitalParameters.semiMajorAxis > 0f;
-
-        float orbitalPeriodSeconds = isBoundOrbit
-            ? 2f * Mathf.PI * Mathf.Sqrt(Mathf.Pow(orbitalParameters.semiMajorAxis, 3f) / mu)
-            : 60000f;
+        // Already computed from the central body's double-precision mass and state.
+        float orbitalPeriodSeconds = orbitalParameters.orbitalPeriod > 0 ? orbitalParameters.orbitalPeriod : 60000f;
 
         if (fast)
         {
@@ -247,15 +235,13 @@ public static class TrajectoryPredictionPlanner
             return Mathf.Min(fastHorizon, MaxHorizonSeconds);
         }
 
-        // The predictor caps work by MaxSteps and increases its integration
-        // interval when necessary. Do not independently cap a *bound* orbit by
-        // time here: a high-apogee ellipse can legitimately take longer than
-        // ten days, and that cap left the rendered path short of one revolution.
+        // Keep a complete orbit for every legal Earth placement, while bounding
+        // native work for near-parabolic states reached during flight.
         float fullOrbitHorizon = orbitalPeriodSeconds * 1.25f;
         if (float.IsNaN(fullOrbitHorizon) || float.IsInfinity(fullOrbitHorizon))
             return MaxHorizonSeconds;
 
-        return Mathf.Max(MinHorizonSeconds, fullOrbitHorizon);
+        return Mathf.Clamp(fullOrbitHorizon, MinHorizonSeconds, MaxCoastSeconds);
     }
 
     private static bool ShouldUseMatchedBackend(
@@ -273,7 +259,7 @@ public static class TrajectoryPredictionPlanner
         if (!bodyService.DrivePhysics)
             return false;
 
-        return IsDragRelevant(body, bodyService.CentralBody, orbitalParameters);
+        return body.J2Scale != 0 || IsDragRelevant(body, bodyService.CentralBody, orbitalParameters);
     }
 
     private static float ResolveRefreshInterval(

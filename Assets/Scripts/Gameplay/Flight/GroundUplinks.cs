@@ -140,7 +140,7 @@ internal sealed class GroundUplinks
         if (!Enum.IsDefined(typeof(FleetTiming),p.timing) || p.timing!=0 && (Kind)p.kind!=Kind.Burn) return false;
         if (p.Flexible)
         {
-            bool match=(FleetTiming)p.timing is FleetTiming.Reference or FleetTiming.ReferenceAltitude;
+            bool match=(FleetTiming)p.timing is FleetTiming.Reference or FleetTiming.ReferenceAltitude or FleetTiming.Formation;
             if (!(p.delay>=0 && p.delay<=172800 && Math.Abs(p.angle)<=360) ||
                 (match ? !ids.Contains(p.partner) || p.partner==p.body : !(p.amount>0 && double.IsFinite(p.amount)))) return false;
         }
@@ -187,6 +187,7 @@ internal sealed class GroundUplinks
 
     private static ScenarioPlan.Command Encode(ManeuverNode n) => new() {
         start=n.burnTime,duration=n.duration,type=(int)n.burnType,marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition),
+        vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
         deltaVMps=n.predictedPropulsiveDeltaVMetersPerSecond
     };
 
@@ -237,7 +238,7 @@ internal sealed class GroundUplinks
             if (command.Action==Kind.Burn)
             {
                 var node=review.Node;
-                if (node==null || node.usesVectorDirection || prior.Length+(review.Second==null ? 1 : 2)>4 ||
+                if (node==null || node.usesVectorDirection && !command.IsTransfer || prior.Length+(review.Second==null ? 1 : 2)>4 ||
                     prior.Length>0 && ManeuverBurnMath.GetBurnEndTime(prior.Last())>node.burnTime) return false;
                 packet.burns=review.Second==null ? new[]{Encode(node)} : new[]{Encode(node),Encode(review.Second)};
                 packet.timing=(int)command.Timing;
@@ -248,6 +249,7 @@ internal sealed class GroundUplinks
                     packet.delay=command.Timing==FleetTiming.Receipt ? 0 : command.Delay;
                     packet.angle=command.Timing==FleetTiming.Position ? command.Degrees : 0;
                     packet.byDuration=command.ByDuration;
+                    packet.preferEarlier=command.PreferEarlier;
                     packet.partner=command.IsTransfer ? command.Reference.ScenarioId : null;
                     packet.deadline=command.Lifetime>0 ? Now+command.Lifetime : Never;
                 }
@@ -368,6 +370,7 @@ internal sealed class GroundUplinks
             cmd.Direction=(BurnType)p.burns[0].type;
             cmd.Amount=p.amount;
             cmd.ByDuration=p.byDuration;
+            cmd.PreferEarlier=p.preferEarlier;
             cmd.Delay=p.delay;
             cmd.Degrees=p.angle;
             if (cmd.IsTransfer)

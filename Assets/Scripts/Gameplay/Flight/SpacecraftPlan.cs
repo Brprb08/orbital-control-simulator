@@ -62,6 +62,7 @@ public partial class NBody
     internal ScenarioPlan.Command[] CaptureOnboard() => Onboard.Count==0 ? null :
         Onboard.Select(n=>new ScenarioPlan.Command {
             start=n.burnTime, duration=n.duration, type=(int)n.burnType, batch=n.batch,
+            vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
             leg=n.leg, moreInBatch=n.moreInBatch, deliveredMps=n.deliveredMps,
             deltaVMps=n.predictedPropulsiveDeltaVMetersPerSecond, marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition)
         }).ToArray();
@@ -110,7 +111,7 @@ public partial class ManeuverNodeManager
             b.Onboard.Enqueue(node);
             if (trajectoryRenderer && trajectoryRenderer.trackedBody==b) AttachSchedule(b);
         }
-        b.LogCommand($"Queued {node.burnType.ToDisplayName()} at T+{node.burnTime:F1}s for {node.duration:F3}s");
+        b.LogCommand($"Queued {(node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName())} at T+{node.burnTime:F1}s for {node.duration:F3}s");
         RefreshSetupNodeButtonState();
     }
 

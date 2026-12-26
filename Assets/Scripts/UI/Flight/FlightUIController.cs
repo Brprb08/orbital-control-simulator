@@ -31,6 +31,7 @@ public class FlightUIController
 
     public void Initialize()
     {
+        FlightPanelStyle.Thrust(refs.thrustButtons);
         enginePanel.Initialize();
         rendezvousPanel.Initialize();
     }

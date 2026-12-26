@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using TMPro;
+using Unity.Mathematics;
 using UnityEngine;
 
 /// <summary>
@@ -32,17 +33,23 @@ public sealed class PlacementSpawnBuilder
         public readonly string Name;
         public readonly double Mass; // Dry mass in kilograms.
         public readonly double FuelMassKg;
-        public readonly Vector3 Position;
-        public readonly Vector3 Velocity;
+        // Only visual previews and prefab transforms need the float projections.
+        public readonly double3 ExactPosition, ExactVelocity;
+        public Vector3 Position => ExactPosition.ToVector3();
+        public Vector3 Velocity => ExactVelocity.ToVector3();
 
         public SpawnData(string name, double mass, Vector3 position, Vector3 velocity,
+            double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
+            : this(name, mass, position.ToDouble3(), velocity.ToDouble3(), fuelMassKg) { }
+
+        public SpawnData(string name, double mass, double3 position, double3 velocity,
             double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
         {
             Name = name;
             Mass = mass;
             FuelMassKg = fuelMassKg;
-            Position = position;
-            Velocity = velocity;
+            ExactPosition = position;
+            ExactVelocity = velocity;
         }
     }
 
@@ -52,16 +59,11 @@ public sealed class PlacementSpawnBuilder
         public readonly DateTime WhenUtc;
         public readonly DateTime EpochUtc;
 
-        internal readonly Unity.Mathematics.double3 Position, Velocity;
-
-        internal TleSpawnData(SpawnData spawn, DateTime whenUtc, DateTime epochUtc,
-            Vector3d position, Vector3d velocity, double metersPerUnit)
+        internal TleSpawnData(SpawnData spawn, DateTime whenUtc, DateTime epochUtc)
         {
             Spawn = spawn;
             WhenUtc = whenUtc;
             EpochUtc = epochUtc;
-            Position = FrameUtils.EciToSimulation(position, metersPerUnit);
-            Velocity = FrameUtils.EciToSimulation(velocity, metersPerUnit);
         }
     }
 
@@ -194,8 +196,8 @@ public sealed class PlacementSpawnBuilder
             data = new SpawnData(
                 name,
                 mass,
-                FrameUtils.EciToUnity(rEci, metersPerUnit),
-                FrameUtils.VelEciToUnity(vEci, metersPerUnit),
+                FrameUtils.EciToSimulation(rEci, metersPerUnit),
+                FrameUtils.EciToSimulation(vEci, metersPerUnit),
                 fuelKg
             );
             return ValidateSpawn(data, out error);
@@ -251,15 +253,15 @@ public sealed class PlacementSpawnBuilder
                 error = prefix + $"SGP4 failed at {utc:yyyy-MM-dd HH:mm:ss} UTC. Check the epoch and simulation date.";
                 return false;
             }
-            var spawn = new SpawnData(name, mass, FrameUtils.EciToUnity(r, metersPerUnit),
-                FrameUtils.VelEciToUnity(v, metersPerUnit), fuelKg);
+            var spawn = new SpawnData(name, mass, FrameUtils.EciToSimulation(r, metersPerUnit),
+                FrameUtils.EciToSimulation(v, metersPerUnit), fuelKg);
             if (!PlacementSafety.TryValidateOrbit(a, e, earthRadiusMeters, metersPerUnit, out error) ||
                 !ValidateSpawn(spawn, out error))
             {
                 error = prefix + error;
                 return false;
             }
-            prepared.Add(new TleSpawnData(spawn, utc, row.Epoch, r, v, metersPerUnit));
+            prepared.Add(new TleSpawnData(spawn, utc, row.Epoch));
         }
         result = prepared;
         error = null;
@@ -383,9 +385,7 @@ public sealed class PlacementSpawnBuilder
 
     private bool ValidateSpawn(SpawnData spawn, out string error)
     {
-        return PlacementSafety.TryValidatePosition(spawn.Position, earthRadiusMeters / metersPerUnit,
-                   PlacementSafety.MaxDistanceUnits, out error) &&
-               PlacementSafety.TryValidateVelocity(spawn.Velocity, out error);
+        return PlacementSafety.TryValidateGeneratedOrbit(spawn, mu, earthRadiusMeters, metersPerUnit, out error);
     }
 
     private static bool TryGetMasses(TMP_InputField dryField, TMP_InputField fuelField,

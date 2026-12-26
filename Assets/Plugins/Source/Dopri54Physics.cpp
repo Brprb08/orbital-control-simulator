@@ -178,6 +178,28 @@ extern "C"
         return ATMOSPHERE_RHO[idx] * std::exp((coordinate - idx) * ATMOSPHERE_LOG_RATIO[idx]);
     }
 
+    // Density is continuous, but its derivative changes at each table knot.
+    // A Runge-Kutta error estimate can miss a crossing near either endpoint.
+    // Retry up to the first knot, before committing state or consuming fuel.
+    static double ToDensityKnot(const Vector3d &a, const Vector3d &b, double h)
+    {
+        auto height = [](const Vector3d &p)
+        {
+            const double r = UNIT_TO_KM * std::sqrt(p.x*p.x + p.y*p.y + p.z*p.z);
+            return HeightKm(r, p.y * UNIT_TO_KM);
+        };
+        const double start = height(a), end = height(b);
+        if (start == end) return h;
+        const double direction = end > start ? 1 : -1;
+        // Ignore a knot already reached to within a millimetre.
+        const double next = ATMOSPHERE_STEP_KM * (direction > 0
+            ? std::floor((start + 1e-6) / ATMOSPHERE_STEP_KM) + 1
+            : std::ceil((start - 1e-6) / ATMOSPHERE_STEP_KM) - 1);
+        if (next <= 0 || next >= ATMOSPHERE_REFERENCE_TOP_KM ||
+            (end - next) * direction <= 1e-6) return h;
+        return h * (next - start) / (end - start);
+    }
+
     static Vector3d ComputeDragAcceleration(
         const Vector3d &velUU,    // Unity units / s (1u = 10 km)
         const Vector3d &posRelUU, // Unity units, relative to Earth@origin
@@ -370,7 +392,14 @@ extern "C"
             const bool lateralMode = (flag != 0);
             // Only a single-body display request carries its suggestion across calls.
             // A live batch keeps controller state private to each worker and body.
-            const double cap = previewStep ? 10.0 : (forceMagnitude > 0 ? 0.5 : 5.0);
+            // Long prediction intervals at altitude can use larger adaptive steps.
+            // Live ticks (<= 50 s) keep their original ceiling and error targets.
+            double cap = previewStep ? 10.0 : (forceMagnitude > 0 ? 0.5 : 5.0);
+            if (adaptive && !previewStep && forceMagnitude == 0 && std::abs(totalDt) > 50.0)
+            {
+                const double radius = std::sqrt(pos.x*pos.x + pos.y*pos.y + pos.z*pos.z);
+                cap = std::clamp(5.0 * radius / 750.0, 5.0, 120.0);
+            }
             double nextStep = previewStep ? *previewStep : cap;
             int localSubsteps = adaptive ? 1 : substeps;
 
@@ -424,7 +453,7 @@ extern "C"
                             dt = burnSeconds;
                     }
                     if (nominalDt < 0) dt = -dt; // Backward map coast only.
-                    Vector3d kx[7], kv[7];
+                    Vector3d kx[7], kv[7], proposed{};
                     double thrustAcceleration[7] = {};
 
                     for (int st = 0; st < 7; ++st)
@@ -441,6 +470,8 @@ extern "C"
                             vi.z += dt * a_dp[st][j] * kv[j].z;
                         }
 
+                        // The last DP stage is the fifth-order endpoint.
+                        if constexpr (adaptive) if (st == 6) proposed = pi;
                         kx[st] = vi;
                         kv[st] = gravA(pi);
                         // Mass, thrust acceleration, and drag share the RK stage time.
@@ -502,6 +533,16 @@ extern "C"
                             }
                             nextStep = std::max(floorSeconds, reduced);
                             continue;
+                        }
+                        if (Cd > 0 && Auu > 0 && h > 0.02 &&
+                            pos.x*pos.x + pos.y*pos.y + pos.z*pos.z < 750.0 * 750.0)
+                        {
+                            const double cut = ToDensityKnot(pos, proposed, h);
+                            if (cut >= floorSeconds && cut < h * (1.0 - 1e-8))
+                            {
+                                nextStep = cut;
+                                continue;
+                            }
                         }
                         if (previewStep || h < remaining)
                         {

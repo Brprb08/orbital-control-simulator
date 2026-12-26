@@ -16,7 +16,6 @@ public class ToggleButton : MonoBehaviour
     [Header("Button Colors")]
     [SerializeField] private string activeColorHex = "#2A4E6C";
     [SerializeField] private string inactiveColorHex = "#1B2735";
-    private Color activeColor, inactiveColor;
 
     [Header("Line Type")]
     public LineVisibilityController.LineType lineType;
@@ -30,15 +29,12 @@ public class ToggleButton : MonoBehaviour
     public void Initialize(SimContext ctx) => this.ctx = ctx;
 
     /// <summary>
-    /// Initializes button references and color settings.
+    /// Initializes button references.
     /// </summary>
     void Awake()
     {
         button = GetComponent<Button>();
         button.onClick.AddListener(ToggleState);
-
-        if (!ColorUtility.TryParseHtmlString(activeColorHex, out activeColor)) activeColor = Color.gray;
-        if (!ColorUtility.TryParseHtmlString(inactiveColorHex, out inactiveColor)) inactiveColor = Color.white;
     }
 
     /// <summary>
@@ -47,8 +43,7 @@ public class ToggleButton : MonoBehaviour
     void Start()
     {
         EnsureController();
-        isOn = controller != null ? controller.GetInitialLineState(lineType) : true;
-        UpdateButtonColor();
+        RefreshVisibility();
     }
 
     /// <summary>
@@ -80,25 +75,42 @@ public class ToggleButton : MonoBehaviour
         if (controller != null)
             controller.SetLineVisibility(lineType, isOn);
 
-        UpdateButtonColor();
+        RefreshVisibility();
 
         if (EventSystem.current)
             EventSystem.current.SetSelectedGameObject(null);
     }
 
     /// <summary>
-    /// Updates the button’s color to reflect its active/inactive state.
+    /// Show the next action and tint the button according to current visibility.
     /// </summary>
-    private void UpdateButtonColor()
+    internal void RefreshVisibility()
     {
         if (!button) return;
-        if (lineType == LineVisibilityController.LineType.Prediction &&
-            button.GetComponentInChildren<TMPro.TMP_Text>(true) is { } label)
-            label.text = isOn ? "Hide Trajectory" : "Show Trajectory";
-        var colors = button.colors;
-        colors.normalColor = isOn ? activeColor : inactiveColor;
+        if (controller) isOn = controller.GetInitialLineState(lineType);
+        if (button.GetComponentInChildren<TMPro.TMP_Text>(true) is { } label)
+        {
+            label.text = lineType switch
+            {
+                LineVisibilityController.LineType.Prediction => isOn ? "Hide Trajectory" : "Show Trajectory",
+                LineVisibilityController.LineType.Origin => isOn ? "Hide Origin" : "Show Origin",
+                LineVisibilityController.LineType.ApogeePerigee => isOn ? "Hide Apo/Peri" : "Show Apo/Peri",
+                _ => label.text
+            };
+        }
+        ApplyOverlayTint(button, isOn);
+    }
+
+    internal void ApplyOverlayTint(Button target, bool useDefaultTint)
+    {
+        if (!target) return;
+        // Vectors can initialize before the collapsed overlay buttons have run Awake.
+        if (!ColorUtility.TryParseHtmlString(useDefaultTint ? activeColorHex : inactiveColorHex, out var tint))
+            tint = useDefaultTint ? Color.gray : Color.white;
+        var colors = target.colors;
+        colors.normalColor = tint;
         colors.highlightedColor = colors.normalColor;
         colors.selectedColor = colors.normalColor;
-        button.colors = colors;
+        target.colors = colors;
     }
 }

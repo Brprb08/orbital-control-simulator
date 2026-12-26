@@ -72,20 +72,6 @@ public sealed class TrajectoryDragRefreshPolicy
             : TrajectoryDragRefreshTransition.ExitedDragPassage;
     }
 
-    public TrajectoryPredictionRequest ResolveRequest(
-        NBody body,
-        NBody trackedBody,
-        TrajectoryPredictionRequest request)
-    {
-        if (body == null || body != trackedBody || !DragRefreshOrbitActive || LongDragPassageRefreshActive || useHighOrbitDrag)
-            return request;
-
-        if (request.Backend == TrajectoryPredictionBackend.NativeMatched)
-            return request.WithBackend(TrajectoryPredictionBackend.GpuGravity);
-
-        return request;
-    }
-
     public bool ShouldSuppressContinuousRefresh(NBody body, NBody trackedBody)
     {
         return body == trackedBody && DragRefreshOrbitActive && !LongDragPassageRefreshActive && !useHighOrbitDrag;

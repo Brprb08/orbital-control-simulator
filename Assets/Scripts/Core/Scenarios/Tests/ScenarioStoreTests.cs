@@ -101,6 +101,7 @@ public class ScenarioStoreTests
         b.history=new[]{"Scheduled"};
         b.orders[0].batch=Guid.NewGuid().ToString("N");
         b.orders[0].leg=1;
+        b.orders[0].vector=new float[]{0,0.6f,-0.8f};
         b.orders[0].deltaVMps=1.23456789;
         data.communications.operations=new[]{new FleetOperation {
             id=b.orders[0].batch,title="Transfer",
@@ -109,6 +110,7 @@ public class ScenarioStoreTests
         ScenarioStore.Write(data,path);
         var read=ScenarioStore.Read(path).Data;
         Assert.AreEqual(b.orders[0].start,read.satellites[0].orders[0].start);
+        CollectionAssert.AreEqual(b.orders[0].vector,read.satellites[0].orders[0].vector);
         Assert.AreEqual(b.orders[0].deltaVMps,read.satellites[0].orders[0].deltaVMps);
         Assert.AreEqual("Scheduled",read.satellites[0].history[0]);
         Assert.AreEqual(FleetState.Onboard,read.communications.operations[0].results[0].state);

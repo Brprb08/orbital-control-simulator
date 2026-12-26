@@ -53,7 +53,7 @@ public static partial class RendezvousPlanner
         for (int i = 0; i < Math.Min(6, passes.Count); i++) yield return passes[i].time;
     }
 
-    private static bool TrySolveLambert(
+    internal static bool TrySolveLambert(
         double3 departurePosition,
         double3 arrivalPosition,
         double mu,

@@ -175,6 +175,7 @@ internal sealed partial class GroundTrackMap
     public void Dispose()
     {
         CloseNetwork();
+        transferPanel?.Dispose();
         operations?.Dispose();
         StopForecast();
         if (panel && frame) CloseFlightCommunications();

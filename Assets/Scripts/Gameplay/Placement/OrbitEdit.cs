@@ -27,7 +27,7 @@ internal sealed class OrbitEdit
         Target = target;
         Earth = ctx.BodyService.CentralBody;
         Group = group;
-        Mu = PhysicsConstants.GDouble * Earth.TotalMassKilograms * Unit * Unit * Unit;
+        Mu = PhysicsConstants.MuMeters(Earth);
         // Orbital element inputs reference the equatorial radius at every latitude.
         RadiusKm = PhysicsConstants.EarthRadiusMeters / SimulationUnits.MetersPerKilometer;
         if (group == null) Members.Add(target);
@@ -75,7 +75,8 @@ internal sealed class OrbitEdit
             Focus = 0;
             foreach (var item in proposed)
             {
-                if (!PlacementSafety.TryValidateVelocity(item.Spawn.Velocity, out error)) return false;
+                if (!PlacementSafety.TryValidateGeneratedOrbit(item.Spawn, Mu, RadiusKm * 1000, Unit, out error))
+                    return false;
                 if (slot && item.PlaneIndex == slot.planeIndex && item.SlotIndex == slot.slotIndex)
                     Focus = item.MemberIndex - 1;
             }
@@ -105,8 +106,9 @@ internal sealed class OrbitEdit
 
     private void SetState(NBody body, PlacementSpawnBuilder.SpawnData spawn)
     {
-        body.state.position = Earth.state.position + spawn.Position.ToDouble3();
-        body.state.velocity = Earth.state.velocity + spawn.Velocity.ToDouble3();
+        body.state.position = Earth.state.position + spawn.ExactPosition;
+        body.state.velocity = Earth.state.velocity + spawn.ExactVelocity;
+        body.RestoredState = true;
         body.SyncAfterBatch();
     }
 
@@ -170,8 +172,7 @@ internal sealed class OrbitEdit
                 int i = item.MemberIndex - 1;
                 var spawn = item.Spawn;
                 if (!assigned[i])
-                    assigned[i] = spawner.SpawnSatellite(spawn.Name, spawn.Position, spawn.Mass,
-                        spawn.Velocity, false, fuelMassKg: spawn.FuelMassKg);
+                    assigned[i] = spawner.SpawnOrbit(spawn, false);
                 var body = assigned[i];
                 body.name = spawn.Name;
                 SetState(body, spawn);

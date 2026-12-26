@@ -46,6 +46,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private TMP_Text controlledPassLabel, targetPassLabel;
     private bool mergedPass;
     private Graphic markerGraphic;
+    private RectTransform encounterPanel;
     private Canvas markerCanvas;
     private float nextMarkerTextTime;
     private int markerFrame = -1;
@@ -83,6 +84,22 @@ public sealed class RendezvousPanelUIController : IDisposable
     public void Initialize()
     {
         planPanel.Initialize();
+        if (refs.rendezvousPanel && refs.rendezvousReadoutText && refs.rendezvousEncounterText)
+        {
+            encounterPanel = FlightPanelStyle.Background(refs.rendezvousPanel.transform, "Encounter background");
+            FlightPanelStyle.Place(encounterPanel, 717, -214, 406, 194);
+            FlightPanelStyle.Place(refs.rendezvousReadoutText, 717, -170, 358, 74);
+            FlightPanelStyle.Place(refs.rendezvousEncounterText, 717, -253, 358, 98);
+            foreach (var text in new[] { refs.rendezvousReadoutText, refs.rendezvousEncounterText })
+            {
+                text.color = FlightPanelStyle.Ink;
+                text.fontSize = 18;
+                text.lineSpacing = 4;
+                text.alignment = TextAlignmentOptions.TopLeft;
+                text.raycastTarget = false;
+            }
+            encounterPanel.GetComponent<Image>().raycastTarget = false;
+        }
         UIHelpers.UseLiteralNames(refs.rendezvousTargetDropdown);
         if (refs.rendezvousSelectionText) refs.rendezvousSelectionText.richText = false;
         if (refs.rendezvousTargetMarkerText) refs.rendezvousTargetMarkerText.richText = false;
@@ -392,6 +409,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private void RefreshReadouts()
     {
         UpdateTargetActionVisibility();
+        if (encounterPanel) UIHelpers.SetActive(encounterPanel.gameObject, target != null);
         if (refs.rendezvousEncounterText != null) refs.rendezvousEncounterText.text = EncounterReadout();
         if (refs.rendezvousViewTargetButton != null)
         {
@@ -646,7 +664,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private string EncounterReadout()
     {
-        if (target == null) return "Select a target to see the closest pass.";
+        if (target == null) return "";
         if (runtime == null) return "Prediction unavailable";
         if (!hasEncounter) return encounterMessage ?? "Calculating closest pass...";
         double age = Math.Max(0, runtime.SimulationTimeSeconds - encounterEpoch);

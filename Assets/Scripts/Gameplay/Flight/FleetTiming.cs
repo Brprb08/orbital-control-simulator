@@ -1,7 +1,7 @@
 using System;
 using Unity.Mathematics;
 
-internal enum FleetTiming { Simultaneous, Position, Ascending, Descending, Apogee, Perigee, Reference, ReferenceAltitude, Receipt, AfterReceipt, Coordinated }
+internal enum FleetTiming { Simultaneous, Position, Ascending, Descending, Apogee, Perigee, Reference, ReferenceAltitude, Receipt, AfterReceipt, Coordinated, Formation }
 
 internal static class FleetEvents
 {

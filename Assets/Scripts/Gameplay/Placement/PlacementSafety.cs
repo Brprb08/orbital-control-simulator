@@ -1,4 +1,5 @@
 using System;
+using Unity.Mathematics;
 using UnityEngine;
 
 /// <summary>Numeric and physical limits shared by placement previews and spawn boundaries.</summary>
@@ -36,6 +37,25 @@ public static class PlacementSafety
         }
         error = null;
         return true;
+    }
+
+    // Reconstruct the osculating orbit from the state that registration will receive.
+    // A valid position alone says nothing about the next apogee or perigee.
+    internal static bool TryValidateGeneratedOrbit(PlacementSpawnBuilder.SpawnData spawn, double muMeters,
+        double earthRadiusMeters, double metersPerUnit, out string error)
+    {
+        if (!TryValidateVelocity(spawn.Velocity, out error)) return false;
+        double3 r = spawn.ExactPosition * metersPerUnit;
+        double3 v = spawn.ExactVelocity * metersPerUnit;
+        double radius = math.length(r);
+        if (!(radius > 0) || !double.IsFinite(radius) || !(muMeters > 0) || !double.IsFinite(muMeters))
+        {
+            error = "Invalid generated orbit state.";
+            return false;
+        }
+        double inverseAxis = 2 / radius - math.lengthsq(v) / muMeters;
+        double e = math.length(math.cross(v, math.cross(r, v)) / muMeters - r / radius);
+        return TryValidateOrbit(1 / inverseAxis, e, earthRadiusMeters, metersPerUnit, out error);
     }
 
     public static bool TryValidateOrbit(double a, double e, double earthRadiusMeters, double metersPerUnit, out string error)

@@ -32,8 +32,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     [SerializeField] private TMP_Text maneuverFeedbackText;
     [SerializeField] private TMP_Text burnTimeline;
 
-    private readonly (BurnType direction, double seconds, double duration, double dv, bool limited)[] timelineRows =
-        new (BurnType, double, double, double, bool)[ManeuverNodeManager.MaxManualNodes];
+    private readonly (bool vector, BurnType direction, double seconds, double duration, double dv, bool limited)[] timelineRows =
+        new (bool, BurnType, double, double, double, bool)[ManeuverNodeManager.MaxManualNodes];
     private readonly StringBuilder timelineText = new(640);
     private int visibleBurns;
     private bool showingActiveBurn;
@@ -62,7 +62,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             var row = timelineRows[i];
             bool active = i == 0 && firing;
             timelineText.Append('\n').Append(i == 0 ? "<color=#60E8CD>" : "<color=#D6E5F0>")
-                .Append(i + 1).Append("  ").Append(row.direction.ToDisplayName())
+                .Append(i + 1).Append("  ").Append(row.vector ? "Vector" : row.direction.ToDisplayName())
                 .Append("<pos=158>").Append(active ? "FIRING" : UIHelpers.FormatCountdown(row.seconds))
                 .Append("<pos=271>").Append(row.duration.ToString("0.###", CultureInfo.InvariantCulture))
                 .Append("<pos=350>");
@@ -76,7 +76,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         // Compare display values before formatting. Warp can cross several countdown ticks per frame.
         void Read(ManeuverNode node)
         {
-            var next = (node.burnType, Math.Max(0, Math.Ceiling(node.burnTime - now)), node.duration,
+            var next = (node.usesVectorDirection, node.burnType, Math.Max(0, Math.Ceiling(node.burnTime - now)), node.duration,
                 node.hasPredictedPostBurnState || node.predictedPropulsiveDeltaVMetersPerSecond>0 ? node.predictedPropulsiveDeltaVMetersPerSecond : -1,
                 node.insufficientPropellant);
             changed |= timelineRows[count] != next;
@@ -167,33 +167,23 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         var group = nodeTimeSlider.transform.parent;
         var timeLabel = group ? group.Find("Txt_NodePlacement")?.GetComponent<TMP_Text>() : null;
         if (!timeLabel) return;
-        nodeTimeControl.LayoutRow(timeLabel,20f,.1f);
-        burnDurationControl.LayoutRow(burnDurationLabel,2f,BodyRuntimeCoordinator.BaseSimulationStep);
-        thrustScaleControl.LayoutRow(thrustScaleLabel,.1f,.001f);
-        if (group.Find("Control background")) return;
-        var background = new GameObject("Control background",typeof(RectTransform),typeof(Image));
-        var rect = (RectTransform)background.transform;
-        rect.SetParent(group,false);
-        rect.SetAsFirstSibling();
-        rect.anchoredPosition = ((RectTransform)nodeTimeSlider.transform).anchoredPosition + new Vector2(0,95);
-        rect.sizeDelta = new Vector2(448,368);
-        background.GetComponent<Image>().color = new Color32(7,23,39,255);
-        void Style(Selectable control,Color32 fill)
-        {
-            if (!control || !control.image) return;
-            control.colors=ColorBlock.defaultColorBlock;
-            control.image.sprite=null;
-            control.image.color=fill;
-            var label=control.GetComponentInChildren<TMP_Text>(true);
-            if (!label) return;
-            label.font=timeLabel.font;
-            label.color=new Color32(220,237,247,255);
-            label.fontSizeMax=19;
-        }
-        Style(setupNodeButton,new Color32(26,65,88,255));
-        Style(burnDropdown,new Color32(26,65,88,255));
-        Style(placeNodeButton,new Color32(13,107,134,255));
-        Style(removeNodeButton,new Color32(104,48,52,255));
+        // The three sibling control groups share an origin offset from the flight tabs.
+        const float x = -574;
+        FlightPanelStyle.Place(burnTimeline, -676, 278, 440, 120);
+        FlightPanelStyle.Place(maneuverFeedbackText, -676, 387, 440, 88);
+        var panel = FlightPanelStyle.Background(group, "Control background");
+        FlightPanelStyle.Place(panel, x, 46, 488, 394);
+        var title = FlightPanelStyle.Heading(panel, timeLabel, "MANEUVERS");
+        FlightPanelStyle.Place(title, 0, 169, 440, 32);
+
+        FlightPanelStyle.Place(burnDropdown, x - 114, 169, 212, 40);
+        FlightPanelStyle.Dropdown(burnDropdown, timeLabel.font);
+        FlightPanelStyle.StyleButton(setupNodeButton, x + 114, 169, 212, primary: true, font: timeLabel.font);
+        burnDurationControl.LayoutRow(burnDurationLabel, x, 116, 2f, BodyRuntimeCoordinator.BaseSimulationStep);
+        thrustScaleControl.LayoutRow(thrustScaleLabel, x, 38, .1f, .001f, "Scale");
+        nodeTimeControl.LayoutRow(timeLabel, x, -40, 20f, .1f);
+        FlightPanelStyle.StyleButton(placeNodeButton, x - 114, -115, 212, primary: true, font: timeLabel.font);
+        FlightPanelStyle.StyleButton(removeNodeButton, x + 114, -115, 212, destructive: true, font: timeLabel.font);
     }
 
     public void Dispose()

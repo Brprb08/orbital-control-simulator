@@ -181,7 +181,6 @@ public class AttitudeController : MonoBehaviour
         else holdValid = false;
 
         mode = newMode;
-        Debug.Log($"[AttitudeController] {name} mode -> {mode}");
     }
 
     public void FreezeCurrentAttitude() => SetMode(PointingMode.HoldCurrent);

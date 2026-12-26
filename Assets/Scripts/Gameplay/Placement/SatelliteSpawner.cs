@@ -47,7 +47,13 @@ public class SatelliteSpawner : MonoBehaviour
     /// </summary>
     public NBody SpawnSatellite(string name, Vector3 position, double mass, Vector3 initialVelocity, bool trackAfterSpawn,
         bool isGhost = false, double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
+        => SpawnOrbit(new PlacementSpawnBuilder.SpawnData(name, mass, position, initialVelocity, fuelMassKg),
+            trackAfterSpawn, isGhost);
+
+    internal NBody SpawnOrbit(PlacementSpawnBuilder.SpawnData spawn, bool trackAfterSpawn, bool isGhost = false)
     {
+        string name = spawn.Name;
+        double mass = spawn.Mass, fuelMassKg = spawn.FuelMassKg;
         if (RemainingSatelliteSlots == 0) return null;
         if (!SimulationLimits.ValidText(name, 128))
             throw new System.ArgumentException("Invalid satellite name.", nameof(name));
@@ -59,11 +65,14 @@ public class SatelliteSpawner : MonoBehaviour
         var go = Instantiate(prefabToUse);
         go.name = name;
         go.tag = "Satellite";
-        go.transform.position = position;
+        go.transform.position = spawn.Position;
         Vector3 physicalRadiusMeters = Vector3.one * SatelliteSizing.DefaultPhysicalRadiusMeters;
         ConfigureDynamicSatelliteRendering(go, isGhost);
 
-        var nbody = InitializeSatellite(go, mass, physicalRadiusMeters, initialVelocity, fuelMassKg: fuelMassKg);
+        var nbody = InitializeSatellite(go, mass, physicalRadiusMeters, spawn.Velocity, fuelMassKg: fuelMassKg);
+        nbody.state.position = spawn.ExactPosition;
+        nbody.state.velocity = spawn.ExactVelocity;
+        nbody.RestoredState = true;
 
         ctx.BodyService.Register(nbody);
         RequestPostSpawnRefresh();

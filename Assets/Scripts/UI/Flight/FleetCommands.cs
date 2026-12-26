@@ -15,7 +15,7 @@ internal sealed partial class GroundTrackMap
         private readonly HashSet<NBody> liveBodies=new();
         private TMP_Text selectedCount, commandTitle, commandInfo, commandSummary, commandRange;
         private Button commandButton, clearSelection, matchSelection, historyButton, ordersButton;
-        private Button submit, earlier, later, units, timing, expiry;
+        private Button submit, earlier, later, units, timing, expiry, priority;
         private GroundUplinks.Coordination coordination;
         private bool customExpiry;
         private double forecastEnd;
@@ -74,7 +74,7 @@ internal sealed partial class GroundTrackMap
             if (!metrics)
             {
                 reviewValues[i].text=row.Error ?? row.Description;
-                reviewValues[i].color=row.IsLeader ? Accent : row.Error==null ? Green : new Color32(255,164,135,255);
+                reviewValues[i].color=row.IsLeader || row.InSlot ? Accent : row.Error==null ? Green : new Color32(255,164,135,255);
                 return;
             }
             if (Ctx.GroundControl) burnCells[i,0].text="";
@@ -153,6 +153,13 @@ internal sealed partial class GroundTrackMap
                 b.image.color=new Color32(31,86,114,255);
                 return b;
             }
+            priority=Control("",-170,211,388,()=>
+            {
+                proposal.PreferEarlier=!proposal.PreferEarlier;
+                ConfigureTiming(proposal.Timing);
+                StartReview();
+            });
+            priority.gameObject.SetActive(false);
             timing=Control("Simultaneous",-469,319,390,ChooseTiming);
             expiry=Control("Expires   /   Never",375,375,250,ChooseExpiry);
             MarkDropdown(Caption(expiry));
@@ -325,8 +332,13 @@ internal sealed partial class GroundTrackMap
             options.Add(("Schedule maneuver",ChooseDirection));
             if (current?.Body && recipients.Any(b=>b!=current.Body))
             {
-                options.Add(("Match reference altitude",()=>BeginCommands(new FleetCommand {Timing=FleetTiming.ReferenceAltitude})));
-                options.Add(("Match reference orbit",()=>BeginCommands(new FleetCommand {Timing=FleetTiming.Reference})));
+                options.Add(("Match reference orbit",()=>
+                {
+                    var leader=current.Body;
+                    bool layout=recipients.Any(b=>b!=leader && FormationTransfer.Shared(Ctx,leader,b,out _));
+                    BeginCommands(new FleetCommand { Reference=leader,
+                        Timing=layout ? FleetTiming.Formation : FleetTiming.ReferenceAltitude });
+                }));
             }
             options.Add(("Set attitude",ChoosePointing));
             options.Add(("Configure propulsion",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Engine })));
@@ -365,6 +377,7 @@ internal sealed partial class GroundTrackMap
             commandTitle.rectTransform.anchoredPosition=new Vector2(-109,375);
             commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,1110);
             proposal=command;
+            priority.gameObject.SetActive(false);
             customExpiry=false;
             coordination=null;
             expiry.gameObject.SetActive(false);
@@ -427,8 +440,9 @@ internal sealed partial class GroundTrackMap
             FleetTiming.Descending=>"Descending node",
             FleetTiming.Apogee=>"Next apogee",
             FleetTiming.Perigee=>"Next perigee",
-            FleetTiming.Reference=>"Match reference orbit",
-            FleetTiming.ReferenceAltitude=>"Match reference altitude",
+            FleetTiming.Formation=>"Restore slots",
+            FleetTiming.Reference=>"Same path",
+            FleetTiming.ReferenceAltitude=>"Heights only",
             FleetTiming.Receipt=>"Upon receipt",
             FleetTiming.AfterReceipt=>"Delay after receipt",
             FleetTiming.Coordinated=>"Simultaneous",
@@ -437,15 +451,23 @@ internal sealed partial class GroundTrackMap
 
         private void ChooseTiming()
         {
-            var modes=Enum.GetValues(typeof(FleetTiming)).Cast<FleetTiming>().Where(m=>(int)m<=(int)FleetTiming.ReferenceAltitude);
+            if (proposal.IsTransfer)
+            {
+                if (recipients.Any(b=>b!=proposal.Reference && FormationTransfer.Shared(Ctx,proposal.Reference,b,out _)))
+                    options.Add(("Restore slots",()=>SetTiming(FleetTiming.Formation)));
+                options.Add(("Heights only",()=>SetTiming(FleetTiming.ReferenceAltitude)));
+                options.Add(("Same path",()=>SetTiming(FleetTiming.Reference)));
+                OpenMenu("Match reference orbit","Restore slots keeps the plane layout and spacing. Heights only keeps each current plane. Same path requires a shared plane.");
+                return;
+            }
+            var modes=Enum.GetValues(typeof(FleetTiming)).Cast<FleetTiming>().Where(m=>(int)m<(int)FleetTiming.Reference);
             if (Ctx.GroundControl)
                 modes=new[]{FleetTiming.Receipt,FleetTiming.AfterReceipt,FleetTiming.Coordinated,FleetTiming.Simultaneous,
-                    FleetTiming.Apogee,FleetTiming.Perigee,FleetTiming.Position,FleetTiming.Ascending,FleetTiming.Descending,
-                    FleetTiming.ReferenceAltitude,FleetTiming.Reference};
+                    FleetTiming.Apogee,FleetTiming.Perigee,FleetTiming.Position,FleetTiming.Ascending,FleetTiming.Descending};
             foreach (var mode in modes)
                 options.Add((TimingLabel(mode),()=>SetTiming(mode)));
             OpenMenu("Burn timing",Ctx.GroundControl ? "Simultaneous estimates coverage. Fixed time uses your deadline." :
-                "Reference uses the inspected spacecraft. Times are relative to now.");
+                "Times are relative to now.");
         }
 
 
@@ -487,8 +509,10 @@ internal sealed partial class GroundTrackMap
             fieldNames[0].gameObject.SetActive(mode!=FleetTiming.Receipt);
             if (!proposal.Reference) proposal.Reference=current?.Body;
             bool match=proposal.IsTransfer;
-            Caption(timing).text="Burn timing   /   "+TimingLabel(mode);
-            commandTitle.text=$"{(match ? TimingLabel(mode) : proposal.Direction.ToDisplayName()+" burn")}     /     {recipients.Length} spacecraft     /     Clock held";
+            priority.gameObject.SetActive(mode==FleetTiming.Formation);
+            Caption(priority).text=proposal.PreferEarlier ? "Prefer earlier arrival" : "Prefer lower fuel use";
+            Caption(timing).text=(match ? "Match   /   " : "Burn timing   /   ")+TimingLabel(mode);
+            commandTitle.text=$"{(match ? "Match reference orbit" : proposal.Direction.ToDisplayName()+" burn")}     /     {recipients.Length} spacecraft     /     Clock held";
             timingNote.text=mode switch
             {
                 FleetTiming.Receipt=>"Each spacecraft burns after its own upload and any earlier orders.",
@@ -497,15 +521,14 @@ internal sealed partial class GroundTrackMap
                 FleetTiming.Simultaneous when Ctx.GroundControl=>"Same ignition for all. Only spacecraft that receive orders in time will burn.",
                 FleetTiming.Simultaneous=>"All spacecraft ignite together after the delay.",
                 FleetTiming.Position=>"Angle from ascending node along flight direction. Equatorial orbits start at +X.",
-                FleetTiming.Reference=>$"{proposal.Reference?.name}   /   Same plane and ellipse. For other planes choose Match reference altitude.",
-                FleetTiming.ReferenceAltitude=>$"{proposal.Reference?.name}   /   Match perigee and apogee in each satellite's own plane.",
+                FleetTiming.Formation or FleetTiming.Reference or FleetTiming.ReferenceAltitude=>"Choose a coasting reference.",
                 _=>"Each satellite starts at its first eligible crossing after the delay and queued burns."
             };
             if (match && proposal.Reference)
             {
                 var target=Orbit(all.First(e=>e.Body==proposal.Reference));
                 timingNote.text=$"{proposal.Reference.name}    /    Pe {target[1]}    /    Ap {target[0]}    /    "+
-                    (mode==FleetTiming.Reference ? "Same plane and ellipse" : "Keep each plane");
+                    (mode==FleetTiming.Formation ? "Preserve planes and spacing" : mode==FleetTiming.Reference ? "Same plane and ellipse" : "Keep each plane");
             }
             fieldNames[0].text=mode==FleetTiming.Coordinated ? "Safety margin (s)" :
                 flexible ? "Delay after receipt (s)" : mode==FleetTiming.Simultaneous ? "Delay from now (s)" : "Earliest start (s from now)";
@@ -631,8 +654,9 @@ internal sealed partial class GroundTrackMap
             later.interactable=start+reviewNames.Length<reviews.Count;
             commandRange.text=reviews.Count==0 ? "" : $"{start+1}-{Math.Min(start+reviewNames.Length,reviews.Count)} of {reviews.Count}";
             int leaders=reviews.Count(row=>row.IsLeader);
+            int aligned=reviews.Count(row=>row.InSlot);
             commandSummary.text=computing ? $"Predicting {reviews.Count} / {recipients.Length}" : !reviewed ?
-                "Updating preview..." : $"{ready} ready     /     {reviews.Count-ready-leaders} blocked"+
+                "Updating preview..." : $"{ready} ready     /     {reviews.Count-ready-leaders-aligned} blocked"+
                 (leaders>0 ? "     /     1 reference" : "")+
                 (proposal.Action==FleetCommand.Kind.Burn ? $"     /     {totalFuel:N3} kg total" : "");
             viewNodes.interactable=reviewed && reviews.Any(r=>r.CanInspect);
@@ -640,9 +664,9 @@ internal sealed partial class GroundTrackMap
             if (Ctx.GroundControl && reviewed)
             {
                 int offline=reviews.Count(r=>r.Error==null && map.Contact(r.Body).Site==0);
-                commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   {totalFuel:N3} kg   /   6 s per upload. Offline commands wait for contact.";
+                commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked   /   {totalFuel:N3} kg   /   6 s per upload. Offline commands wait for contact.";
                 if (proposal.Action==FleetCommand.Kind.Burn && proposal.Flexible)
-                    commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   "+
+                    commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked   /   "+
                         (map.Stations.Count==0 ? "Add a station in Ground Track to deliver these orders." :
                         $"{totalFuel:N3} kg estimated   /   90 min upload forecast");
                 else if (proposal.Timing==FleetTiming.Coordinated)
@@ -658,7 +682,7 @@ internal sealed partial class GroundTrackMap
                     double latest=reviews.Where(r=>r.Error==null).Max(r=>r.Node.burnTime)-proposal.Epoch;
                     double slots=(System.Math.Ceiling(latest/GroundUplinks.Seconds)-1)*Enumerable.Range(0,map.Stations.Count).Sum(i=>map.StationRuleAt(i).Capacity);
                     if (slots<ready)
-                        commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders} blocked   /   At most {slots:0} can upload before ignition. Increase the delay or add stations.";
+                        commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked   /   At most {slots:0} can upload before ignition. Increase the delay or add stations.";
                 }
                 for(int i=0;i<reviewValues.Length && start+i<reviews.Count;i++)
                 {
@@ -686,6 +710,16 @@ internal sealed partial class GroundTrackMap
                     var contact=r.Node!=null ? burnCells[i,0] : reviewValues[i];
                     contact.text=r.Node!=null ? state : state+"   /   "+r.Description;
                     contact.color=link.Site==0 || state=="Upload too late" ? new Color32(255,196,111,255) : Green;
+                }
+            }
+            if (reviewed && proposal.Timing==FleetTiming.Formation)
+            {
+                if (aligned>0) commandSummary.text+=$"   /   {aligned} in slot";
+                if (ready>0 && !Ctx.GroundControl)
+                {
+                    var plans=reviews.Where(r=>r.Error==null);
+                    double finish=plans.Max(r=>r.Second.predictedBurnEndTime)-proposal.Epoch;
+                    commandSummary.text+=$"   /   {ready*2} burns   /   Finish +{FleetClock(finish)}   /   Max arrival error {Math.Ceiling(plans.Max(r=>r.SlotError)*1000):0} m";
                 }
             }
             Caption(submit).text=Ctx.GroundControl ? $"Queue {ready} for upload" : $"Confirm for {ready} ready spacecraft";
@@ -797,7 +831,7 @@ internal sealed partial class GroundTrackMap
                 if (proposal.Timing==FleetTiming.Coordinated && ready!=recipients.Length) return;
             }
             int sent=Ctx.Uplinks.Journal.Submit(Ctx,proposal,reviews);
-            notice=$"{sent} commands accepted. {reviews.Count(r=>!r.IsLeader)-sent} skipped. Open Activity to check results.";
+            notice=$"{sent} commands accepted. {reviews.Count(r=>!r.IsLeader && !r.InSlot)-sent} skipped. Open Activity to check results.";
             if (Ctx.GroundControl && sent>0)
             {
                 if (proposal.Action==FleetCommand.Kind.Burn) Ctx.Uplinks.StartBatch(proposal.Batch,sent);

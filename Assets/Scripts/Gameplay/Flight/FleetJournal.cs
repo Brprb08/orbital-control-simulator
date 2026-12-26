@@ -14,7 +14,7 @@ public sealed class FleetOperation
     public string id, title, reference;
     public double created, amount, delay, degrees, lifetime;
     public int kind, direction, timing;
-    public bool ground, byDuration;
+    public bool ground, byDuration, preferEarlier;
     public Result[] results;
 
     public sealed class Result
@@ -62,10 +62,10 @@ internal sealed class FleetJournal
             id=command.Batch, created=command.Epoch, ground=ctx.GroundControl,
             kind=(int)command.Action, direction=(int)command.Direction, timing=(int)command.Timing,
             reference=command.Reference ? command.Reference.ScenarioId : null, degrees=command.Degrees,
-            amount=command.Amount, delay=command.Delay, lifetime=command.Lifetime, byDuration=command.ByDuration,
+            amount=command.Amount, delay=command.Delay, lifetime=command.Lifetime, byDuration=command.ByDuration, preferEarlier=command.PreferEarlier,
             title=command.Action switch {
                 FleetCommand.Kind.Burn=>command.IsTransfer ? command.Timing==FleetTiming.ReferenceAltitude ?
-                    "Match altitude" : "Match orbit" : command.Direction.ToDisplayName()+" burn",
+                    "Match altitude" : command.Timing==FleetTiming.Formation ? "Restore slots" : "Match orbit" : command.Direction.ToDisplayName()+" burn",
                 FleetCommand.Kind.Engine=>"Configure propulsion",
                 FleetCommand.Kind.Point=>"Point "+command.Pointing,
                 _=>"Cancel burns"
@@ -76,7 +76,7 @@ internal sealed class FleetJournal
         foreach(var review in reviews)
         {
             var b=review.Body;
-            if (!b || review.IsLeader) continue;
+            if (!b || review.IsLeader || review.InSlot) continue;
             var member=b.GetComponent<ConstellationMember>();
             var row=new FleetOperation.Result {
                 body=b.ScenarioId, name=b.name, group=member ? member.constellationName : null,

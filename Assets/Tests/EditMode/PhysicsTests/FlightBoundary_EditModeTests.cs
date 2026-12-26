@@ -48,11 +48,24 @@ public class FlightBoundary_EditModeTests
     {
         var work = new TrajectoryMatchedPredictionWorkItem(
             new double3(700, 0, 0), new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 10000000, 0.02f, 10000);
+            100, 0, 0, 398.6004418, 10000000, 0.2f, 10000);
+        // Allow the timer to fire even with the faster adaptive coast.
         using var cancellation = new CancellationTokenSource();
         cancellation.CancelAfter(20);
         Assert.Throws<OperationCanceledException>(() =>
             TrajectoryMatchedPredictor.Predict(work, cancellation.Token));
+    }
+
+    [Test]
+    public void Long_prediction_keeps_all_timed_samples_beyond_display_budget()
+    {
+        var work = new TrajectoryMatchedPredictionWorkItem(
+            new double3(700, 0, 0), new double3(0, 0.75, 0),
+            100, 0, 0, 398.6004418, 10000, 20, 10000);
+        var forecast = TrajectoryMatchedPredictor.Predict(work);
+        Assert.AreEqual(10000, forecast.Points.Length);
+        Assert.AreEqual(20, forecast.SampleDeltaTime);
+        Assert.AreEqual(forecast.Points[9999], forecast.DisplayPoints[forecast.DisplayPoints.Length - 1]);
     }
 
     [Test]

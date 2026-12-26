@@ -3,7 +3,7 @@ public class VectorOverlayUIController
     private readonly UIReferences.Trajectory refs;
     private readonly NBodyVectorOverlayController vectorOverlayController;
 
-    private bool vectorsVisible = true;
+    private ToggleButton overlayStyle;
 
     public VectorOverlayUIController(UIReferences.Trajectory refs, NBodyVectorOverlayController vectorOverlayController)
     {
@@ -13,8 +13,8 @@ public class VectorOverlayUIController
 
     public void Initialize()
     {
-        if (vectorOverlayController != null)
-            vectorsVisible = vectorOverlayController.showVectors;
+        if (refs.toggleOptionsPanel)
+            overlayStyle = refs.toggleOptionsPanel.GetComponentInChildren<ToggleButton>(true);
 
         RefreshLabel();
     }
@@ -25,7 +25,6 @@ public class VectorOverlayUIController
             return;
 
         vectorOverlayController.ToggleFromUI();
-        vectorsVisible = vectorOverlayController.showVectors;
         RefreshLabel();
     }
 
@@ -41,6 +40,10 @@ public class VectorOverlayUIController
 
     public void RefreshLabel()
     {
+        bool vectorsVisible = vectorOverlayController && vectorOverlayController.showVectors;
+        // Vectors start hidden, so their default tint corresponds to the other overlays being visible.
+        if (overlayStyle) overlayStyle.ApplyOverlayTint(refs.vectorToggleButton, !vectorsVisible);
+
         if (refs.vectorToggleButtonText == null)
             return;
 

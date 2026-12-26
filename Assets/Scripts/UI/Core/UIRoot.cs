@@ -240,11 +240,19 @@ public partial class UIRoot : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (ctx?.Scenarios?.Open == true) return;
+        if (ctx?.Scenarios?.Open == true)
+        {
+            groundTrack?.TickTransfer(false);
+            return;
+        }
         flightUI?.Tick();
         trackingPicker?.Sync();
         targetPicker?.Sync();
         groundTrack?.CheckDropdown();
+        groundTrack?.TickTransfer(cameraTracker.IsEarthView && mapButton && mapButton.gameObject.activeInHierarchy &&
+            !ctx.IsMission && !ctx.TimeController.IsPlanningHeld && !ctx.ThrustController.IsThrusting &&
+            tutorialController?.IsOpen!=true && !flightUI.Rendezvous.IsModeActive,
+            flightUI.PanelState!=0 && gameplayVisible);
         UpdateWorkspace();
         if (groundTrack != null && groundTrack.Editing)
         {
@@ -290,6 +298,8 @@ public partial class UIRoot : MonoBehaviour
 
     private void OnDestroy()
     {
+        // Disposing a scheduled rendezvous clears its nodes and requests a HUD refresh.
+        initialized = false;
         UnbindCameraEvents();
         buttons.Clear();
 
@@ -391,7 +401,7 @@ public partial class UIRoot : MonoBehaviour
 
     public void RefreshFlightUi()
     {
-        if (cameraTracker != null && cameraModeUI != null)
+        if (initialized && cameraTracker != null && cameraModeUI != null)
             ApplyFlightControls(CurrentView());
     }
 

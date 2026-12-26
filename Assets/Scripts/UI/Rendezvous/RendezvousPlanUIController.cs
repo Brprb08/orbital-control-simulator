@@ -72,6 +72,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             settingsLabel = settings.GetComponentInChildren<TMP_Text>(true);
             buttons.Bind(settings, () => { editingSettings = !editingSettings; Refresh(); });
         }
+        StyleControls();
         if (refs.rendezvousBurnCountDropdown != null)
         {
             refs.rendezvousBurnCountDropdown.ClearOptions();
@@ -207,7 +208,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             CancelAll(); this.controlled = controlled; this.target = target;
             editingSettings = false;
             if (target != null) completedMessage = null;
-            if (target != null) message = "Choose an arrival, then select Build Plan to preview the burns.";
+            if (target != null) message = "Select Build Plan to preview the burns.";
             nextReadoutTime = 0;
         }
         this.visible = visible;
@@ -556,6 +557,65 @@ public sealed class RendezvousPlanUIController : IDisposable
         Refresh();
     }
 
+    private RectTransform controls;
+    private TMP_Text heading;
+    private const float Center = -676, Bottom = -499;
+
+    private void StyleControls()
+    {
+        if (!refs.rendezvousPanel) return;
+        controls = FlightPanelStyle.Background(refs.rendezvousPanel.transform, "Rendezvous background");
+        var selection = refs.rendezvousSelectionText;
+        heading = FlightPanelStyle.Heading(controls, selection, "RENDEZVOUS");
+        var font = selection ? selection.font : null;
+        if (selection)
+        {
+            selection.color = FlightPanelStyle.Ink;
+            selection.fontSizeMax = 18;
+            selection.fontSizeMin = 15;
+            selection.alignment = TextAlignmentOptions.MidlineRight;
+            selection.textWrappingMode = TextWrappingModes.NoWrap;
+            selection.overflowMode = TextOverflowModes.Ellipsis;
+        }
+
+        void Field(UnityEngine.UI.Selectable field, float offset = 0, float width = 440)
+        {
+            if (!field) return;
+            if (field is TMP_Dropdown dropdown) FlightPanelStyle.Dropdown(dropdown, font);
+            FlightPanelStyle.Place(field, Center + offset, 0, width, 40);
+            // Arrival and settings captions are siblings of the dropdown's value.
+            foreach (Transform child in field.transform)
+            {
+                if (!child.TryGetComponent<TMP_Text>(out var caption) ||
+                    (field is TMP_Dropdown list && caption == list.captionText)) continue;
+                FlightPanelStyle.Place(caption, 0, 34, width, 22);
+                if (font) caption.font = font;
+                caption.color = FlightPanelStyle.Ink;
+                caption.fontSizeMax = 16;
+            }
+        }
+        Field(refs.rendezvousTargetDropdown);
+        Field(arrivalModeDropdown);
+        Field(waypointDirectionDropdown, -114, 212);
+        Field(waypointDistanceInput, 114, 212);
+        FlightPanelStyle.NumberField(waypointDistanceInput, font, "Meters");
+        Field(refs.rendezvousBurnCountDropdown, -114, 212);
+        Field(refs.rendezvousTimingPreferenceDropdown, 114, 212);
+        Field(refs.rendezvousPlanChoiceDropdown);
+
+        FlightPanelStyle.StyleButton(refs.rendezvousViewTargetButton, Center - 114, 0, 212, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousCancelTargetButton, Center + 114, 0, 212, font: font);
+        FlightPanelStyle.StyleButton(settings, Center, 0, 440, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousBuildPlanButton, Center - 150, Bottom + 36, primary: true, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousSchedulePlanButton, Center, Bottom + 36, primary: true, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousCancelPlanButton, Center + 150, Bottom + 36, destructive: true, font: font);
+        if (refs.rendezvousPlanText)
+        {
+            refs.rendezvousPlanText.color = FlightPanelStyle.Ink;
+            refs.rendezvousPlanText.fontSizeMax = 18;
+        }
+    }
+
     private static void MoveRow(Component field, float y)
     {
         if (!field || !(field.transform is RectTransform rect)) return;
@@ -563,9 +623,13 @@ public sealed class RendezvousPlanUIController : IDisposable
     }
 
     // Grow upward from the fixed plan action row. Hidden rows consume no space.
-    private void LayoutRows(bool selected, bool edit, bool waypoint, bool alternatives)
+    private void LayoutRows(bool selected, bool edit, bool waypoint, bool alternatives, bool scheduled)
     {
-        float y = -430;
+        bool actions = selected || scheduled || task != null;
+        UIHelpers.SetActive(refs.rendezvousBuildPlanButton?.gameObject, actions);
+        UIHelpers.SetActive(refs.rendezvousSchedulePlanButton?.gameObject, actions);
+        UIHelpers.SetActive(refs.rendezvousCancelPlanButton?.gameObject, actions);
+        float y = Bottom + 36 + (actions ? 52 : 0);
         if (selected)
         {
             if (alternatives)
@@ -597,15 +661,20 @@ public sealed class RendezvousPlanUIController : IDisposable
             y += 52;
         }
         MoveRow(refs.rendezvousTargetDropdown, y);
-        MoveRow(refs.rendezvousSelectionText, y + 52);
-        if (refs.rendezvousPlanText)
+        float header = y + 52;
+        var readout = refs.rendezvousPlanText;
+        if (readout && !string.IsNullOrEmpty(readout.text))
         {
-            const float top = 365;
-            float bottom = y + 86;
-            var rect = refs.rendezvousPlanText.rectTransform;
-            rect.sizeDelta = new Vector2(484, top - bottom);
-            rect.anchoredPosition = new Vector2(-676, (top + bottom) / 2);
+            // Cap the review at the top HUD and let TMP fit longer four-burn plans.
+            float height = Mathf.Min(321 - header, Mathf.Ceil(readout.GetPreferredValues(readout.text, 440, Mathf.Infinity).y) + 4);
+            FlightPanelStyle.Place(readout, Center, y + 36 + height / 2, 440, height);
+            header += height + 16;
         }
+        FlightPanelStyle.Place(refs.rendezvousSelectionText, Center + 80, header, 280, 32);
+        float top = header + 28;
+        float middle = (top + Bottom) / 2;
+        FlightPanelStyle.Place(controls, Center, middle, 488, top - Bottom);
+        FlightPanelStyle.Place(heading, -144, header - middle, 152, 32);
     }
 
     private void Refresh()
@@ -632,7 +701,6 @@ public sealed class RendezvousPlanUIController : IDisposable
                     $"Settings   /   {burns.options[burns.value].text}   /   {timing.options[timing.value].text}";
             }
         }
-        LayoutRows(selected, edit, waypoint, proposal != null && choices?.Length > 1);
         bool validGoal = controlled != null && target != null && TryArrivalGoal(out _);
         if (arrivalModeDropdown != null) arrivalModeDropdown.interactable = !IsCalculating;
         if (waypointDirectionDropdown != null) waypointDirectionDropdown.interactable = !IsCalculating;
@@ -650,6 +718,12 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (refs.rendezvousSchedulePlanButton != null) refs.rendezvousSchedulePlanButton.interactable = visible && proposal != null && task == null &&
             (!scheduled || runtime != null && !runtime.IsNodeBurnInProgress) && !alreadyRendezvoused;
         if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || task != null || scheduled;
+        RefreshPlanText(selected, scheduled, validGoal, alreadyRendezvoused);
+        LayoutRows(selected, edit, waypoint, proposal != null && choices?.Length > 1, scheduled);
+    }
+
+    private void RefreshPlanText(bool selected, bool scheduled, bool validGoal, bool alreadyRendezvoused)
+    {
         if (refs.rendezvousPlanText == null) return;
         if (!selected && !scheduled)
         {
