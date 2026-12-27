@@ -10,7 +10,7 @@ using System.Linq;
 public static partial class RendezvousPlanner
 {
     // Shared 20 km altitude floor: one simulation unit is 10 km.
-    private const double MinimumTransferAltitudeUnits = 20000.0 / SimulationUnits.MetersPerUnit;
+    private const double MinimumTransferAltitudeUnits = SimulationLimits.MinimumTransferAltitudeUnits;
 
     // Weight velocity error as the distance it accumulates over five minutes.
     private const double VelocityResidualScaleSeconds = 300;
@@ -77,6 +77,18 @@ public static partial class RendezvousPlanner
         }
 
         choices.Insert(saveFuel ? 0 : choices.Count, efficient);
+        // Phasing options depart together. Start-time ranking alone would hide
+        // an earlier arrival, even when a small fuel premium saves many hours.
+        if (efficient.Phasing && choices.Count < 3)
+        {
+            foreach (var plan in byFuel)
+            {
+                if (!plan.Phasing || choices.Contains(plan) || plan.DeltaV > efficient.DeltaV + Math.Max(10, efficient.DeltaV) ||
+                    plan.ArrivalSeconds > .75 * choices[choices.Count - 1].ArrivalSeconds) continue;
+                choices.Add(plan);
+                if (choices.Count == 3) break;
+            }
+        }
         var best = choices[0];
         // Preserve every validated candidate for preference switches and expired departures.
         foreach (var candidate in byFuel)

@@ -40,18 +40,38 @@ public sealed class ScenarioData
         public float radiusM, thrustN, ispS, throttle, dragAreaM2, dragCoefficient, density;
         public bool unlimited, departed, snap;
         public int plane, slot, pointing;
+        public SpacingTimer spacing;
+        public bool maintenanceExcluded;
         public float[] rotation, direction;
         public float slew, roll;
+    }
+
+    // Optional in v2. Recompute the signed error from live states on load.
+    public sealed class SpacingTimer
+    {
+        public double since;
+        public bool ahead, confirmed;
     }
 
     public sealed class Layout
     {
         public string id, name;
         public int planes, slots, phase;
+        // Absent in saves that deployed elliptical fleets at equal angles.
+        public bool timeSpaced;
         public double massKg, fuelKg, axisM, eccentricity, inclinationDeg, perigeeDeg, raanDeg, spreadDeg, anomalyDeg;
 
+        internal static Layout FromDefinition(string id, ConstellationDefinition d) => new()
+        {
+            id=id, name=d.NamePrefix, planes=d.Planes, slots=d.SatellitesPerPlane, phase=d.WalkerPhase,
+            massKg=d.Mass, fuelKg=d.FuelMassKg, axisM=d.SemiMajorAxisMeters, eccentricity=d.Eccentricity,
+            inclinationDeg=d.InclinationDeg, perigeeDeg=d.ArgumentOfPerigeeDeg, raanDeg=d.RaanStartDeg,
+            spreadDeg=d.RaanSpreadDeg, anomalyDeg=d.TrueAnomalyOffsetDeg, timeSpaced=!d.LegacyAngleSpacing
+        };
+
         internal ConstellationDefinition Definition() => new(name, massKg, axisM, eccentricity,
-            inclinationDeg, perigeeDeg, raanDeg, spreadDeg, planes, slots, phase, anomalyDeg, fuelKg);
+            inclinationDeg, perigeeDeg, raanDeg, spreadDeg, planes, slots, phase, anomalyDeg, fuelKg,
+            legacyAngleSpacing: !timeSpaced);
     }
 
     public sealed class Site
@@ -67,6 +87,19 @@ public sealed class ScenarioData
         internal int Capacity => channels==0 ? 1 : channels;
     }
 
+    // Accepted station keeping intent. Rebuild all transient search and
+    // clearance work from the loaded flight state.
+    public sealed class Maintenance
+    {
+        public string body, reference, batch;
+        public double nextAttempt, fuelLimit, delay;
+        public int attempts;
+        public bool wholePlane, preferEarlier;
+        // Immutable starting guesses only. Never scheduled without a new prediction.
+        public ScenarioPlan.Command[] estimate;
+        internal Maintenance Copy() => (Maintenance)MemberwiseClone();
+    }
+
     public sealed class Upload
     {
         public string id, body;
@@ -75,7 +108,9 @@ public sealed class ScenarioData
         // Missing timing in legacy saves means a fixed ignition.
         public int timing;
         public double delay, amount, angle;
-        public bool byDuration, preferEarlier;
+        public bool byDuration, preferEarlier, maintainSpacing, wholePlane;
+        public double fuelLimit;
+        public string cancelMaintenance;
         public string batch;
         internal bool Flexible => timing!=0 && timing!=(int)FleetTiming.Coordinated;
         public float thrust, isp, scale;
@@ -97,6 +132,7 @@ public sealed class ScenarioData
         public bool beamOutline, requireUplink;
         public int stationBudget;
         public Upload[] outbox;
+        public Maintenance[] maintenance;
         public FleetOperation[] operations;
         public string lastBatch;
         public int batchSize, batchDelivered, batchCompleted;
@@ -179,6 +215,9 @@ public sealed class ScenarioData
                 c.group = null;
                 issues.Add($"{c.name} kept as an independent satellite. Invalid slot.");
             }
+            if (string.IsNullOrEmpty(c.group)) c.maintenanceExcluded = false;
+            if (c.spacing != null && (c.maintenanceExcluded || string.IsNullOrEmpty(c.group) || !Range(c.spacing.since, simulationSeconds)))
+                c.spacing = null;
             keep.Add(c);
         }
         if (keep.Count == 0 && satellites.Length > 0) throw new InvalidDataException("No valid satellites remain.");

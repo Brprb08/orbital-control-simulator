@@ -9,6 +9,20 @@ internal sealed partial class GroundTrackMap
         {
             var id=focus?.Id;
             var batch=operation?.id;
+            var body=focus?.Live?.Body;
+            if (Ctx.Maintenance.Has(body,batch))
+            {
+                options.Add((Ctx.GroundControl ? "Queue cancellation" : "Cancel correction",()=>
+                {
+                    Ctx.Uplinks.CancelMaintenance(body,batch);
+                    Refresh();
+                }));
+                options.Add(("Keep correction",Refresh));
+                OpenMenu("Cancel station keeping?",Ctx.GroundControl ?
+                    "Cancellation needs contact before the first burn. The spacecraft keeps planning until then." :
+                    "This stops onboard planning for this spacecraft.");
+                return;
+            }
             var ticket=Ctx.Uplinks.Pending.FirstOrDefault(t=>t.Data.batch==batch && t.Data.body==id);
             if (ticket!=null) ConfirmWithdrawal(new[]{ticket});
             else Refresh();
@@ -38,7 +52,7 @@ internal sealed partial class GroundTrackMap
                 var waiting=active.Where(c=>c.Order.Pending).Select(c=>c.Id).ToHashSet();
                 var pending=Ctx.Uplinks.Pending.Where(t=>t.Data.batch==operation.id && waiting.Contains(t.Data.body)).ToArray();
                 var missed=active.Where(c=>Matches(c.Order,5) || c.Order.state==FleetState.Blocked).Select(c=>c.Live.Body).ToArray();
-                if (missed.Length>0 && operation.kind==(int)FleetCommand.Kind.Burn && operation.ground==Ctx.GroundControl &&
+                if (missed.Length>0 && !operation.maintainSpacing && operation.kind==(int)FleetCommand.Kind.Burn && operation.ground==Ctx.GroundControl &&
                     Enum.IsDefined(typeof(FleetTiming),operation.timing) && Enum.IsDefined(typeof(BurnType),operation.direction))
                 {
                     var timingMode=(FleetTiming)operation.timing;

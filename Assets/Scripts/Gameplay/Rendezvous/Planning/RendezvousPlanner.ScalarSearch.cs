@@ -43,16 +43,45 @@ public static partial class RendezvousPlanner
             return SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress,
                 burnCount, timingPreference, settings.WithoutFuelBudget());
         }
-        // Radius ratio alone does not make a transfer a 3D problem. Circular,
-        // coplanar LEO/GEO-style rendezvous are exactly the cases for which the
-        // analytic Hohmann/phasing seeds below are strongest. Sending them to
-        // the generic Lambert corrector was both slower and much more likely to
-        // select an unnecessarily expensive zero-revolution arc.
-        if (settings.Goal.Mode == ArrivalMode.Intercept || ea > 0.02 || eb > 0.02 || planeAngle > 0.05)
-            return SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress, burnCount, timingPreference, settings: settings);
+        Result circular = null;
+        if ((settings.Goal.Mode == ArrivalMode.Safe || settings.Goal.Mode == ArrivalMode.Waypoint) &&
+            ea <= .02 && eb <= .02 && planeAngle <= .7 && Math.Abs(ra - rb) < .04 * ra)
+        {
+            circular = TryCircularWindows(a, b, engine, epoch, ta, tb, ra, rb, burnCount,
+                timingPreference, settings, progress, cancel, out double estimate);
+            // Only take the shortcut when a validated transfer is already
+            // close to the drift / orbit-change estimate. Otherwise compare
+            // the general search as well, keeping both sets of proposals.
+            if (circular != null && circular.Candidates[0].DeltaV <= estimate + Math.Max(10, estimate * .12))
+                return circular;
+        }
+
+        // Coplanar circular transfers benefit from tangential seeds even
+        // when the two radii differ greatly (for example, LEO to GEO).
+        var general = settings.Goal.Mode == ArrivalMode.Intercept || ea > .02 || eb > .02 || planeAngle > .05
+            ? SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress, burnCount, timingPreference, settings)
+            : SolveTangential(a, b, engine, cancel, epoch, planningHorizon, progress, burnCount,
+                timingPreference, settings, ra, rb, ta, tb, ha);
+        return ComparePlans(circular, general, timingPreference, settings);
+    }
+
+    private static Result ComparePlans(Result first, Result alternative, TimingPreference preference, Settings settings)
+    {
+        if (first == null) return alternative;
+        if (!alternative.Success) return first;
+        var pool = new List<Result>(first.Candidates);
+        pool.AddRange(alternative.Candidates);
+        return RankPlans(pool.ToArray(), preference, settings);
+    }
+
+    private static Result SolveTangential(TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
+        Propulsion engine, CancellationToken cancel, double epoch, double planningHorizon, Progress progress,
+        int burnCount, TimingPreference timingPreference, Settings settings, double ra, double rb,
+        double ta, double tb, double3 ha)
+    {
         const double lead = 120;
         if (!KeplerPropagator.TryPropagateUniversal(a.StartPosition, a.StartVelocity, a.Mu, lead, out var pa, out _) || !KeplerPropagator.TryPropagateUniversal(b.StartPosition, b.StartVelocity, b.Mu, lead, out var pb, out _))
-            return Fail("Unable to seed the transfer from these states.");
+            return new Result { Message = "Unable to seed the transfer from these states." };
         double phase = Math.Atan2(math.dot(ha, math.cross(pa, pb)), math.dot(pa, pb));
         double transferAxis = (ra + rb) * 0.5;
         double transferTime = Math.PI * Math.Sqrt(transferAxis * transferAxis * transferAxis / a.Mu);
@@ -362,10 +391,7 @@ public static partial class RendezvousPlanner
 
         var alternative = SolveVectorTransfer(a, b, engine, cancel, epoch, planningHorizon, progress,
             burnCount, timingPreference, settings);
-        if (!alternative.Success) return result;
-        var pool = new List<Result>(result.Candidates);
-        pool.AddRange(alternative.Candidates);
-        return RankPlans(pool.ToArray(), timingPreference, settings);
+        return ComparePlans(result, alternative, timingPreference, settings);
     }
 
     private static double Budget(double[] x)

@@ -13,6 +13,15 @@ public sealed class ConstellationMember : MonoBehaviour
     public int slotIndex;
     public int memberIndex;
     public bool hasDepartedIdealSlot;
+    internal FormationSpacing.Reading Spacing { get; set; }
+    internal bool MaintenanceExcluded { get; private set; }
+
+    internal void SetMaintenanceExcluded(bool excluded)
+    {
+        if (MaintenanceExcluded == excluded) return;
+        MaintenanceExcluded = excluded;
+        Spacing = default;
+    }
 
     public void Configure(
         string id,
@@ -27,6 +36,8 @@ public sealed class ConstellationMember : MonoBehaviour
         slotIndex = slot;
         memberIndex = index;
         hasDepartedIdealSlot = false;
+        MaintenanceExcluded = false;
+        Spacing = default;
     }
 
     public void MarkDepartedFromIdeal()

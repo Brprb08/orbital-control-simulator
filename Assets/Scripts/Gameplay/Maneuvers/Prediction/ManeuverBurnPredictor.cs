@@ -28,20 +28,55 @@ internal sealed class ManeuverBurnPredictor
         angularMomentumCache = Vector3.up;
     }
 
+    // Capture Unity state once. The numerical path below can then run on a
+    // worker with a private predictor and private maneuver nodes.
+    internal readonly struct Inputs
+    {
+        internal readonly double3 Position, Velocity;
+        internal readonly double Mass, DryMass, Fuel, Flow, J2;
+        internal readonly float Isp, Thrust, Drag, Area;
+        internal readonly bool Unlimited;
+
+        internal Inputs(NBody b)
+        {
+            Position = b.state.position;
+            Velocity = b.state.velocity;
+            Mass = b.state.mass;
+            DryMass = b.DryMassKilograms;
+            Fuel = b.FuelMassKilograms;
+            Flow = b.FuelFlowKilogramsPerSecond;
+            J2 = b.J2Scale;
+            Isp = b.SpecificImpulseSeconds;
+            Thrust = b.EffectiveThrustNewtons;
+            Drag = b.EffectiveDrag;
+            Area = (float)b.DragAreaSquareUnits;
+            Unlimited = b.UnlimitedPropellant;
+        }
+
+        internal CoastPath Coast(double3 p, double3 v, double? mass = null) =>
+            new(p, v, mass ?? (DryMass + Fuel), J2, Drag, Area);
+    }
+
     internal Prediction Predict(
         ManeuverNode node, NBody central, double currentTime,
         double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast)
     {
-        var body = node.targetBody;
+        return Predict(node, new Inputs(node.targetBody), central.TotalMassKilograms, central.state.position,
+            currentTime, burnStartTime, burnDuration, useExactPreview, useProjectedCoast);
+    }
+
+    internal Prediction Predict(ManeuverNode node, Inputs body, double centralMass, double3 centralPosition,
+        double currentTime, double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast)
+    {
         const float scheduleDt = BodyRuntimeCoordinator.BaseSimulationStep;
-        double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
+        double mu = PhysicsConstants.GDouble * centralMass;
         double3 position;
         double3 velocity;
 
         if (useExactPreview)
         {
-            position = node.hasPredictionSeed ? node.predictionSeedPosition : body.state.position;
-            velocity = node.hasPredictionSeed ? node.predictionSeedVelocity : body.state.velocity;
+            position = node.hasPredictionSeed ? node.predictionSeedPosition : body.Position;
+            velocity = node.hasPredictionSeed ? node.predictionSeedVelocity : body.Velocity;
         }
         else
         {
@@ -54,18 +89,18 @@ internal sealed class ManeuverBurnPredictor
             }
             else
             {
-                position = body.state.position;
-                velocity = body.state.velocity;
+                position = body.Position;
+                velocity = body.Velocity;
             }
         }
 
-        massBuffer[0] = node.hasPredictionSeed ? node.predictionSeedMassKg : body.state.mass;
-        dryMassBuffer[0] = body.DryMassKilograms;
-        fuelMassBuffer[0] = node.hasPredictionSeed ? node.predictionSeedFuelKg : body.FuelMassKilograms;
-        specificImpulseBuffer[0] = body.SpecificImpulseSeconds;
-        finiteFuelBuffer[0] = (byte)(body.UnlimitedPropellant ? 0 : 1);
-        dragCoefficientBuffer[0] = useExactPreview ? body.EffectiveDrag : 0f;
-        dragAreaBuffer[0] = useExactPreview ? (float)body.DragAreaSquareUnits : 0f;
+        massBuffer[0] = node.hasPredictionSeed ? node.predictionSeedMassKg : body.Mass;
+        dryMassBuffer[0] = body.DryMass;
+        fuelMassBuffer[0] = node.hasPredictionSeed ? node.predictionSeedFuelKg : body.Fuel;
+        specificImpulseBuffer[0] = body.Isp;
+        finiteFuelBuffer[0] = (byte)(body.Unlimited ? 0 : 1);
+        dragCoefficientBuffer[0] = useExactPreview ? body.Drag : 0f;
+        dragAreaBuffer[0] = useExactPreview ? body.Area : 0f;
         latchedParityBuffer[0] = 0;
         double propulsiveDeltaVWorld = 0.0;
 
@@ -100,7 +135,7 @@ internal sealed class ManeuverBurnPredictor
                 totalDt,
                 substeps,
                 deltaVBuffer,
-                dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer, body.J2Scale
+                dryMassBuffer, fuelMassBuffer, specificImpulseBuffer, finiteFuelBuffer, body.J2
             );
             massBuffer[0] = dryMassBuffer[0] + fuelMassBuffer[0];
             propulsiveDeltaVWorld += deltaVBuffer[0];
@@ -112,7 +147,7 @@ internal sealed class ManeuverBurnPredictor
         if (useExactPreview)
         {
             double coastSeconds = System.Math.Max(0, burnStartTime - currentTime);
-            if (useProjectedCoast && new CoastPath(position, velocity, body, massBuffer[0])
+            if (useProjectedCoast && body.Coast(position, velocity, massBuffer[0])
                 .At(mu, coastSeconds, out var p, out var v))
             {
                 position = p;
@@ -123,12 +158,12 @@ internal sealed class ManeuverBurnPredictor
 
         double3 startPosition = position, startVelocity = velocity;
         Vector3 center = new Vector3(
-            (float)central.state.position.x,
-            (float)central.state.position.y,
-            (float)central.state.position.z
+            (float)centralPosition.x,
+            (float)centralPosition.y,
+            (float)centralPosition.z
         );
 
-        float effectiveThrustNewtons = body.EffectiveThrustNewtons;
+        float effectiveThrustNewtons = body.Thrust;
 
         double remainingBurn = burnDuration;
         // Recompute orbital burn direction each step as the spacecraft moves.
@@ -139,7 +174,7 @@ internal sealed class ManeuverBurnPredictor
             float burnChunkDt = (float)System.Math.Min(scheduleDt, remainingBurn);
             if (!(burnChunkDt > 0)) break;
 
-            if (ManeuverBurnMath.TryBuildBurnCommand(
+            if (ManeuverBurnMath.TryBuildIntegrationCommand(
                     node.burnType,
                     node.usesVectorDirection,
                     node.vectorDirectionWorld,

@@ -85,6 +85,7 @@ internal sealed partial class GroundTrackMap
         private readonly Site[] original;
         private readonly List<Site> draft;
         private NBody[] members;
+        internal Action OnReturn;
         private readonly NetworkSatellites sky;
         private readonly TMP_Text scopeButton;
         private Scope view;
@@ -203,7 +204,7 @@ internal sealed partial class GroundTrackMap
                 rows[i].fontSizeMax=18;
             }
             notice=Label(board,"",-792,-474,1180,18);
-            Btn(board,"Discard",494,-474,172,()=>map.CloseNetwork());
+            Btn(board,"Discard",494,-474,172,ReturnToCaller);
             Btn(board,"Apply network",694,-474,198,Apply,true);
             page=focus/5;
             Forecast();
@@ -322,7 +323,15 @@ internal sealed partial class GroundTrackMap
         private void Back()
         {
             if (dirty || pendingEdit!=null) { Tell("You have a draft. Choose Apply network or Discard to return.",true); return; }
+            ReturnToCaller();
+        }
+
+        // Only an explicit exit restores the calling panel. Closing the map,
+        // loading a scenario or tearing down the UI must leave it closed.
+        private void ReturnToCaller()
+        {
             map.CloseNetwork();
+            OnReturn?.Invoke();
         }
 
         private void Edit()
@@ -612,7 +621,7 @@ internal sealed partial class GroundTrackMap
             map.nextId=next;
             map.plot.ActiveSite=draft.Count==0 ? -1 : focus;
             map.ctx.Scenarios?.Modified();
-            map.CloseNetwork();
+            ReturnToCaller();
         }
 
         internal void Dispose()

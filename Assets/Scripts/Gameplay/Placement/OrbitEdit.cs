@@ -115,6 +115,7 @@ internal sealed class OrbitEdit
     internal NBody Commit()
     {
         ctx.Scenarios?.Modified();
+        ctx.Maintenance.OrbitEdited();
         foreach (var b in Members) b.ClearOnboard();
         if (ClearsPlan) ctx.ManeuverNodeManager.ClearNode();
         NBody focus = Target;

@@ -87,7 +87,8 @@ internal sealed partial class GroundTrackMap
                     int index=menuPage*menuRows.Length+slot;
                     if (index>=results.Count) return;
                     var choose=options[results[index]].action;
-                    CloseMenu();
+                    // A drill-down within a preview keeps its planning hold.
+                    ClearMenu();
                     choose();
                 });
                 var t=Caption(row);
@@ -103,7 +104,14 @@ internal sealed partial class GroundTrackMap
 
         private void CloseMenu()
         {
+            EndCorrections();
+            ClearMenu();
+        }
+
+        private void ClearMenu()
+        {
             menuRoot.gameObject.SetActive(false);
+            if (menuRoot.parent!=board) menuRoot.SetParent(board,false);
             dropdownAnchor=null;
             activeChoice=null;
             EventSystem.current?.SetSelectedGameObject(null);
@@ -114,6 +122,7 @@ internal sealed partial class GroundTrackMap
         // Short toolbar lists open under the control. Searches and confirmations use the full card.
         private void OpenDropdown(Button anchor,string selected=null)
         {
+            if (ViewingNodes) menuRoot.SetParent(nodeBar,false);
             dropdownAnchor=anchor;
             activeChoice=selected;
             OpenMenu("","");
@@ -162,7 +171,7 @@ internal sealed partial class GroundTrackMap
                 var anchor=(RectTransform)dropdownAnchor.transform;
                 float x=anchor.anchoredPosition.x+(width-anchor.sizeDelta.x)/2;
                 menuCard.anchoredPosition=new Vector2(Mathf.Clamp(x,Left+width/2,-Left-width/2),
-                    anchor.anchoredPosition.y-anchor.sizeDelta.y/2-8-height/2);
+                    anchor.anchoredPosition.y+(ViewingNodes ? 1 : -1)*(anchor.sizeDelta.y/2+8+height/2));
             }
             else menuCard.anchoredPosition=new Vector2(-274,Math.Max(287-height/2,-42));
             float top=height/2;
@@ -183,7 +192,8 @@ internal sealed partial class GroundTrackMap
                 var option=options[results[start+i]];
                 b.interactable=option.action!=null;
                 ((RectTransform)b.transform).sizeDelta=new Vector2(width-(compact ? 18 : 52),44);
-                b.image.color=compact && option.name==activeChoice ? Active : compact ? Idle : new Color32(30,80,106,255);
+                b.image.color=corrections!=null && option.action==null ? Color.clear :
+                    compact && option.name==activeChoice ? Active : compact ? Idle : new Color32(30,80,106,255);
                 var caption=Caption(b);
                 caption.rectTransform.sizeDelta=new Vector2(width-(compact ? 46 : 88),42);
                 caption.text=option.name;

@@ -214,7 +214,20 @@ internal static class FlightPanelStyle
             Place(ui.engineReadoutText, 244, -406, 440, 206);
             ui.engineReadoutText.fontSize = 18;
         }
-        Dropdown(ui.enginePresetDropdown);
+        var presets = ui.enginePresetDropdown;
+        Dropdown(presets);
+        if (presets && presets.template && presets.template.TryGetComponent<ScrollRect>(out var list) && list.content)
+        {
+            // The template already includes one row for Custom and the menu padding.
+            const float rowHeight = 40;
+            var item = list.content.GetComponentInChildren<Toggle>(true);
+            if (item)
+            {
+                ((RectTransform)item.transform).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, rowHeight);
+                presets.template.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
+                    list.content.rect.height + rowHeight * EnginePresets.Choices.Length);
+            }
+        }
         ToggleStyle(ui.engineUnlimitedFuelToggle);
         var fuel = rect.Find("Txt_FuelLimit")?.GetComponent<TMP_Text>();
         if (fuel)

@@ -13,13 +13,17 @@ internal sealed class FleetCommand
     internal BurnType Direction;
     internal AttitudeController.PointingMode Pointing;
     internal double Epoch, Delay, Amount, Isp, Scale;
-    internal bool ByDuration, PreferEarlier;
+    internal bool ByDuration, PreferEarlier, MaintainSpacing, WholePlane;
     internal FleetTiming Timing;
     internal double Degrees, Lifetime, CoordinatedDelay;
     internal string Batch;
     internal Dictionary<NBody,double> EstimatedReceipts;
+    internal List<FormationTransfer.Arc> PreparedArcs;
+    internal Action<Action> DispatchFormation;
     internal bool Flexible => Timing!=FleetTiming.Simultaneous && Timing!=FleetTiming.Coordinated;
     internal bool FreeTime => Timing==FleetTiming.Simultaneous || Timing==FleetTiming.AfterReceipt;
+    internal bool UsesTimedIgnition => Timing is FleetTiming.Simultaneous or FleetTiming.Coordinated
+        or FleetTiming.Receipt or FleetTiming.AfterReceipt;
     internal NBody Reference;
     internal bool IsTransfer => Timing==FleetTiming.Reference || Timing==FleetTiming.ReferenceAltitude || Timing==FleetTiming.Formation;
 
@@ -34,7 +38,9 @@ internal sealed class FleetCommand
         internal bool InSlot;
         // The coast before this ignition may start on a different orbit after queued burns.
         internal double EarliestDelay, CoastPeriod;
+        internal double MinDeltaV, MaxDeltaV, MaxDuration;
         internal bool PreviewOnly, BelowMinimum, IsLeader;
+        internal Review Copy() => (Review)MemberwiseClone();
         internal bool CanInspect => Node!=null && (Error==null || PreviewOnly);
     }
 
@@ -43,6 +49,7 @@ internal sealed class FleetCommand
         if (!b || !b.isActiveAndEnabled || b.isCentralBody || b.isReferenceOrbit || ctx.IsMission ||
             ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || ctx.BodyRuntimeCoordinator.IsImpactHeld(b)) return "Unavailable";
         var manager=ctx.ManeuverNodeManager;
+        if (!receiving && ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
         if (!manager || b.isThrusting || ctx.ThrustController.IsThrusting && ctx.CameraTracker.CurrentBody==b)
             return "Flight controls busy";
         if (manager.HasRendezvousPlan && manager.PlanUses(b)) return "Rendezvous active";
@@ -93,7 +100,7 @@ internal sealed class FleetCommand
                     Isp<=SimulationLimits.MaxIspSeconds && Scale>=0 && Scale<=SimulationLimits.MaxThrustScale &&
                     Amount*Scale<=NBody.MaxThrustNewtons && (float)Amount*(float)Scale<=NBody.MaxThrustNewtons))
                     r.Error="Invalid thrust, Isp or throttle";
-                else r.Description=$"{b.EffectiveThrustNewtons:N1} N  to  {Amount*Scale:N1} N     /     Isp {Isp:N1} s";
+                else r.Description=$"{b.EffectiveThrustNewtons:G6} N  to  {Amount*Scale:G6} N     /     Isp {Isp:G6} s";
                 break;
             default:
                 PreviewBurn(ctx,b,r,allowMinimumPreview,receiving);
@@ -119,6 +126,9 @@ internal sealed class FleetCommand
         { r.Error="Enter a positive amount and delay up to 48 h"; return; }
         var central=ctx.BodyService.CentralBody;
         var predictor=new ManeuverBurnPredictor();
+        var inputs=new ManeuverBurnPredictor.Inputs(b);
+        double centralMass=central.TotalMassKilograms, centralRadius=central.radius;
+        var center=central.state.position;
         double time=Epoch, mass=b.TotalMassKilograms, fuel=b.FuelMassKilograms;
         ManeuverNode previous=null;
         // Recompute from the held state, including earlier commands. Never mutate a live preview.
@@ -126,10 +136,10 @@ internal sealed class FleetCommand
         {
             if (previous!=null) ManeuverNodeManager.SeedAfter(n,previous);
             if (n.duration>3600) { r.Error="Fleet preview limited to one hour per burn"; return false; }
-            if (!b.UnlimitedPropellant && n.duration*b.FuelFlowKilogramsPerSecond>fuel+1e-8)
+            if (!inputs.Unlimited && n.duration*inputs.Flow>fuel+1e-8)
             { r.Error="Insufficient remaining fuel"; return false; }
             predictor.ResetDirectionCaches();
-            var result=predictor.Predict(n,central,time,n.burnTime,n.duration,true,true);
+            var result=predictor.Predict(n,inputs,centralMass,center,time,n.burnTime,n.duration,true,true);
             if (!math.all(math.isfinite(result.Position)) || !math.all(math.isfinite(result.Velocity)) ||
                 !double.IsFinite(result.PropulsiveDeltaVWorld) || result.PropulsiveDeltaVWorld<=0)
             { r.Error="Prediction unavailable"; return false; }
@@ -144,12 +154,11 @@ internal sealed class FleetCommand
             previous=n;
             return true;
         }
-        bool timed=Timing is FleetTiming.Simultaneous or FleetTiming.Coordinated or FleetTiming.Receipt or FleetTiming.AfterReceipt;
         var orders=ctx.ManeuverNodeManager.OrdersFor(b);
         if (r.Waiting>0) orders=orders.Concat(ctx.Uplinks.WaitingBurns(b));
         foreach (var existing in orders)
         {
-            if (existing.burnTime<time || timed && !relative && ManeuverBurnMath.GetBurnEndTime(existing)>start)
+            if (existing.burnTime<time || UsesTimedIgnition && !relative && ManeuverBurnMath.GetBurnEndTime(existing)>start)
             { r.Error="Choose a start after the current queue"; return; }
             if (!Predict(new ManeuverNode { targetBody=b, burnTime=existing.burnTime,
                 duration=existing.duration,burnType=existing.burnType,
@@ -158,10 +167,10 @@ internal sealed class FleetCommand
         if (relative) start=Math.Max(time,start);
         double Duration(double amount)
         {
-            double exhaust=b.SpecificImpulseSeconds*NBody.StandardGravityMetersPerSecondSquared;
-            return b.UnlimitedPropellant ?
-                amount*mass/b.EffectiveThrustNewtons :
-                mass*(1-Math.Exp(-amount/exhaust))/b.FuelFlowKilogramsPerSecond;
+            double exhaust=inputs.Isp*NBody.StandardGravityMetersPerSecondSquared;
+            return inputs.Unlimited ?
+                amount*mass/inputs.Thrust :
+                mass*(1-Math.Exp(-amount/exhaust))/inputs.Flow;
         }
         bool Add(double amount,BurnType direction,bool seconds=false,Vector3 vector=default)
         {
@@ -183,7 +192,7 @@ internal sealed class FleetCommand
             if (belowMinimum)
             {
                 r.PreviewOnly=r.BelowMinimum=true;
-                r.Error=$"Below minimum. View nodes to edit a 0.02 s preview ({r.Cost:N3} m/s).";
+                r.Error=$"Below minimum. Edit burn in 3D to preview 0.02 s ({r.Cost:N3} m/s).";
             }
             if (r.Node==null) r.Node=burn;
             else r.Second=burn;
@@ -208,62 +217,67 @@ internal sealed class FleetCommand
             { r.Error="Choose a reference in this constellation or change the match mode."; return; }
             if (Reference.isThrusting || ctx.ManeuverNodeManager.PlanUses(Reference) || ctx.Uplinks.WaitingBurns(Reference).Any())
             { r.Error="Wait for the reference to finish its orders."; return; }
-            var transfer=new FormationTransfer(Reference,b,central,Epoch,group.Definition);
-            bool MeetsSlot(double3 position,double3 velocity,double at,out double3 dp,out double3 dv)
+            var transfer=new FormationTransfer(Reference,b,central,Epoch,group.Definition,MaintainSpacing);
+            if (DispatchFormation==null) Solve();
+            else DispatchFormation(Solve);
+            void Solve()
             {
-                if (!transfer.Target(at,out var wanted,out var speed))
-                { dp=dv=default; return false; }
-                dp=wanted-position;
-                dv=speed-velocity;
-                r.SlotError=math.length(dp)*SimulationUnits.KilometersPerUnit;
-                return FormationTransfer.WithinSlot(r.SlotError*1000,math.length(dv)*SimulationUnits.MetersPerUnit);
-            }
-            if (MeetsSlot(p,v,time,out _,out _))
-            { r.InSlot=true; r.Error="Already in slot   /   No maneuver"; return; }
-            if (r.Count+r.Waiting+2>ManeuverNodeManager.MaxManualNodes)
-            { r.Error="Transfer needs two free burn slots"; return; }
-            var initial=(time,mass,fuel,previous);
-            bool VectorBurn(double center,double3 impulse)
-            {
-                double amount=math.length(impulse)*SimulationUnits.MetersPerUnit;
-                double duration=Duration(amount);
-                start=center-duration*.5;
-                if (!(start>=Math.Max(time,earliestStart)) || start+duration>Epoch+172800)
-                { r.Error="Insufficient time for these burns. Increase thrust or shorten delay."; return false; }
-                return Add(amount,BurnType.Prograde,false,math.normalize(impulse).ToVector3());
-            }
-            string issue=null;
-            foreach(var arc in transfer.Search(p,v,time,Math.Max(time,start),mass,fuel,PreferEarlier))
-            {
-                var first=arc.First;
-                var last=arc.Last;
-                for(int iteration=0;iteration<6;iteration++)
+                bool MeetsSlot(double3 position,double3 velocity,double at,out double3 dp,out double3 dv)
                 {
-                    (time,mass,fuel,previous)=initial;
-                    r.Node=r.Second=null;
-                    r.Cost=r.Fuel=0;
-                    r.Error=null;
-                    if (!VectorBurn(arc.Departure,first) ||
-                        !transfer.Clear(previous.predictedPostBurnPosition,previous.predictedPostBurnVelocity) ||
-                        !VectorBurn(arc.Arrival,last)) break;
-                    var end=previous;
-                    if (MeetsSlot(end.predictedPostBurnPosition,end.predictedPostBurnVelocity,time,out var dp,out var dv))
-                    {
-                        var elements=OrbitalCalculations.CalculateOrbitalParameters(central.TotalMassKilograms,
-                            central.state.position,end.predictedPostBurnPosition,end.predictedPostBurnVelocity);
-                        if (!elements.isValid || elements.perigeeRadius<=central.radius || elements.eccentricity>=1) break;
-                        r.Orbit=$"{(elements.perigeeRadius-central.radius)*SimulationUnits.KilometersPerUnit:N1} / {(elements.apogeeRadius-central.radius)*SimulationUnits.KilometersPerUnit:N1} km";
-                        r.Estimated=relative && !receiving;
-                        r.AwaitPass=r.Estimated && EstimatedReceipts!=null && !forecast;
-                        return;
-                    }
-                    if (!transfer.Refine(r.Node,end,dp,dv,ref first,ref last)) break;
+                    if (!transfer.Target(at,out var wanted,out var speed))
+                    { dp=dv=default; return false; }
+                    dp=wanted-position;
+                    dv=speed-velocity;
+                    r.SlotError=math.length(dp)*SimulationUnits.KilometersPerUnit;
+                    return FormationTransfer.WithinSlot(r.SlotError*1000,math.length(dv)*SimulationUnits.MetersPerUnit);
                 }
-                issue??=r.Error;
+                if (MeetsSlot(p,v,time,out _,out _))
+                { r.InSlot=true; r.Error="Already in slot   /   No maneuver"; return; }
+                if (r.Count+r.Waiting+2>ManeuverNodeManager.MaxManualNodes)
+                { r.Error="Transfer needs two free burn slots"; return; }
+                var initial=(time,mass,fuel,previous);
+                bool VectorBurn(double center,double3 impulse)
+                {
+                    double amount=math.length(impulse)*SimulationUnits.MetersPerUnit;
+                    double duration=Duration(amount);
+                    start=center-duration*.5;
+                    if (!(start>=Math.Max(time,earliestStart)) || start+duration>Epoch+172800)
+                    { r.Error="Insufficient time for these burns. Increase thrust or shorten delay."; return false; }
+                    return Add(amount,BurnType.Prograde,false,math.normalize(impulse).ToVector3());
+                }
+                string issue=null;
+                foreach(var arc in PreparedArcs ?? transfer.Search(p,v,time,Math.Max(time,start),mass,fuel,PreferEarlier))
+                {
+                    var first=arc.First;
+                    var last=arc.Last;
+                    for(int iteration=0;iteration<6;iteration++)
+                    {
+                        (time,mass,fuel,previous)=initial;
+                        r.Node=r.Second=null;
+                        r.Cost=r.Fuel=0;
+                        r.Error=null;
+                        if (!VectorBurn(arc.Departure,first) ||
+                            !transfer.Clear(previous.predictedPostBurnPosition,previous.predictedPostBurnVelocity) ||
+                            !VectorBurn(arc.Arrival,last)) break;
+                        var end=previous;
+                        if (MeetsSlot(end.predictedPostBurnPosition,end.predictedPostBurnVelocity,time,out var dp,out var dv))
+                        {
+                            var elements=OrbitalCalculations.CalculateOrbitalParameters(centralMass,
+                                center,end.predictedPostBurnPosition,end.predictedPostBurnVelocity);
+                            if (!elements.isValid || elements.perigeeRadius<=centralRadius || elements.eccentricity>=1) break;
+                            r.Orbit=$"{(elements.perigeeRadius-centralRadius)*SimulationUnits.KilometersPerUnit:N1} / {(elements.apogeeRadius-centralRadius)*SimulationUnits.KilometersPerUnit:N1} km";
+                            r.Estimated=relative && !receiving;
+                            r.AwaitPass=r.Estimated && EstimatedReceipts!=null && !forecast;
+                            return;
+                        }
+                        if (!transfer.Refine(r.Node,end,dp,dv,ref first,ref last)) break;
+                    }
+                    issue??=r.Error;
+                }
+                r.Node=r.Second=null;
+                r.Error=issue ?? (transfer.FuelLimited ? "Insufficient remaining fuel for the available transfers." :
+                    "No slot transfer found in 48 h. Try more thrust or another start.");
             }
-            r.Node=r.Second=null;
-            r.Error=issue ?? (transfer.FuelLimited ? "Insufficient remaining fuel for the available transfers." :
-                "No slot transfer found in 48 h. Try more thrust or another start.");
             return;
         }
         double targetA=0, targetFar=0;
@@ -302,7 +316,7 @@ internal sealed class FleetCommand
                     mode=fromPerigee ? FleetTiming.Perigee : FleetTiming.Apogee;
             }
         }
-        if (!timed)
+        if (!UsesTimedIgnition)
         {
             if (!double.IsFinite(angle) || Math.Abs(angle)>360)
             { r.Error="Enter an angle between -360 and 360 degrees"; return; }
@@ -312,6 +326,12 @@ internal sealed class FleetCommand
         }
         if (!match)
         {
+            // Use the mass and fuel left after earlier orders for the editor limits.
+            double DeltaV(double seconds) => inputs.Unlimited ? seconds*inputs.Thrust/mass :
+                inputs.Isp*NBody.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-seconds*inputs.Flow));
+            r.MaxDuration=inputs.Unlimited ? 3600 : Math.Min(3600,fuel/inputs.Flow);
+            r.MinDeltaV=DeltaV(.02);
+            r.MaxDeltaV=DeltaV(r.MaxDuration);
             if (!Add(Amount,Direction,ByDuration)) return;
         }
         else
@@ -436,7 +456,7 @@ internal sealed class FleetCommand
     // A shared draft retains the event definition. Only simultaneous burns have a free start.
     internal FleetCommand NodeDraft() => (FleetCommand)MemberwiseClone();
 
-    internal bool Apply(SimContext ctx,Review review)
+    internal bool CanApply(SimContext ctx,Review review)
     {
         var b=review.Body;
         if (review.PreviewOnly || review.Error!=null || ctx.BodyRuntimeCoordinator.SimulationTimeSeconds!=Epoch ||
@@ -444,9 +464,15 @@ internal sealed class FleetCommand
         var manager=ctx.ManeuverNodeManager;
         if (manager.NextFor(b)!=review.Head || manager.CountFor(b)!=review.Count) return false;
         if (IsTransfer && (!Reference || Reference.isThrusting || manager.PlanUses(Reference))) return false;
-        if (ctx.GroundControl)
-            return ctx.Uplinks.WaitingBurns(b).Count()==review.Waiting && ctx.Uplinks.Queue(this,review);
-        return Execute(ctx,review);
+        return !ctx.GroundControl || ctx.Uplinks.WaitingBurns(b).Count()==review.Waiting;
+    }
+
+    internal bool Apply(SimContext ctx,Review review)
+    {
+        // Ground maintenance must be traceable to its reviewed operation on receipt.
+        if (MaintainSpacing && ctx.GroundControl && Batch==null) return false;
+        if (!CanApply(ctx,review)) return false;
+        return ctx.GroundControl ? ctx.Uplinks.Queue(this,review) : Execute(ctx,review);
     }
 
     internal bool Execute(SimContext ctx,Review review)

@@ -51,8 +51,9 @@ internal sealed class GroundUplinks
         internal string Failure;
         internal Kind Action => (Kind)Data.kind;
         internal string Name => Action switch {
-            Kind.Burn=>Data.burns.Length==2 ? "Transfer" : ((BurnType)Data.burns[0].type).ToDisplayName(),
-            Kind.Point=>"Attitude", Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous", _=>"Cancel plan"
+            Kind.Burn=>Data.maintainSpacing ? "Station keeping" : Data.burns.Length==2 ? "Transfer" : ((BurnType)Data.burns[0].type).ToDisplayName(),
+            Kind.Point=>"Attitude", Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
+            Kind.Cancel when Data.cancelMaintenance!=null=>"Cancel correction", _=>"Cancel plan"
         };
         internal string State => Data.station==0 ? Data.progress>0 ? "Interrupted" : "Queued" :
             Data.progress>=Seconds-1 ? "Awaiting ACK" : "Uploading";
@@ -138,13 +139,19 @@ internal sealed class GroundUplinks
             new ScenarioPlan {body=p.body,burns=burns}.Valid(ids,p.created);
         if (p.prior!=null && !Plan(p.prior)) return false;
         if (!Enum.IsDefined(typeof(FleetTiming),p.timing) || p.timing!=0 && (Kind)p.kind!=Kind.Burn) return false;
+        if (p.wholePlane && !p.maintainSpacing || p.maintainSpacing &&
+            (p.timing!=(int)FleetTiming.Formation || p.burns?.Length!=2 || p.prior!=null ||
+             !Guid.TryParseExact(p.batch,"N",out _))) return false;
         if (p.Flexible)
         {
             bool match=(FleetTiming)p.timing is FleetTiming.Reference or FleetTiming.ReferenceAltitude or FleetTiming.Formation;
             if (!(p.delay>=0 && p.delay<=172800 && Math.Abs(p.angle)<=360) ||
                 (match ? !ids.Contains(p.partner) || p.partner==p.body : !(p.amount>0 && double.IsFinite(p.amount)))) return false;
         }
+        if (p.cancelMaintenance!=null) return (Kind)p.kind==Kind.Cancel && p.prior==null &&
+            p.batch==null && Guid.TryParseExact(p.cancelMaintenance,"N",out _);
         if ((Kind)p.kind==Kind.Cancel) return p.prior!=null && p.deadline==p.prior[0].start;
+        if (p.maintainSpacing && !(p.fuelLimit>=0 && double.IsFinite(p.fuelLimit))) return false;
         if ((Kind)p.kind is Kind.Guidance or Kind.AbortGuidance)
         {
             if (!ids.Contains(p.partner) || p.body==p.partner || !(p.replacesArrival>=0 && double.IsFinite(p.replacesArrival))) return false;
@@ -174,10 +181,12 @@ internal sealed class GroundUplinks
 
     internal string Conflict(NBody b,Kind action)
     {
+        if (ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
         int count=0;
         foreach(var t in pending)
         {
             if (t.Body!=b) continue;
+            if (t.Data.maintainSpacing) return "Wait for or withdraw the station keeping upload";
             if (++count>=MaxPending) return "Outbox full for this spacecraft";
             if (action==Kind.Cancel || t.Action is Kind.Cancel or Kind.Guidance or Kind.AbortGuidance || action==Kind.Engine || t.Action==Kind.Engine)
                 return "Wait for or withdraw pending uploads";
@@ -194,7 +203,8 @@ internal sealed class GroundUplinks
     internal bool QueueGuidance(NBody body,NBody target,RendezvousPlanner.Result plan,double epoch,
         double replaces,double deadline=0)
     {
-        if (!ctx.GroundControl || !body || !target || First(body)!=null || First(target)!=null) return false;
+        if (!ctx.GroundControl || !body || !target || First(body)!=null || First(target)!=null ||
+            ctx.Maintenance.Busy(body) || ctx.Maintenance.Busy(target)) return false;
         bool cancel=plan==null;
         var data=new Upload {id=Guid.NewGuid().ToString("N"),body=body.ScenarioId,partner=target.ScenarioId,
             kind=(int)(cancel ? Kind.AbortGuidance : Kind.Guidance),created=Now,replacesArrival=replaces,
@@ -250,6 +260,10 @@ internal sealed class GroundUplinks
                     packet.angle=command.Timing==FleetTiming.Position ? command.Degrees : 0;
                     packet.byDuration=command.ByDuration;
                     packet.preferEarlier=command.PreferEarlier;
+                    packet.maintainSpacing=command.MaintainSpacing;
+                    packet.wholePlane=command.WholePlane;
+                    if (command.MaintainSpacing && !b.UnlimitedPropellant)
+                        packet.fuelLimit=review.Fuel*OnboardMaintenance.FuelMargin;
                     packet.partner=command.IsTransfer ? command.Reference.ScenarioId : null;
                     packet.deadline=command.Lifetime>0 ? Now+command.Lifetime : Never;
                 }
@@ -273,6 +287,20 @@ internal sealed class GroundUplinks
         return true;
     }
 
+    internal bool CancelMaintenance(NBody body,string batch)
+    {
+        if (!body || !ctx.Maintenance.Has(body,batch)) return false;
+        if (!ctx.GroundControl) return ctx.Maintenance.Cancel(body,batch);
+        if (First(body)!=null) return false;
+        var ticket=new Ticket {Body=body,Data=new Upload {
+            id=Guid.NewGuid().ToString("N"),body=body.ScenarioId,kind=(int)Kind.Cancel,
+            cancelMaintenance=batch,created=Now,deadline=Never
+        }};
+        pending.Add(ticket);
+        Log(ticket,"queued");
+        return true;
+    }
+
     private void Log(Ticket ticket,string message)
     {
         if (ticket.Body) ticket.Body.LogCommand($"Uplink {ticket.Data.id.Substring(0,6)} {ticket.Name} / {message}",Now);
@@ -288,6 +316,7 @@ internal sealed class GroundUplinks
     {
         if (!b) return;
         if (Journal.Records.Count>0) Journal.Lost(b.ScenarioId,Now);
+        ctx.Maintenance.RemoveBody(b);
         pending.RemoveAll(t=>t.Body==b);
         for(int i=pending.Count-1;i>=0;i--)
             if (pending[i].Data.partner==b.ScenarioId) Fail(pending[i],"failed / target lost");
@@ -326,6 +355,8 @@ internal sealed class GroundUplinks
         var b=t.Body;
         var p=t.Data;
         var manager=ctx.ManeuverNodeManager;
+        if (p.cancelMaintenance!=null)
+            return ctx.Maintenance.Cancel(b,p.cancelMaintenance);
         if (t.Action is Kind.Guidance or Kind.AbortGuidance)
         {
             var target=ctx.BodyService.Bodies.FirstOrDefault(x=>x && x.ScenarioId==p.partner);
@@ -363,6 +394,8 @@ internal sealed class GroundUplinks
         if (t.Action==Kind.Cancel) { manager.CancelFor(b); return true; }
         if ((!p.Flexible && live.Length+p.burns.Length>4) || b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
             b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return Reject("Propulsion settings or available burn slots changed.");
+        if (p.maintainSpacing)
+            return ctx.Maintenance.Accept(t) || Reject("The station keeping objective is no longer valid.");
         if (p.Flexible)
         {
             // The stored burns are estimates. Rebuild using actual orbit, fuel and clock on receipt.
@@ -378,12 +411,7 @@ internal sealed class GroundUplinks
             var review=cmd.Preview(ctx,b,receiving:true);
             if (review.Error!=null || review.Node==null) return Reject(review.Error ?? "No valid burn at receipt.");
             cmd.Batch=p.batch;
-            Journal.Find(p.batch,p.body)?.Plan(review);
-            cmd.Execute(ctx,review);
-            // Each flexible upload rebases its immediate successor. Later commands
-            // have not been acknowledged yet and retain their original previews.
-            var later=pending.FirstOrDefault(x=>x!=t && x.Body==b && x.Action==Kind.Burn);
-            if (later!=null) later.Data.prior=manager.OrdersFor(b).Select(Encode).ToArray();
+            StoreFlexible(t,cmd,review);
             return true;
         }
         double end=live.Length>0 ? ManeuverBurnMath.GetBurnEndTime(live.Last()) : Now;
@@ -403,6 +431,15 @@ internal sealed class GroundUplinks
             manager.AppendFleetNode(node);
         }
         return true;
+    }
+
+    private void StoreFlexible(Ticket t,FleetCommand cmd,FleetCommand.Review review)
+    {
+        Journal.Find(t.Data.batch,t.Data.body)?.Plan(review);
+        cmd.Execute(ctx,review);
+        // Only the immediate successor depends directly on this new schedule.
+        var later=pending.FirstOrDefault(x=>x!=t && x.Body==t.Body && x.Action==Kind.Burn);
+        if (later!=null) later.Data.prior=ctx.ManeuverNodeManager.OrdersFor(t.Body).Select(Encode).ToArray();
     }
 
     // Per-site capacity and one radio per craft. Keep live reservations, then
@@ -589,9 +626,16 @@ internal sealed class GroundUplinks
             if (p.progress<Seconds-1e-7) { i++; continue; }
             if (!Deliver(t)) { Fail(t,"failed / "+(t.Failure ?? "spacecraft or plan changed")); continue; }
             pending.RemoveAt(i);
-            Journal.Transfer(t,FleetState.Onboard,Now);
-            if (p.batch!=null && p.batch==LastBatch) Delivered++;
-            Log(t,$"acknowledged GS{p.station:00} / "+(t.Action is Kind.Burn or Kind.Guidance ? "stored onboard" : "completed"));
+            Acknowledge(t);
         }
+    }
+
+    private void Acknowledge(Ticket t)
+    {
+        var p=t.Data;
+        Journal.Transfer(t,FleetState.Onboard,Now);
+        if (p.batch!=null && p.batch==LastBatch) Delivered++;
+        Log(t,$"acknowledged GS{p.station:00} / "+(p.maintainSpacing ? "objective onboard" :
+            t.Action is Kind.Burn or Kind.Guidance ? "stored onboard" : "completed"));
     }
 }

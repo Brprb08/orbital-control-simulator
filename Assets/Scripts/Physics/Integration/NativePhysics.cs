@@ -6,6 +6,12 @@ using Unity.Mathematics;
 
 public static class NativePhysics
 {
+    [DllImport("PhysicsPlugin", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int OrbitalSteeringVersion();
+
+    // Older loaded plugins interpret every nonzero mode as normal thrust.
+    internal static readonly bool SupportsOrbitalSteering;
+
     /// <summary>Shared live/preview finite-burn integration. Previews supply copied fuel buffers.
     /// Only finite entries consume fuel; returned delta-v is in world units/s.</summary>
     public static void BatchTwoBodyIntegrateMuExWithFuel(
@@ -81,6 +87,11 @@ public static class NativePhysics
             Debug.LogError("[NATIVE PHYSICS]: DLL NOT FOUND! Check file path.");
 
         IntPtr handle = LoadLibrary(unityPluginsPath);
+        if (handle != IntPtr.Zero)
+        {
+            try { SupportsOrbitalSteering = OrbitalSteeringVersion() >= 1; }
+            catch (EntryPointNotFoundException) { Debug.LogWarning("Restart Unity to enable continuous orbital steering."); }
+        }
         if (handle == IntPtr.Zero)
             Debug.LogError($"[NATIVE PHYSICS]: DLL load failed! Error Code: {Marshal.GetLastWin32Error()}");
         else

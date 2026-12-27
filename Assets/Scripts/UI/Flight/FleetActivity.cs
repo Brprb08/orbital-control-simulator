@@ -12,7 +12,7 @@ internal sealed partial class GroundTrackMap
     {
         private RectTransform activity;
         private readonly Image[] progressSegments=new Image[5];
-        private Button attention, pageGrid, activityButton, sourceButton, metricButton, issueButton, groupAction, nextMatch, inspectCell, withdrawCell;
+        private Button attention, pageGrid, activityButton, sourceButton, metricButton, issueButton, groupAction, nextMatch, inspectCell, withdrawCell, slotDetails;
         private TMP_Text activityName, activitySummary, activityHint, cellName, cellLocation, cellState, cellNote, cellNumbers, cellExtra;
         private readonly Button[] matrix=new Button[50];
         private readonly Outline[] outlines=new Outline[50];
@@ -111,7 +111,11 @@ internal sealed partial class GroundTrackMap
             activityHint=Label("",Left,-325,1040,19,activity);
             activityHint.color=Muted;
             nextMatch=Make("Next match",Left,-415,228,()=>StepActivity(1));
-            groupAction=Make("Actions",-540,-415,336,ActivityActions);
+            groupAction=Make("Actions",-540,-415,336,()=>
+            {
+                if (spacingGroup!=null) StartCorrections(spacingGroup);
+                else ActivityActions();
+            });
             groupAction.image.color=Active;
             pageGrid=Make("Next page",-180,-415,260,()=>
             {
@@ -131,11 +135,13 @@ internal sealed partial class GroundTrackMap
             cellExtra.color=Muted;
             inspectCell=Make("Inspect in fleet",312,-391,216,InspectCell);
             withdrawCell=Make("Withdraw",544,-391,216,WithdrawCell);
+            slotDetails=Make("Slot details",544,-391,216,ShowSlotDetails);
             CloseActivity();
         }
 
         private void CloseActivity()
         {
+            spacingGroup=null;
             activity.parent.gameObject.SetActive(false);
             activity.gameObject.SetActive(false);
             Caption(activityButton).text="Activity";
@@ -148,27 +154,29 @@ internal sealed partial class GroundTrackMap
         private void ToggleActivity()
         {
             if (activity.gameObject.activeSelf) CloseActivity();
-            else
-            {
-                confirmRules=false;
-                activity.parent.gameObject.SetActive(true);
-                activity.gameObject.SetActive(true);
-                Caption(activityButton).text="Back to fleet";
-                ShowOperation(Ctx.Uplinks.Journal.Records.FirstOrDefault());
-            }
+            else OpenActivity(Ctx.Uplinks.Journal.Records.FirstOrDefault());
             Refresh();
+        }
+
+        private void OpenActivity(FleetOperation op)
+        {
+            confirmRules=false;
+            activity.parent.gameObject.SetActive(true);
+            activity.gameObject.SetActive(true);
+            Caption(activityButton).text="Back to fleet";
+            ShowOperation(op);
         }
 
         internal void OpenTransfer(FleetOperation op,string focusBody)
         {
-            if (!activity.gameObject.activeSelf) ToggleActivity();
-            ShowOperation(op);
+            OpenActivity(op);
             if (focusBody!=null) focusId=focusBody;
             Refresh();
         }
 
         private void ShowOperation(FleetOperation op)
         {
+            spacingGroup=null;
             operation=op;
             metric=op==null ? 1 : 0;
             issue=0;
@@ -197,12 +205,14 @@ internal sealed partial class GroundTrackMap
             OpenMenu("Matrix view","Outcome follows the command. The other views show live readings.");
         }
 
+        private string IssueLabel(int filter) => filter==4 && operation?.maintainSpacing==true ? "Completed" : Issues[filter];
+
         private static bool Matches(Result r,int filter) => filter switch
         {
             1=>r.Issue,
             2=>r.Pending,
-            3=>r.state is FleetState.Onboard or FleetState.Executing,
-            4=>r.state is FleetState.Verified or FleetState.Applied,
+            3=>r.Planning || r.state is FleetState.Onboard or FleetState.Executing,
+            4=>r.Successful,
             5=>(r.state is FleetState.Expired or FleetState.Failed) && r.actual==0 && r.completed==0 && r.acknowledged==0,
             6=>r.state==FleetState.Partial,
             7=>r.state is FleetState.Canceled or FleetState.Withdrawn,
@@ -214,7 +224,7 @@ internal sealed partial class GroundTrackMap
             for(int i=0;i<Issues.Length;i++)
             {
                 int v=i, count=operation.results.Count(r=>Matches(r,i));
-                if (count>0 || issue==v || i==1) options.Add(($"{Issues[i]} ({count})",()=>{ issue=v; focusId=null; Refresh(); }));
+                if (count>0 || issue==v || i==1) options.Add(($"{IssueLabel(i)} ({count})",()=>{ issue=v; focusId=null; Refresh(); }));
             }
             OpenMenu("Filter recipients","Dimmed cells keep their place in the plane. Actions use highlighted matches only.");
         }
@@ -224,7 +234,12 @@ internal sealed partial class GroundTrackMap
             grid.Clear();
             matches.Clear();
             var cells=new List<Cell>();
-            if (operation==null)
+            if (spacingGroup!=null)
+            {
+                foreach(var e in all)
+                    if (e.Member && e.Member.constellationId==spacingGroup.Id) cells.Add(new Cell {Live=e});
+            }
+            else if (operation==null)
                 foreach(var e in entries) cells.Add(new Cell {Live=e});
             else
             {
@@ -271,15 +286,19 @@ internal sealed partial class GroundTrackMap
 
         private string Reading(Cell c,out Color32 ink)
         {
+            if (spacingGroup!=null) return SpacingLabel(c.Live.Member.Spacing,out ink);
             ink=Accent;
             if (metric==0)
             {
                 var r=c.Order;
                 ink=r.Issue ? Coral : r.Pending ? Amber : !r.Active ? r.state is FleetState.Verified or FleetState.Applied ? Green : Muted : Accent;
                 return r.state switch {
-                    FleetState.Verified=>"OK", FleetState.Applied=>"Set", FleetState.Waiting=>"Wait",
+                    FleetState.Verified when r.ArrivalMissed=>"Miss",
+                    FleetState.Verified=>operation.maintainSpacing ? "Done" : "OK",
+                    FleetState.Applied=>"Set", FleetState.Waiting=>"Wait",
                     FleetState.Uploading=>"Send", FleetState.Interrupted=>"Retry", FleetState.Executing=>"Burn",
                     FleetState.Onboard=>r.completed>0 ? "Coast" : "Ready", FleetState.Canceled=>"Stop", FleetState.Withdrawn=>"Pulled",
+                    FleetState.Planning=>"Plan", FleetState.Deferred=>"Retry",
                     FleetState.Unverified=>"Check", _=>r.state.ToString()
                 };
             }
@@ -308,10 +327,12 @@ internal sealed partial class GroundTrackMap
         {
             if (operation!=null && !Ctx.Uplinks.Journal.Records.Contains(operation)) ShowOperation(null);
             RebuildGrid();
+            sourceButton.gameObject.SetActive(spacingGroup==null);
+            metricButton.gameObject.SetActive(spacingGroup==null);
             Caption(sourceButton).text=operation==null ? "Live fleet   /   History" : "Operation history";
             Caption(metricButton).text="View   /   "+Metrics[metric];
             issueButton.gameObject.SetActive(operation!=null);
-            Caption(issueButton).text=Issues[issue];
+            Caption(issueButton).text=IssueLabel(issue);
             if (operation==null)
             {
                 attention.gameObject.SetActive(false);
@@ -344,7 +365,7 @@ internal sealed partial class GroundTrackMap
                     segment.rectTransform.anchoredPosition=new Vector2(left+w/2,177);
                     left+=w;
                 }
-                activitySummary.text=$"{done} of {r.Length} {(operation.kind==0 ? "verified" : "applied")}"+
+                activitySummary.text=$"{done} of {r.Length} {(operation.maintainSpacing ? "complete" : operation.kind==0 ? "verified" : "applied")}"+
                     (waiting>0 ? $"      {waiting} in outbox" : "")+(active>waiting ? $"      {active-waiting} onboard" : "")+
                     (problems>0 && issue!=0 ? $"      {problems} need attention" : "")+(canceled>0 ? $"      {canceled} stopped" : "");
             }
@@ -383,6 +404,7 @@ internal sealed partial class GroundTrackMap
             pageGrid.gameObject.SetActive(next!=null && next.Row/5!=start/5);
             Caption(pageGrid).text=$"Next page   ({start/5+1}/{(grid.Count+4)/5})";
             DrawCell();
+            if (spacingGroup!=null) DrawSpacingActivity();
         }
 
         private void DrawCell()
@@ -393,7 +415,10 @@ internal sealed partial class GroundTrackMap
             cellLocation.text=e?.Slot ?? (r==null ? "" : "No longer in the fleet");
             cellState.text=cellNote.text=cellNumbers.text=cellExtra.text="";
             inspectCell.gameObject.SetActive(e!=null);
-            withdrawCell.gameObject.SetActive(r?.Pending==true && e!=null);
+            slotDetails.gameObject.SetActive(operation?.maintainSpacing==true && r!=null && !r.Active &&
+                (r.arrivalRecorded || r.state==FleetState.Verified && e!=null));
+            withdrawCell.gameObject.SetActive(e!=null && (r?.Pending==true || r?.Planning==true && Ctx.Uplinks.First(e.Body)==null));
+            Caption(withdrawCell).text=r?.Planning==true ? "Cancel correction" : "Withdraw";
             if (focus==null) return;
             cellState.color=Accent;
             if (r==null)
@@ -414,32 +439,36 @@ internal sealed partial class GroundTrackMap
                     "Waiting for contact, a free channel and any earlier uploads.",
                 FleetState.Interrupted=>"Contact or channel access changed. Upload will resume when a link is available.",
                 FleetState.Uploading=>$"GS{r.station:00} is sending the order. Execution requires acknowledgement.",
+                FleetState.Planning=>"Checking timing and clearance onboard. No further contact is needed.",
+                FleetState.Deferred=>"Will retry onboard. "+r.reason,
                 FleetState.Onboard=>r.completed>0 ? "The first burn ended. The second is scheduled onboard." :
                     "The flight computer will execute the plan even if contact is lost.",
                 FleetState.Executing=>"The engine is firing. Delivered impulse is checked when the burn ends.",
                 FleetState.Verified=>"Delivered delta-v matched the plan. Check the Orbit tab for the resulting orbit.",
-                FleetState.Applied=>"The spacecraft applied the command.",
+                FleetState.Applied=>r.reason ?? "The spacecraft applied the command.",
                 FleetState.Expired=>"The upload missed its deadline. The spacecraft never received this order.",
                 FleetState.Withdrawn=>"This order was withdrawn before acknowledgement.",
                 FleetState.Canceled=>"The onboard schedule was canceled.",
                 _=>r.reason ?? "Review this spacecraft before sending another order."
             };
-            if (operation.timing==(int)FleetTiming.Formation && r.state==FleetState.Verified)
+            if (!operation.maintainSpacing && operation.timing==(int)FleetTiming.Formation && r.state==FleetState.Verified)
             {
-                var leader=all.FirstOrDefault(entry=>entry.Body.ScenarioId==operation.reference)?.Body;
+                var leader=all.FirstOrDefault(entry=>entry.Body.ScenarioId==(r.reference ?? operation.reference))?.Body;
                 bool measured=TransferProgress.MeasureSlot(Ctx,leader,e?.Body,out var meters,out var speed);
                 bool aligned=measured && FormationTransfer.WithinSlot(meters,speed);
                 cellState.text=!measured ? "Slot unavailable" : aligned ? "In position" : "Outside slot";
                 cellState.color=aligned ? Green : Amber;
-                cellNote.text=measured ? $"Burns verified. Current slot error\n{meters:N1} m    /    {speed:N3} m/s\nTarget under 100 m and 0.05 m/s." :
+                cellNote.text=measured ? $"Burns verified. Current slot error\n{meters:N1} m    /    {speed:N3} m/s\nTarget under {SlotLimits}." :
                     "Burns verified. The reference or assigned slot is no longer available.";
             }
-            if (operation.kind==(int)FleetCommand.Kind.Burn && r.Expected>0)
+            if (operation.maintainSpacing && r.state is FleetState.Verified or FleetState.Applied)
+                DrawMaintenanceOutcome(r,e);
+            else if (operation.kind==(int)FleetCommand.Kind.Burn && r.Expected>0)
             {
                 double delivered=r.actual;
                 if (r.Active && !r.Pending && e!=null)
                     delivered+=Ctx.ManeuverNodeManager.OrdersFor(e.Body).Where(n=>n.batch==operation.id).Sum(n=>n.deliveredMps);
-                cellNumbers.text=$"Planned     {r.Expected:N3} m/s\nDelivered     {delivered:N3} m/s";
+                cellNumbers.text=$"{(operation.maintainSpacing && (r.Pending || r.Planning) ? "Estimate" : "Planned")}     {r.Expected:N3} m/s\nDelivered     {delivered:N3} m/s";
                 if (r.second>0) cellNumbers.text+=$"\nBurns completed     {r.completed} of 2";
             }
             if (r.Pending)

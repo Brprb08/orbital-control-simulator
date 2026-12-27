@@ -448,6 +448,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         {
             var choice = choices[i];
             string timing = fastestSearch ? "Fast arrival" : choice == efficient ? "Save fuel" :
+                choice.Phasing ? "Arrive in " + UIHelpers.FormatCountdown(choice.ArrivalSeconds) :
                 UIHelpers.FormatCountdown(efficient.Burns[0].Start - choice.Burns[0].Start) + " earlier";
             labels.Add($"{timing} | {choice.DeltaV:F1} m/s | {choice.Burns.Length} burns");
         }
@@ -811,7 +812,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         else if (goal.Mode == RendezvousPlanner.ArrivalMode.Waypoint)
             text.Append("<pos=42%>").Append(goal.DistanceMeters.ToString("N0", Numbers)).Append(" m ").AppendLine(goal.Direction.ToString());
         else
-            text.Append("<pos=42%>").AppendLine(goal.Mode == RendezvousPlanner.ArrivalMode.Safe ? "Safe rendezvous" : goal.Mode.ToString());
+            text.Append("<pos=42%>").AppendLine(goal.Mode == RendezvousPlanner.ArrivalMode.Safe ? "Safe · 24 h clearance" : goal.Mode.ToString());
 
         text.Append(Gap).Append(Caption).Append("ARRIVAL IN<pos=35%>SEPARATION<pos=67%>REL. SPEED").AppendLine(EndCaption)
             .Append(UIHelpers.FormatCountdown(epoch + proposal.ArrivalSeconds - now))
@@ -826,17 +827,18 @@ public sealed class RendezvousPlanUIController : IDisposable
 
         text.Append(Gap).Append(Caption).Append("TOTAL Δv<pos=35%>FUEL<pos=67%>TRANSFER").AppendLine(EndCaption)
             .Append(proposal.DeltaV.ToString("0.0##", Numbers)).Append(" m/s<pos=35%>")
-            .Append(proposal.FuelKg.ToString("0.00#", Numbers)).Append(" kg<pos=67%>")
-            .AppendLine(UIHelpers.FormatCountdown(proposal.ArrivalSeconds - proposal.Burns[0].Start));
+            .Append(proposal.Burns[0].FiniteFuel ? proposal.FuelKg.ToString("0.00#", Numbers) + " kg" : "Unlimited")
+            .Append("<pos=67%>").AppendLine(UIHelpers.FormatCountdown(proposal.ArrivalSeconds - proposal.Burns[0].Start));
         var efficient = proposal.Candidates[0];
         if (!fastestSearch && proposal != efficient)
         {
-            double lead = efficient.Burns[0].Start - proposal.Burns[0].Start;
+            double lead = proposal.Phasing ? efficient.ArrivalSeconds - proposal.ArrivalSeconds :
+                efficient.Burns[0].Start - proposal.Burns[0].Start;
             string extra = controlled.UnlimitedPropellant
                 ? (proposal.DeltaV - efficient.DeltaV).ToString("N2", Numbers) + " m/s"
                 : (proposal.FuelKg - efficient.FuelKg).ToString("N2", Numbers) + " kg";
             text.Append(Gap).Append("vs Save fuel<pos=35%>").Append(UIHelpers.FormatCountdown(lead))
-                .Append(" earlier<pos=74%>+").AppendLine(extra);
+                .Append(proposal.Phasing ? " sooner<pos=74%>+" : " earlier<pos=74%>+").AppendLine(extra);
         }
         if (double.IsFinite(proposal.HohmannOrbitChangeDeltaV))
             text.Append(Gap).Append("Ideal Hohmann (orbit only)<pos=67%>").Append(proposal.HohmannOrbitChangeDeltaV.ToString("N0", Numbers)).AppendLine(" m/s");

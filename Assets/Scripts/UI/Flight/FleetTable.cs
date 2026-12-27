@@ -300,6 +300,7 @@ internal sealed partial class GroundTrackMap
         private string OverviewBurn(Entry e)
         {
             if (e.Node!=null) return NextBurn(e);
+            if (Ctx.Maintenance.Busy(e.Body)) return "Planning";
             return Ctx.Uplinks.Pending.Any(t=>t.Body==e.Body && t.Action==FleetCommand.Kind.Burn) ? "In outbox" : "-";
         }
 
@@ -310,7 +311,7 @@ internal sealed partial class GroundTrackMap
             return tab switch
             {
                 7=>UploadCells(e),
-                1=>new[]{e.Fuel,e.Reserve,$"{b.EffectiveThrustNewtons:N1} N",e.Engine},
+                1=>new[]{e.Fuel,e.Reserve,$"{b.EffectiveThrustNewtons:G6} N",e.Engine},
                 2=>new[]{e.Station,e.Link.Site>0 ? $"{e.Link.Elevation:F1}°" : "-",
                     e.Link.Site>0 ? $"{e.Link.Range:N1} km" : "-",Transition(e)},
                 3=>Orbit(e),
@@ -428,6 +429,7 @@ internal sealed partial class GroundTrackMap
             if (tab==5) hint.text="Click a satellite to see its full burn queue. Choose command to schedule another maneuver.";
             if (Time.unscaledTime<noticeUntil) hint.text=notice;
             RenderInspector();
+            DrawSpacingStatus();
             UpdateSelection();
             hint.gameObject.SetActive(!selectedCount.gameObject.activeSelf && hint.text.Length>0);
         }
@@ -491,7 +493,7 @@ internal sealed partial class GroundTrackMap
             }
             else if (tab==1)
                 details.text=Section("PROPELLANT")+Line("Fuel",e.FuelDetail)+Line("Delta-v",e.Reserve)+
-                    "\n"+Section("ENGINE")+Line("State",e.Engine)+Line("Thrust",$"{b.EffectiveThrustNewtons:N1} N")+
+                    "\n"+Section("ENGINE")+Line("State",e.Engine)+Line("Thrust",$"{b.EffectiveThrustNewtons:G6} N")+
                     Line("Specific impulse",$"{b.SpecificImpulseSeconds:N1} s")+Line("Multiplier",$"{b.ThrustScale:G4}x");
             else if (tab==4)
             {

@@ -6,7 +6,7 @@ using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
 
-public sealed class FleetOperationsTests
+public sealed partial class FleetOperationsTests
 {
     private GameObject root;
     private Transform timePanel;
@@ -72,6 +72,37 @@ public sealed class FleetOperationsTests
             b.name==caption && b.GetComponentInChildren<TMP_Text>()==null);
         Assert.IsTrue(button.interactable);
         button.onClick.Invoke();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DisposeAfterCanvasChildrenAreDestroyedReleasesTheDraft(bool fleetBurn)
+    {
+        Circular(craft[0],700);
+        if (fleetBurn)
+        {
+            PreviewCamera();
+            map.OpenFleet();
+            Click("Choose command");
+            Click("Schedule maneuver");
+            Click("Prograde");
+            Click("Edit burn in 3D");
+            Assert.True(map.ViewingFleetNodes);
+        }
+        else
+        {
+            map.OpenEditor(craft[0]);
+            Assert.True(map.Editing);
+        }
+        Assert.True(ctx.TimeController.IsPlanningHeld);
+
+        // Unity can destroy the canvas children before UIRoot.OnDestroy runs.
+        foreach (var child in root.transform.OfType<RectTransform>().ToArray())
+            Object.DestroyImmediate(child.gameObject);
+        map.Dispose();
+        Assert.False(ctx.TimeController.IsPlanningHeld);
+        Assert.False(map.Editing);
+        Assert.AreEqual(0,ctx.ManeuverNodeManager.CountFor(craft[0]));
     }
 
     [Test]
@@ -341,7 +372,7 @@ public sealed class FleetOperationsTests
         var canvas=root.GetComponent<Canvas>();
         canvas.renderMode=RenderMode.ScreenSpaceCamera;
         canvas.worldCamera=camera;
-        Click("View nodes");
+        Click("Edit burn in 3D");
         var marker=root.GetComponentsInChildren<Image>().Single(i=>i.name=="Proposed burn");
         Assert.AreEqual((Color)new Color32(255,185,64,255),marker.color);
         Assert.IsTrue(map.ViewingFleetNodes);
@@ -349,6 +380,8 @@ public sealed class FleetOperationsTests
         Assert.IsTrue(craft.All(b=>b.NextCommand==null));
         var ignition=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Ignition delay input");
         Assert.IsFalse(ignition.interactable);
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         ignition.onEndEdit.Invoke("100");
         root.GetComponentsInChildren<Slider>().Single(x=>x.name=="Duration slider").value=Mathf.Log(2);
         Click("Next");
@@ -449,6 +482,224 @@ public sealed class FleetOperationsTests
         Assert.IsTrue(CameraVisibilityPolicy.IsTrackedOrbitVisible(ctx.CameraTracker,camera,selected,cutoff));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void EditDirectionAndComparePlanesWithoutChangingRecipients(bool ascending)
+    {
+        DeploySpacingFleet();
+        foreach (var b in craft) b.TryConfigurePropulsion(10000,350);
+        PreviewCamera();
+        map.OpenFleet();
+        Click("Select matches");
+        Click("Choose command (50)");
+        Click("Schedule maneuver");
+        Click("Prograde");
+        if (ascending)
+        {
+            Click("Burn timing   /   Simultaneous");
+            Click("Ascending node");
+        }
+        void Finish() { for(int i=0;i<55;i++) map.TickFleet(); }
+        Finish();
+        Click("Prograde");
+        Click("Retrograde");
+        Finish();
+        var rows=root.GetComponentsInChildren<Button>().Where(b=>b.name=="Review row").ToArray();
+        var row=rows.Single(b=>b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==craft[8].name));
+        Assert.True(row.enabled);
+        row.onClick.Invoke();
+        bool Has(string text)=>root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==text);
+        Assert.True(Has(craft[8].name) && Has("Retrograde") && Has("Editing all 50"));
+        Assert.True(Has("Delta-v (m/s)"));
+        Click(ascending ? "Show all planes" : "Show all orbits");
+        Finish();
+        int others=ascending ? 4 : 49;
+        ProceduralLineRenderer[] OtherOrbits()=>root.GetComponentsInChildren<ProceduralLineRenderer>()
+            .Where(l=>l.name=="Comparison orbit").ToArray();
+        Assert.AreEqual(others,OtherOrbits().Length);
+        Assert.AreEqual(1,root.GetComponentsInChildren<Image>().Count(i=>i.name=="Proposed burn"));
+        var before=OtherOrbits()[0].GetWorldPointsCopy();
+        Click("Retrograde");
+        Click("Prograde");
+        var slider=root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Duration slider");
+        slider.value=Mathf.Log(50);
+        map.TickFleet(); // Change the draft again while secondary paths may still be pending.
+        slider.value=Mathf.Log(20);
+        Finish();
+        Assert.AreEqual(others,OtherOrbits().Length);
+        Assert.Greater(OtherOrbits()[0].GetWorldPointsCopy().Max(p=>p.magnitude),before.Max(p=>p.magnitude)+1);
+        var focused=root.GetComponentsInChildren<ProceduralLineRenderer>().Single(l=>l.name=="Proposed post-burn orbit");
+        // Each conic starts at its own predicted cutoff.
+        var paths=OtherOrbits().Append(focused).Select(l=>l.GetWorldPointsCopy()).ToArray();
+        if (!ascending)
+        {
+            Assert.AreEqual(50,paths.Select(p=>p[0]).Distinct().Count());
+            Click("Next");
+            Finish();
+            Assert.AreEqual(49,OtherOrbits().Length);
+            Assert.AreEqual(1,root.GetComponentsInChildren<Image>().Count(i=>i.name=="Proposed burn"));
+            Assert.AreNotEqual(paths.Last()[0],focused.GetWorldPointsCopy()[0]);
+            Click("Previous");
+            Finish();
+        }
+        Click(ascending ? "One per plane" : "All orbits");
+        Assert.Zero(OtherOrbits().Length);
+        Click("Next");
+        Assert.True(Has(craft[9].name));
+        Click("Review edits [F]");
+        Finish();
+        Assert.True(Has("10-18 of 50") && Has("Prograde") && Has("Delta-v (m/s)"));
+        Assert.IsEmpty(ctx.Uplinks.Journal.Records);
+        Click("Edit burn in 3D");
+        Assert.True(Has(craft[9].name));
+        Click("Back to review [F]");
+        Click("Confirm for 50 ready spacecraft");
+        Assert.True(craft.All(b=>b.NextCommand.burnType==BurnType.Prograde &&
+            math.abs(b.NextCommand.predictedPropulsiveDeltaVMetersPerSecond-20)<.001));
+        if (!ascending)
+        {
+            var earth=ctx.BodyService.CentralBody;
+            foreach (var b in craft)
+            {
+                var burn=b.NextCommand;
+                Assert.True(TrajectoryConicSampler.TrySampleBoundOrbit(burn.predictedPostBurnPosition,
+                    burn.predictedPostBurnVelocity,earth.state.position,earth.TotalMassKilograms,256,
+                    out var expected,earth.radius));
+                var preview=paths.Single(p=>Vector3.Distance(p[0],expected[0])<.001f);
+                Assert.AreEqual(expected.Length,preview.Length);
+                for(int i=0;i<expected.Length;i++)
+                    Assert.Less(Vector3.Distance(preview[i],expected[i]),.001f,b.name);
+            }
+        }
+    }
+
+    [TestCase("Upon receipt")]
+    [TestCase("Delay after receipt")]
+    [TestCase("Fixed time")]
+    [TestCase("Simultaneous")]
+    public void TimeBasedGroundPreviewsIncludeBothSpacecraftInOnePlane(string timing)
+    {
+        PrepareNetwork(2);
+        AddSite();
+        PreviewCamera();
+        map.OpenFleet();
+        Click("Select matches");
+        Click("Choose command (2)");
+        Click("Schedule maneuver");
+        Click("Prograde");
+        if (timing!="Upon receipt")
+        {
+            Click("Burn timing   /   Upon receipt");
+            Click(timing);
+        }
+        for(int i=0;i<50;i++) map.TickFleet();
+        Click("Edit burn in 3D");
+        Click("Show all orbits");
+        for(int i=0;i<4;i++) map.TickFleet();
+        var lines=root.GetComponentsInChildren<ProceduralLineRenderer>();
+        var main=lines.Single(l=>l.name=="Proposed post-burn orbit");
+        var other=lines.Single(l=>l.name=="Comparison orbit");
+        Assert.AreNotEqual(main.GetWorldPointsCopy()[0],other.GetWorldPointsCopy()[0]);
+        Click("Back to review [F]");
+        Assert.False(other.gameObject.activeSelf);
+        Assert.IsEmpty(ctx.Uplinks.Pending);
+    }
+
+    [TestCase(true,false)]
+    [TestCase(false,false)]
+    [TestCase(true,true)]
+    public void AltitudeTargetSolvesOneFiniteBurnWithTheChosenTiming(bool apogee,bool perturbed)
+    {
+        var b=craft[0];
+        Circular(b,700);
+        b.TrySetUnlimitedPropellant(false);
+        b.TryConfigurePropulsion(10000,350);
+        ctx.EnableJ2=perturbed;
+        ctx.DisableDrag=!perturbed;
+        if (perturbed)
+        {
+            b.dragCoefficient=2.2f;
+            b.TrySetDragAreaSquareMeters(4);
+            Schedule(b,10,1,BurnType.Prograde);
+        }
+        map.OpenFleet();
+        Click("Choose command");
+        Click("Schedule maneuver");
+        Click(apogee ? "Prograde" : "Retrograde");
+        Click("Edit burn in 3D");
+        Click("Target altitude");
+        var input=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Target altitude input");
+        input.text=apogee ? "500" : "800";
+        Click("Find delta-v");
+        for(int i=0;i<40;i++) map.TickFleet();
+        Assert.True(input.gameObject.activeInHierarchy,"The wrong direction must not apply a draft.");
+        input.text=apogee ? "900" : "410";
+        Click("Find delta-v");
+        for(int i=0;i<40;i++) map.TickFleet();
+        Assert.False(input.gameObject.activeInHierarchy);
+        Assert.True(ctx.TimeController.IsPlanningHeld);
+        Assert.AreEqual(perturbed ? 1 : 0,ctx.ManeuverNodeManager.CountFor(b));
+        Click("Review edits [F]");
+        Click("Confirm for 1 ready spacecraft");
+        var node=ctx.ManeuverNodeManager.OrdersFor(b).Last();
+        Assert.AreEqual(60,node.burnTime,.001);
+        var earth=ctx.BodyService.CentralBody;
+        var orbit=OrbitalCalculations.CalculateOrbitalParameters(earth.TotalMassKilograms,earth.state.position,
+            node.predictedPostBurnPosition,node.predictedPostBurnVelocity);
+        double km=((apogee ? orbit.apogeeRadius : orbit.perigeeRadius)-earth.radius)*SimulationUnits.KilometersPerUnit;
+        Assert.AreEqual(apogee ? 900 : 410,km,.025);
+        Assert.AreEqual(perturbed ? 2 : 1,ctx.ManeuverNodeManager.CountFor(b));
+    }
+
+    [Test]
+    public void GroundAltitudeDraftKeepsOneDeltaVAndIndividualUploadTimes()
+    {
+        PrepareNetwork(2);
+        AddSite();
+        for(int i=0;i<2;i++)
+        {
+            craft[i].TryConfigurePropulsion(10000*(i+1),350);
+            craft[i].TrySetUnlimitedPropellant(true);
+        }
+        map.OpenFleet();
+        Click("Select matches");
+        Click("Choose command (2)");
+        Click("Schedule maneuver");
+        Click("Retrograde");
+        void Finish() { for(int i=0;i<60;i++) map.TickFleet(); }
+        Finish();
+        Click("Edit burn in 3D");
+        Click("Retrograde");
+        Click("Prograde");
+        Click("Target altitude");
+        root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Target altitude input").text="1200";
+        Click("Find delta-v");
+        Finish();
+        Assert.IsEmpty(ctx.Uplinks.Pending);
+        Assert.False(root.GetComponentsInChildren<Slider>().Any(x=>x.name=="Ignition delay slider"));
+        Click("Review edits [F]");
+        Finish();
+        var amount=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Command input 1");
+        double Read()=>double.Parse(amount.text,System.Globalization.CultureInfo.InvariantCulture);
+        double dv=Read();
+        Assert.Greater(dv,10);
+        Click("Use seconds");
+        Finish();
+        Assert.AreEqual(dv/10,Read(),.001);
+        Click("Use delta-v");
+        Finish();
+        Assert.AreEqual(dv,Read(),.001);
+        Click("Queue 2 for upload");
+        Assert.True(ctx.Uplinks.Pending.All(t=>t.Data.Flexible && !t.Data.byDuration && math.abs(t.Data.amount-dv)<.001));
+        Assert.AreEqual(2,ctx.Uplinks.Pending.Count);
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(16);
+        Assert.AreEqual(6,craft[0].NextCommand.burnTime,.001);
+        Assert.AreEqual(12,craft[1].NextCommand.burnTime,.001);
+        Assert.AreEqual(BurnType.Prograde,craft[0].NextCommand.burnType);
+        Assert.AreEqual(craft[0].NextCommand.duration/2,craft[1].NextCommand.duration,.001);
+    }
+
     [Test]
     public void SingleNodeEditsMirrorTimeAndDeltaVWithoutSubmitting()
     {
@@ -460,11 +711,13 @@ public sealed class FleetOperationsTests
         Click("Choose command");
         Click("Schedule maneuver");
         Click("Prograde");
-        Click("View nodes");
+        Click("Edit burn in 3D");
         TMP_InputField Field(string name) => root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name==name);
         Field("Ignition delay input").onEndEdit.Invoke("98.25");
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         Field("Duration input").onEndEdit.Invoke("6");
-        Click("Apply to review [F]");
+        Click("Review edits [F]");
         Assert.AreEqual("98.25",Field("Command input 0").text);
         Assert.AreEqual(6,double.Parse(Field("Command input 1").text,System.Globalization.CultureInfo.InvariantCulture),.001);
         Assert.AreEqual(.5f,body.ThrustScale);
@@ -500,7 +753,7 @@ public sealed class FleetOperationsTests
         Click("Choose command");
         Click("Schedule maneuver");
         Click("Prograde");
-        Click("View nodes");
+        Click("Edit burn in 3D");
         var slider=root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Ignition delay slider");
         var marker=root.GetComponentsInChildren<Image>().Single(i=>i.name=="Proposed burn").rectTransform;
         Assert.AreEqual(orbit.orbitalPeriod,slider.maxValue-slider.minValue,.02);
@@ -520,7 +773,7 @@ public sealed class FleetOperationsTests
         delay.text="120.080";
         Assert.AreEqual("120.080",delay.text);
         Assert.AreEqual(120.08,slider.value,.001);
-        Click("Apply to review [F]");
+        Click("Review edits [F]");
         Assert.IsTrue(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="Delta-v (m/s)"));
         Assert.AreEqual("120.08",Field("Command input 0").text);
         Assert.AreEqual(0,ctx.ManeuverNodeManager.CountFor(b));
@@ -546,7 +799,7 @@ public sealed class FleetOperationsTests
         Click("Schedule maneuver");
         Click("Prograde");
         for(int i=0;i<60;i++) map.TickFleet();
-        Click("View nodes");
+        Click("Edit burn in 3D");
         var slider=root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Ignition delay slider");
         Assert.AreEqual(28,slider.minValue,.0001);
         Assert.AreEqual(coast.orbitalPeriod,slider.maxValue-slider.minValue,.001);
@@ -556,6 +809,8 @@ public sealed class FleetOperationsTests
         Click("Next");
         Assert.AreSame(marker,Marker());
         Assert.Less(marker.rectTransform.anchorMin.x,.5f);
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         var duration=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Duration input");
         duration.text="0.";
         Assert.AreEqual("0.",duration.text);
@@ -590,7 +845,7 @@ public sealed class FleetOperationsTests
         Click("Schedule maneuver");
         Click("Prograde");
         for(int i=0;i<50;i++) map.TickFleet();
-        Click("View nodes");
+        Click("Edit burn in 3D");
         bool Has(string value)=>root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(value));
         Assert.IsTrue(Has("Preview only"));
         Assert.IsTrue(Has("After burn"));
@@ -599,7 +854,7 @@ public sealed class FleetOperationsTests
         Click("Show orbit");
         map.TickFleet(fleetKey:true);
         Assert.IsTrue(Has("0 ready"));
-        Click("View nodes");
+        Click("Edit burn in 3D");
         Click("Use 0.02 s");
         map.TickFleet(fleetKey:true);
         for(int i=0;i<50;i++) map.TickFleet();
@@ -619,7 +874,7 @@ public sealed class FleetOperationsTests
         Click("Schedule maneuver");
         Click("Retrograde");
         for(int i=0;i<50;i++) map.TickFleet();
-        Click("View nodes");
+        Click("Edit burn in 3D");
         void Edit(string key,string value)
         {
             var field=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name==key+" input");
@@ -629,17 +884,21 @@ public sealed class FleetOperationsTests
         Edit("Ignition delay","11");
         Assert.IsTrue(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("Last valid")));
         Edit("Ignition delay","120");
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         var slider=root.GetComponentsInChildren<Slider>().Single(x=>x.name=="Duration slider");
         var path=root.GetComponentsInChildren<ProceduralLineRenderer>().Single(l=>l.name=="Proposed post-burn orbit");
         float before=path.GetWorldPointsCopy().Min(p=>p.magnitude);
         slider.value=Mathf.Log(4);
         Assert.Less(path.GetWorldPointsCopy().Min(p=>p.magnitude),before-.1f);
         Assert.AreEqual(1,ctx.ManeuverNodeManager.CountFor(craft[0]));
-        Click("Reset batch");
+        Click("Reset edits");
         Assert.AreEqual("60",root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Ignition delay input").text);
         Edit("Ignition delay","125");
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         slider.value=Mathf.Log(3);
-        Click("Apply to review [F]");
+        Click("Review edits [F]");
         for(int i=0;i<50;i++) map.TickFleet();
         Click("Confirm for 50 ready spacecraft");
         var burn=ctx.ManeuverNodeManager.OrdersFor(craft[0]).Last();
@@ -666,14 +925,16 @@ public sealed class FleetOperationsTests
         Click("Prograde");
         Click("Burn timing   /   Simultaneous");
         Click(timing);
-        Click("View nodes");
+        Click("Edit burn in 3D");
         var time=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Ignition delay input");
         Assert.IsFalse(time.interactable);
         Assert.IsFalse(root.GetComponentsInChildren<Slider>().Any(x=>x.name=="Ignition delay slider"));
+        Click("Delta-v (m/s)");
+        Click("Duration (s)");
         string original=time.text;
         root.GetComponentsInChildren<Slider>().Single(x=>x.name=="Duration slider").value=Mathf.Log(2);
         Assert.AreEqual(original,time.text);
-        Click("Apply to review [F]");
+        Click("Review edits [F]");
         Click("Confirm for 1 ready spacecraft");
         Assert.AreEqual(double.Parse(original,System.Globalization.CultureInfo.InvariantCulture),b.NextCommand.burnTime,.001);
         Assert.AreEqual(2,b.NextCommand.duration,.001);
@@ -1076,9 +1337,19 @@ public sealed class FleetOperationsTests
         Assert.IsTrue(math.abs(b.state.velocity.y)>.0001);
     }
 
-    [Test]
-    public void StaggeredAntiNormalBurnsAt500xMatchEachAscendingNodePreview()
+    [TestCase(500,-1,false)]
+    [TestCase(2500,7,false)]
+    [TestCase(2500,2,true)]
+    public void StaggeredAntiNormalBurnsMatchEachAscendingNodePreview(int warp,int tracked,bool perturbed)
     {
+        ctx.EnableJ2=perturbed;
+        ctx.DisableDrag=!perturbed;
+        if (tracked>=0)
+        {
+            TrackFirst();
+            ctx.ManeuverNodeManager.trajectoryRenderer.trackedBody=craft[tracked];
+            ctx.CameraController.TrackBody(craft[tracked]);
+        }
         var def=new ConstellationDefinition("Test",900,7000000,0,52,0,0,360,5,10,1,0,100);
         double mu=PhysicsConstants.GDouble*ctx.BodyService.CentralBody.TotalMassKilograms;
         var initial=ConstellationGenerator.Generate(def,mu*1e12,10000);
@@ -1089,7 +1360,8 @@ public sealed class FleetOperationsTests
         {
             var b=craft[i];
             b.radius=.0001f;
-            b.dragCoefficient=0;
+            b.dragCoefficient=perturbed ? 2.2f : 0;
+            Assert.IsTrue(b.TrySetDragAreaSquareMeters(4));
             Assert.IsTrue(b.TrySetMassesKilograms(900,100));
             Assert.IsTrue(b.TryConfigurePropulsion(10000,350));
             Assert.IsTrue(b.TrySetUnlimitedPropellant(false));
@@ -1100,8 +1372,12 @@ public sealed class FleetOperationsTests
             Assert.IsTrue(command.Apply(ctx,review));
             nodes.Add(review.Node);
         }
+        if (tracked>=0) Assert.AreSame(nodes[tracked],ctx.ManeuverNodeManager.CurrentNode);
         using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
-        for (int i=0;i<600;i++) runner.Step(500*BodyRuntimeCoordinator.BaseSimulationStep);
+        float dt=warp*BodyRuntimeCoordinator.BaseSimulationStep;
+        for (int i=0;i<Mathf.RoundToInt(6000/dt);i++) runner.Step(dt);
+        Assert.AreEqual(6000,ctx.BodyRuntimeCoordinator.SimulationTimeSeconds,1e-6);
+        Assert.IsFalse(ctx.ManeuverNodeManager.HasNode);
         foreach (var node in nodes)
         {
             var b=node.targetBody;
@@ -1115,10 +1391,12 @@ public sealed class FleetOperationsTests
         }
     }
 
-    [Test]
-    public void CoastingPairStillCollidesDuringAnotherSpacecraftsOnboardBurn()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CoastingPairStillCollidesDuringAnotherSpacecraftsBurn(bool tracked)
     {
         foreach (var other in craft.Skip(3)) ctx.BodyService.Deregister(other);
+        if (tracked) TrackFirst();
         Circular(craft[0],700);
         Schedule(craft[0],.1,5,BurnType.AntiNormal);
         for (int i=1;i<=2;i++)
@@ -1534,6 +1812,101 @@ public sealed class FleetOperationsTests
         AddSite();
         stepper.Step(13);
         CollectionAssert.AreEqual(new double[]{156,182},b.Onboard.Select(n=>n.burnTime));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CommunicationsPresetLocksOnlyElevationAndReturnsFromNetwork(bool inFlight)
+    {
+        PrepareNetwork(2);
+        ctx.CameraController.TrackBody(craft[0]);
+        var bodies=craft.ToDictionary(b=>b.ScenarioId);
+        var stations=GroundNetwork.Preset(4);
+        map.LoadSettings(new ScenarioData.Communications {
+            stations=stations,focus=2,nextId=4,elevationDeg=89
+        },bodies);
+        if (inFlight) map.ToggleFlightCommunications();
+        else { map.Toggle(); Click("Communications"); map.Tick(); }
+
+        Slider Control(string name) => root.GetComponentsInChildren<Slider>().SingleOrDefault(s=>s.name==name);
+        bool Locked(string angle) => root.GetComponentsInChildren<TMP_Text>().Any(t=>
+            t.text.Contains(angle+"°") && t.text.Contains("Locked"));
+        Assert.IsNull(Control("Minimum elevation"));
+        Assert.True(Locked("10"));
+        Assert.AreEqual(10,map.FootprintMask.Elevation);
+        Control("Beam width").value=20;
+        Assert.AreEqual(20,ctx.Uplinks.Mask.Width);
+        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        Click("Reset");
+        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        Assert.AreEqual(10,map.FootprintMask.Elevation);
+        string shortcut="Edit in Network    /    "+stations[1].name;
+        TMP_InputField Elevation() => root.GetComponentsInChildren<TMP_InputField>()
+            .Single(f=>f.name.StartsWith("Min elevation"));
+        void Return(string action)
+        {
+            Click(action);
+            Assert.False(ctx.TimeController.IsPlanningHeld);
+            Assert.AreEqual(!inFlight,map.IsOpen);
+            if (!inFlight) map.Tick();
+        }
+        Click(shortcut);
+        Assert.True(ctx.TimeController.IsPlanningHeld);
+        Elevation().text="25.5";
+        Return("Discard");
+        Assert.True(Locked("10"));
+        Click(shortcut);
+        Elevation().text="25.5";
+        Return("Apply network");
+        Assert.True(Locked("25.5"));
+        Assert.AreEqual(25.5f,map.FootprintMask.Elevation);
+        Assert.AreEqual(10,ctx.Uplinks.Rule(0).Mask.Elevation);
+        Control("Beam width").value=20;
+        var saved=map.CaptureSettings(0);
+        Assert.AreEqual(20,saved.beamDeg);
+        Assert.AreEqual(89,saved.elevationDeg);
+        Assert.AreEqual(25.5f,saved.stations[1].elevation);
+        Click("Done");
+        map.LoadSettings(saved,bodies);
+        Assert.AreEqual(25.5f,map.FootprintMask.Elevation);
+        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        if (!inFlight) map.Toggle();
+    }
+
+    [Test]
+    public void CommunicationsFootprintFollowsSelectedRuleAndClearingTheOverrideUnlocksTheSlider()
+    {
+        PrepareNetwork(2);
+        var sites=GroundNetwork.Preset(4);
+        sites[1].localMask=false;
+        map.LoadSettings(new ScenarioData.Communications {
+            stations=sites,focus=1,nextId=4,elevationDeg=70
+        },craft.ToDictionary(b=>b.ScenarioId));
+        map.Toggle();
+        Click("Communications");
+        map.Tick();
+        var plot=root.GetComponentsInChildren<GroundTrackPlot>().Single(p=>p.name=="Tracks");
+        float Limit(float angle) => new CoverageMask(180,angle).Limit(plot.Caps[plot.Selected].magnitude,plot.Radius);
+        Assert.AreEqual(Limit(10),plot.Limits[plot.Selected]);
+        plot.StationClicked(1,false);
+        map.Tick();
+        Assert.AreEqual(Limit(70),plot.Limits[plot.Selected]);
+        Assert.True(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("1 of 3 stations")));
+        Slider Minimum() => root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Minimum elevation");
+        Minimum().value=45;
+        Assert.AreEqual(45,ctx.Uplinks.Rule(1).Mask.Elevation);
+        Assert.AreEqual(10,ctx.Uplinks.Rule(0).Mask.Elevation);
+        plot.StationClicked(0,false);
+        map.Tick();
+        Click("Edit in Network    /    "+sites[0].name);
+        root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name.StartsWith("Min elevation")).text="";
+        Click("Apply network");
+        map.Tick();
+        Assert.AreEqual(45,Minimum().value);
+        Assert.AreEqual(Limit(45),plot.Limits[plot.Selected]);
+        Assert.False(ctx.Uplinks.Settings[1].localMask);
+        Assert.AreEqual(10,ctx.Uplinks.Rule(2).Mask.Elevation);
+        map.Toggle();
     }
 
     [Test]

@@ -44,7 +44,7 @@ internal sealed partial class GroundTrackMap
         p.Sites.AddRange(plot.Sites);
         p.ActiveSite = plot.ActiveSite;
         p.Sun = plot.Sun;
-        p.ResetPositions(Mask, edit.Earth.radius);
+        p.ResetPositions(FootprintMask, edit.Earth.radius);
         p.Selected = edit.Focus;
         p.Coverage = edit.Group == null ? 1 : 3;
         p.ShowBeam = plot.ShowBeam;
@@ -57,7 +57,7 @@ internal sealed partial class GroundTrackMap
         }
         for (int i = 0; i < p.Sites.Count; i++) links += p.LinkCount(i);
         p.Links = links > 256 ? 1 : 0;
-        p.BeamLimit = Mask.Beam(p.Caps[p.Selected].magnitude, p.Radius);
+        p.BeamLimit = p.Mask.Beam(p.Caps[p.Selected].magnitude, p.Radius);
         if (previewHeat.enabled) previewHeat.texture = p.RefreshHeatmap();
         void Trace(List<Vector2> points, double3 r, double3 v)
         {

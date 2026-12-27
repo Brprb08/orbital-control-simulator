@@ -281,8 +281,8 @@ internal sealed partial class GroundTrackMap
 
     private void RefreshLive(NBody central, Quaternion local)
     {
-        plot.ResetPositions(Mask, central.radius);
-        var mask = Mask;
+        var mask = FootprintMask;
+        plot.ResetPositions(mask, central.radius);
 
         foreach (var body in bodies)
         {

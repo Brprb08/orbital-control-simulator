@@ -24,7 +24,7 @@ internal sealed partial class GroundTrackMap
         private readonly TransferProgress progress=new();
         private FleetOperation current;
         private RectTransform card, content, fill, viewButton;
-        private TMP_Text title, toggle, percent, remaining, issues;
+        private TMP_Text title, toggle, percent, remaining, issues, outcome;
         private readonly TMP_Text[] counts=new TMP_Text[4];
         private float nextRefresh, hideAfter;
         private bool folded, besideTools;
@@ -81,7 +81,8 @@ internal sealed partial class GroundTrackMap
             for(int i=0;i<labels.Length;i++)
             {
                 float y=116+27*i;
-                Label(content,labels[i],16,y,221,18);
+                var label=Label(content,labels[i],16,y,221,18);
+                if (i==3) outcome=label;
                 counts[i]=Label(content,"",240,y,74,18,true);
             }
             issues=Label(content,"",16,224,298,17);
@@ -115,7 +116,7 @@ internal sealed partial class GroundTrackMap
             {
                 if (op.timing!=(int)FleetTiming.Formation || !op.results.Any(r=>r.Active)) continue;
                 active??=op;
-                if (tracked!=null && (tracked==op.reference || op.results.Any(r=>r.body==tracked)))
+                if (tracked!=null && (tracked==op.reference || op.results.Any(r=>r.body==tracked || r.reference==tracked)))
                 { active=op; break; }
             }
             if (active!=null)
@@ -146,7 +147,8 @@ internal sealed partial class GroundTrackMap
             card.localScale=Vector3.one*scale;
             card.anchoredPosition=new Vector2(besideTools ? 418 : 30,-90)*scale;
             string group=current.results.FirstOrDefault(r=>r.state!=FleetState.Blocked)?.group;
-            title.text=folded ? $"Transfer    {progress.InPosition} / {progress.Total}" :
+            title.text=current.maintainSpacing ? folded ? $"Spacing    {progress.InPosition} / {progress.Total}" : "Station keeping" :
+                folded ? $"Transfer    {progress.InPosition} / {progress.Total}" :
                 string.IsNullOrEmpty(group) ? "Constellation transfer" : "Transfer    /    "+group;
             toggle.text=folded ? "Show" : "Hide";
             float fraction=(float)progress.InPosition/progress.Total;
@@ -155,14 +157,19 @@ internal sealed partial class GroundTrackMap
             bool exceptions=progress.Attention>0;
             card.sizeDelta=new Vector2(Width,folded ? 65 : exceptions ? 322 : 295);
             if (folded) return;
-            percent.text=$"{progress.Total} spacecraft    /    {100*progress.InPosition/progress.Total}% in position";
+            outcome.text=current.maintainSpacing ? "Completed" : "In position";
+            percent.text=$"{progress.Total} spacecraft    /    {100*progress.InPosition/progress.Total}% "+
+                (current.maintainSpacing ? "complete" : "in position");
             counts[0].text=progress.Uploads.ToString();
             counts[1].text=progress.Departures.ToString();
             counts[2].text=progress.Transferring.ToString();
             counts[3].text=progress.InPosition.ToString();
             issues.text=exceptions ? $"Needs review    /    {progress.Attention}" : "";
-            remaining.text=progress.Finished ? exceptions ? "Transfer ended" : "All spacecraft in position" :
+            remaining.text=progress.Finished ? current.maintainSpacing ?
+                exceptions ? "Station keeping ended" : "Station keeping complete" :
+                exceptions ? "Transfer ended" : "All spacecraft in position" :
                 progress.Uploads>0 ? map.ctx.GroundControl ? "ETA pending uploads" : "Uploads held in Sandbox" :
+                progress.Planning>0 ? $"Planning onboard    /    {progress.Planning}" :
                 double.IsFinite(progress.Remaining) ? "Time remaining    "+FleetClock(progress.Remaining) : "Checking schedule";
             remaining.rectTransform.anchoredPosition=new Vector2(0,exceptions ? -250 : -223);
             viewButton.anchoredPosition=new Vector2(0,exceptions ? -288 : -261);

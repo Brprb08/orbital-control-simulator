@@ -14,6 +14,33 @@ internal static class ScenarioSnapshot
     private static float[] Rot(Quaternion q) => new[] { q.x,q.y,q.z,q.w };
     private static Quaternion Rot(float[] a) => new Quaternion(a[0],a[1],a[2],a[3]).normalized;
 
+    internal static ScenarioData.SpacingTimer CaptureSpacing(FormationSpacing.Reading reading)
+    {
+        if (reading.State is not (FormationSpacing.Status.Observing or FormationSpacing.Status.Drifting))
+            return null;
+        return new ScenarioData.SpacingTimer {
+            since = reading.Since, ahead = reading.ErrorDegrees > 0,
+            confirmed = reading.State == FormationSpacing.Status.Drifting
+        };
+    }
+
+    internal static void RestoreSpacing(ScenarioData data, SimContext ctx, Dictionary<string, NBody> byId)
+    {
+        // Only the direction and latch are needed to resume the timer. Sample
+        // again immediately, once the tracked and background plans are restored.
+        foreach (var craft in data.satellites)
+        {
+            var timer = craft.spacing;
+            if (!byId[craft.id].TryGetComponent<ConstellationMember>(out var member)) continue;
+            member.SetMaintenanceExcluded(craft.maintenanceExcluded);
+            if (timer == null || craft.maintenanceExcluded) continue;
+            member.Spacing = new FormationSpacing.Reading(
+                timer.confirmed ? FormationSpacing.Status.Drifting : FormationSpacing.Status.Observing,
+                timer.ahead ? 1 : -1, timer.since);
+        }
+        ctx.ConstellationRegistry.Monitor?.Refresh();
+    }
+
     internal static ScenarioData Capture(SimContext ctx, string name, string created)
     {
         var clock = ctx.BodyRuntimeCoordinator;
@@ -40,21 +67,16 @@ internal static class ScenarioSnapshot
                 rotation=Rot(b.transform.rotation), direction=Vec(att.inertialDirection), pointing=(int)att.mode,
                 slew=att.maxSlewRateDegPerSec, roll=att.rollHold, snap=att.snapAttitude,
                 group=member?.constellationId, plane=member?.planeIndex ?? 0, slot=member?.slotIndex ?? 0,
-                departed=member && member.hasDepartedIdealSlot
+                departed=member && member.hasDepartedIdealSlot,
+                maintenanceExcluded=member && member.MaintenanceExcluded,
+                spacing=member ? CaptureSpacing(member.Spacing) : null
             });
         }
         var layouts = new List<ScenarioData.Layout>();
         foreach (var g in ctx.ConstellationRegistry.Constellations)
         {
             if (!g.Planes.Any(p => p.Members.Count > 0)) continue;
-            var d = g.Definition;
-            layouts.Add(new ScenarioData.Layout
-            {
-                id=g.Id, name=g.Name, planes=d.Planes, slots=d.SatellitesPerPlane, phase=d.WalkerPhase,
-                massKg=d.Mass, fuelKg=d.FuelMassKg, axisM=d.SemiMajorAxisMeters, eccentricity=d.Eccentricity,
-                inclinationDeg=d.InclinationDeg, perigeeDeg=d.ArgumentOfPerigeeDeg, raanDeg=d.RaanStartDeg,
-                spreadDeg=d.RaanSpreadDeg, anomalyDeg=d.TrueAnomalyOffsetDeg
-            });
+            layouts.Add(ScenarioData.Layout.FromDefinition(g.Id, g.Definition));
         }
         var tracked = ctx.CameraTracker.CurrentBody;
         return new ScenarioData
@@ -147,6 +169,7 @@ internal static class ScenarioSnapshot
         if (!ctx.TimeController.Paused) ctx.TimeController.TogglePause();
         ctx.UIRoot.RefreshAllUi();
         if (data.plan != null) ctx.ManeuverNodeManager.RestorePlan(data.plan,byId);
+        RestoreSpacing(data,ctx,byId);
         ctx.UIRoot.RestoreWorkspace(data.workspace);
     }
 }
@@ -162,6 +185,7 @@ internal sealed partial class GroundTrackMap
         {
             stationBudget=ctx.Uplinks.Budget, requireUplink=ctx.RequireUplink, fleet=operations?.Capture() ?? savedFleet,
             operations=ctx.Uplinks.Journal.Capture(),
+            maintenance=ctx.Maintenance.Capture(),
             outbox=ctx.Uplinks.Capture(), lastBatch=ctx.Uplinks.LastBatch, batchSize=ctx.Uplinks.BatchSize,
             batchDelivered=ctx.Uplinks.Delivered, batchCompleted=ctx.Uplinks.Completed,
             beamDeg=beam.value, elevationDeg=minimum.value, cones=(int)cones, globe=globe,
@@ -206,6 +230,7 @@ internal sealed partial class GroundTrackMap
         plot.ActiveSite=stationIds.IndexOf(data.focus);
         ctx.Uplinks.Restore(data.outbox,byId);
         ctx.Uplinks.Journal.Restore(data.operations);
+        ctx.Maintenance.Restore(data.maintenance,byId);
         ctx.Uplinks.StartBatch(data.lastBatch,Guid.TryParseExact(data.lastBatch,"N",out _) ? Math.Max(0,data.batchSize) : 0);
         ctx.Uplinks.Delivered=Math.Clamp(data.batchDelivered,0,ctx.Uplinks.BatchSize);
         ctx.Uplinks.Completed=Math.Clamp(data.batchCompleted,0,ctx.Uplinks.Delivered);

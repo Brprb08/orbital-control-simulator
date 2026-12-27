@@ -61,6 +61,13 @@ internal readonly struct CoverageMask
 internal sealed partial class GroundTrackMap
 {
     internal CoverageMask Mask => ctx.Uplinks.Mask;
+
+    // A footprint illustrates the focused site's elevation rule. Other sites
+    // still use their own rules for contact, forecasts and uploads.
+    private int FootprintStation => stationIds.Count == 0 ? -1 : Math.Max(0, FocusStation);
+    internal CoverageMask FootprintMask => FootprintStation < 0 ? Mask : StationRuleAt(FootprintStation).Mask;
+    private bool HasLocalMinimum(int index) => index >= 0 &&
+        ctx.Uplinks.Settings.TryGetValue(stationIds[index], out var station) && station.localMask;
     private enum ConeMode { Off, Single, Constellation }
     private ConeMode cones;
     internal bool ConeEnabled => cones != ConeMode.Off;
@@ -68,6 +75,7 @@ internal sealed partial class GroundTrackMap
     internal NBody Selected => selected;
     private RectTransform panel;
     private Slider beam, minimum;
+    private TMP_Text editMinimum;
     private TMP_Text beamValue, minimumValue, coneButton, outlineButton, radiusLabel;
 
     private Slider Range(string title, float y, int low, int high, int initial)
@@ -91,7 +99,7 @@ internal sealed partial class GroundTrackMap
         {
             ctx.Scenarios?.Modified();
             ctx.Uplinks.Mask = new CoverageMask(beam.value, minimum.value);
-            nextRefresh = 0;
+            nextCommsRefresh = nextRefresh = 0;
         });
         return slider;
     }
@@ -146,7 +154,7 @@ internal sealed partial class GroundTrackMap
         if (Time.unscaledTime<nextCommsRefresh) return;
         nextCommsRefresh=Time.unscaledTime+.1f;
         float distance = (float)(earth.radius + Wgs84.Height(body.state.position - earth.state.position, earth.radius));
-        RefreshCommsLabels(distance,earth.radius,Mask.Beam(distance,earth.radius),Mask.Limit(distance,earth.radius));
+        RefreshCommsLabels(distance, earth.radius, FootprintMask);
     }
 
     private void BuildCommunications()
@@ -170,6 +178,9 @@ internal sealed partial class GroundTrackMap
         beam = Range("Beam width", 146, 1, 180, 180);
         minimumValue = Text(panel, "", 0, 87, 400, 22);
         minimum = Range("Minimum elevation", 46, 0, 89, 0);
+        editMinimum = Button("Edit in Network", 0, 41, 400, EditStationMinimum, panel);
+        editMinimum.richText = false;
+        editMinimum.transform.parent.gameObject.SetActive(false);
         radiusLabel = Text(panel, "", 0, -24, 410, 20);
         coneButton = Button("Globe cone", 0, -105, 400, CycleCones, panel);
         outlineButton = Button("Map outlines", 0, -170, 400, () =>
@@ -183,7 +194,7 @@ internal sealed partial class GroundTrackMap
         {
             ctx.Scenarios?.Modified();
             beam.value = 180;
-            minimum.value = 0;
+            if (!HasLocalMinimum(FootprintStation)) minimum.value = 0;
             cones = ConeMode.Off;
             plot.ShowBeam = false;
             nextRefresh = 0;
@@ -196,20 +207,55 @@ internal sealed partial class GroundTrackMap
         panel.gameObject.SetActive(false);
     }
 
-    private void RefreshCommunications()
+    private void EditStationMinimum()
     {
-        float distance = plot.Caps[plot.Selected].magnitude;
-        plot.BeamLimit = Mask.Beam(distance, plot.Radius);
-        if (panel.gameObject.activeSelf)
-            RefreshCommsLabels(distance,plot.Radius,plot.BeamLimit,plot.Limits[plot.Selected]);
+        if (ctx.TimeController.IsPlanningHeld) return;
+        bool fromFlight = FlightCommunications;
+        if (fromFlight) Toggle();
+        if (!IsOpen) return;
+        OpenNetwork();
+        if (network == null) return;
+        network.OnReturn = () =>
+        {
+            if (fromFlight)
+            {
+                Toggle();
+                ToggleFlightCommunications();
+            }
+            else panel.gameObject.SetActive(true);
+        };
     }
 
-    private void RefreshCommsLabels(float distance,float radius,float beamLimit,float linkLimit)
+    private void RefreshCommunications()
+    {
+        if (panel.gameObject.activeSelf)
+            RefreshCommsLabels(plot.Caps[plot.Selected].magnitude, plot.Radius, plot.Mask);
+    }
+
+    private void RefreshCommsLabels(float distance, float radius, CoverageMask footprint)
     {
         double Reach(float limit) => distance <= radius ? 0 :
             Math.Acos(Math.Min(1, limit / (double)distance)) * radius * SimulationUnits.KilometersPerUnit;
         beamValue.text = $"Antenna beamwidth    {Cyan}{beam.value:F0}\u00b0</color>   /   Full angle";
-        minimumValue.text = $"Minimum station elevation    {Cyan}{minimum.value:F0}\u00b0</color>";
+        int focus = FootprintStation;
+        bool locked = HasLocalMinimum(focus);
+        minimum.gameObject.SetActive(!locked);
+        editMinimum.transform.parent.gameObject.SetActive(locked);
+        if (locked)
+        {
+            minimumValue.text = $"Minimum elevation    {Cyan}{footprint.Elevation:0.##}°</color>    /    Locked";
+            editMinimum.text = $"Edit in Network    /    {StationName(focus)}";
+        }
+        else
+        {
+            int inherited = stationIds.Count;
+            for (int i = 0; i < stationIds.Count; i++)
+                if (HasLocalMinimum(i)) inherited--;
+            string scope = inherited == stationIds.Count ? "" : $"    /    {inherited} of {stationIds.Count} stations";
+            minimumValue.text = $"Global minimum elevation    {Cyan}{minimum.value:F0}°</color>{scope}";
+        }
+        float beamLimit = footprint.Beam(distance, radius);
+        float linkLimit = footprint.Limit(distance, radius);
         radiusLabel.text = $"Selected satellite   /   Ground radius\n{Cyan}Beam  {Reach(beamLimit):N0} km</color>     <color=#FFCD73>Link  {Reach(linkLimit):N0} km</color>";
         string shortcut = FlightCommunications ? "   [C]" : "";
         coneButton.text = (cones switch

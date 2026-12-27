@@ -270,6 +270,16 @@ public static partial class RendezvousPlanner
         for (int rank = 1; rank < candidates.Count && shortlist.Count < 9; rank++)
             foreach (var ordering in orderings)
                 Add(ordering[rank]);
+        return ValidateTrials(a, b, cancel, shortlist, preference, settings, progress, out failure, evaluate, correct);
+    }
+
+    private static Result ValidateTrials(TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
+        CancellationToken cancel, List<Trial> shortlist, TimingPreference preference, Settings settings,
+        Progress progress, out string failure, Func<double[], Trial> evaluate = null,
+        Func<double[], double[], Trial> correct = null, bool phasing = false)
+    {
+        failure = "No physically valid burn sequence survived correction.";
+        bool unsafeCoast = false;
         var validated = new List<Result>();
         int index = 0;
         int recoveryReplays = 6; // At most fifteen full replays including nine initial validations.
@@ -287,7 +297,7 @@ public static partial class RendezvousPlanner
                 cancel.ThrowIfCancellationRequested();
                 double horizon = candidate.End + 60;
                 double clearance = settings.Goal.ClearanceMeters;
-                if (horizon > 3600 && clearance > .5 && WithinValidationTolerance(candidate, settings) &&
+                if (!phasing && horizon > 3600 && clearance > .5 && WithinValidationTolerance(candidate, settings) &&
                     TrajectoryMatchedPredictor.CrossesClearance(a, b, horizon, cancel, candidate.Burns, clearance))
                 {
                     failure = "Candidate approach passes inside the target clearance zone.";
@@ -324,12 +334,19 @@ public static partial class RendezvousPlanner
                     if (clearance > 0 && (!path.TryGetClosest(0, out var closest, 0) ||
                         closest.DistanceMeters < clearance || !path.MaintainsClearance(clearance)))
                         failure = "Candidate approach passes inside the target clearance zone.";
+                    else if (settings.Goal.Mode == ArrivalMode.Safe &&
+                        !ClearAfterArrival(a, b, arrival, candidate.Fuel, clearance, cancel))
+                        unsafeCoast = true;
                     else
-                        validated.Add(ValidatedResult(a, b, candidate, path, arrival, settings));
+                    {
+                        var plan = ValidatedResult(a, b, candidate, path, arrival, settings);
+                        plan.Phasing = phasing;
+                        validated.Add(plan);
+                    }
                     break;
                 }
 
-                if (pass == 2 || recoveryReplays == 0 || !(fullCost < previousCost))
+                if (evaluate == null || pass == 2 || recoveryReplays == 0 || !(fullCost < previousCost))
                     break;
                 previousCost = fullCost;
                 Trial coarse = evaluate(candidate.Parameters);
@@ -345,7 +362,34 @@ public static partial class RendezvousPlanner
             }
         }
 
+        if (validated.Count == 0 && unsafeCoast)
+            failure = "No safe approach maintained target clearance for 24 h after arrival.";
         return validated.Count == 0 ? null : RankPlans(validated.ToArray(), preference, settings);
+    }
+
+    // A small closing rate can still cause a collision hours later. Screen a
+    // separate coast so near-horizon arrivals get the same check and so the
+    // displayed transfer and execution clocks still end at arrival.
+    internal static bool ClearAfterArrival(TrajectoryMatchedPredictionWorkItem a,
+        TrajectoryMatchedPredictionWorkItem b, TrajectoryMatchedPredictor.EncounterSample arrival,
+        double consumedKg, double clearanceMeters, CancellationToken cancel)
+    {
+        double3 p = arrival.A, v = arrival.VA, q = arrival.B, w = arrival.VB;
+        double mass = a.Mass - consumedKg;
+        if (!(mass > 0) || !(b.Mass > 0)) return false;
+        const int dt = 20;
+        for (int t = 0; t < 86400; t += dt)
+        {
+            cancel.ThrowIfCancellationRequested();
+            double3 start = p - q, control = start + (v - w) * (dt / 3.0);
+            NativePhysics.CoastEarth(ref p, ref v, a.Mu, dt, mass, a.DragCoefficient, a.CrossSectionArea, a.J2Scale);
+            NativePhysics.CoastEarth(ref q, ref w, b.Mu, dt, b.Mass, b.DragCoefficient, b.CrossSectionArea, b.J2Scale);
+            double3 end = p - q;
+            if (Wgs84.Inside(p) || Wgs84.Inside(q) ||
+                !Timeline.ClearSegment(start, control, end - (v - w) * (dt / 3.0), end,
+                    clearanceMeters / SimulationUnits.MetersPerUnit, 0)) return false;
+        }
+        return true;
     }
 
     // Reduce dV along the directions left free by the active encounter constraints.

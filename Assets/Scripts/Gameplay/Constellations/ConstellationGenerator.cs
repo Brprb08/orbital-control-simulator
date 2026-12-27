@@ -47,8 +47,11 @@ public static class ConstellationGenerator
         long requested = (long)definition.Planes * definition.SatellitesPerPlane;
         if (maxSatellites <= 0 || requested > maxSatellites)
             throw new ArgumentException($"Constellation cannot exceed {maxSatellites} satellites.");
-        int total = (int)requested;
-        var spawns = new List<MemberSpawn>(total);
+        var spawns = new List<MemberSpawn>((int)requested);
+        double start = definition.TrueAnomalyOffsetDeg % 360;
+        double e = definition.Eccentricity;
+        bool timeSpaced = e > 0 && !definition.LegacyAngleSpacing;
+        double startMean = timeSpaced ? KeplerUtils.MeanFromTrue(e, start * Math.PI / 180) : 0;
 
         for (int plane = 0; plane < definition.Planes; plane++)
         {
@@ -58,14 +61,12 @@ public static class ConstellationGenerator
             for (int slot = 0; slot < definition.SatellitesPerPlane; slot++)
             {
                 int memberIndex = spawns.Count + 1;
-                double slotAnomalyDeg = 360.0 * slot / definition.SatellitesPerPlane;
-                // Walker phasing offsets successive planes by a fraction of the full constellation spacing.
-                double phaseDeg = (definition.WalkerPhase % total) * 360.0 * plane / total;
-                double trueAnomalyDeg = WrapDegrees(
-                    (definition.TrueAnomalyOffsetDeg % 360.0) +
-                    slotAnomalyDeg +
-                    phaseDeg
-                );
+                // The offset still locates the first spacecraft in true anomaly.
+                // Slot and inter-plane phase offsets are fractions of a period.
+                double turns = definition.WalkerTurns(slot, plane);
+                double trueAnomalyDeg = timeSpaced && turns % 1 != 0
+                    ? KeplerUtils.TrueFromMean(e, startMean + 2 * Math.PI * (turns % 1)) * 180 / Math.PI
+                    : WrapDegrees(start + 360 * turns);
 
                 var (rEci, vEci) = KeplerUtils.FromElements(
                     definition.SemiMajorAxisMeters,

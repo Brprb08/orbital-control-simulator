@@ -16,6 +16,8 @@ internal sealed partial class GroundTrackMap
         private TMP_Text selectedCount, commandTitle, commandInfo, commandSummary, commandRange;
         private Button commandButton, clearSelection, matchSelection, historyButton, ordersButton;
         private Button submit, earlier, later, units, timing, expiry, priority;
+        private Button enginePreset;
+        private TMP_Text enginePresetLabel;
         private GroundUplinks.Coordination coordination;
         private bool customExpiry;
         private double forecastEnd;
@@ -30,7 +32,9 @@ internal sealed partial class GroundTrackMap
         private int reviewPage, ready;
         private bool holding, computing, reviewed, inspectOutbox;
         private double totalFuel;
-        private Button viewNodes;
+        private Button viewNodes, backToSpacing, reviewDirection;
+        private NBody lastPreview;
+        private readonly Button[] reviewRows=new Button[9];
         private bool pendingReview;
         private float reviewDue;
 
@@ -51,6 +55,16 @@ internal sealed partial class GroundTrackMap
             {
                 var line=Box(card,"Review row",0,63-i*42,1328,40);
                 line.gameObject.AddComponent<Image>().color=i%2==0 ? new Color32(14,39,57,255) : new Color32(10,32,49,255);
+                int row=i;
+                var button=reviewRows[i]=line.gameObject.AddComponent<Button>();
+                button.targetGraphic=line.GetComponent<Image>();
+                var colors=button.colors;
+                colors.colorMultiplier=1.5f;
+                colors.normalColor=colors.selectedColor=new Color(.67f,.67f,.67f);
+                colors.highlightedColor=Color.white;
+                button.colors=colors;
+                button.navigation=new Navigation {mode=Navigation.Mode.None};
+                button.onClick.AddListener(()=>ViewNodes(reviews[reviewPage*reviewNames.Length+row].Body));
                 reviewNames[i]=Label("",x[0],0,x[1]-x[0]-12,19,line);
                 reviewValues[i]=Label("",x[1],0,1045,19,line);
                 for(int j=1;j<captions.Length;j++)
@@ -61,6 +75,7 @@ internal sealed partial class GroundTrackMap
         private string IgnitionTime(ManeuverNode node)
         {
             double seconds=Math.Round(node.burnTime-proposal.Epoch,4);
+            if (proposal.MaintainSpacing) return FleetClock(seconds);
             if (seconds<60) return $"+{seconds:0.####} s";
             return $"+{(int)(seconds/3600):00}:{(int)(seconds/60)%60:00}:{seconds%60:00.####}";
         }
@@ -68,9 +83,11 @@ internal sealed partial class GroundTrackMap
         private void DrawReviewRow(int i,FleetCommand.Review row)
         {
             reviewNames[i].text=row.Body ? row.Body.name : "Removed";
+            reviewRows[i].enabled=reviewed && row.CanInspect;
+            reviewNames[i].color=reviewRows[i].enabled ? Accent : Muted;
             bool metrics=row.Error==null && row.Node!=null;
             reviewValues[i].gameObject.SetActive(!metrics);
-            for(int j=0;j<6;j++) burnCells[i,j].gameObject.SetActive(metrics && (j!=0 || Ctx.GroundControl));
+            for(int j=0;j<6;j++) burnCells[i,j].gameObject.SetActive(metrics && (j!=0 || Ctx.GroundControl || proposal.MaintainSpacing));
             if (!metrics)
             {
                 reviewValues[i].text=row.Error ?? row.Description;
@@ -82,9 +99,9 @@ internal sealed partial class GroundTrackMap
                 (row.Estimated ? "~" : "")+IgnitionTime(row.Node)+(row.Second!=null ? " & "+IgnitionTime(row.Second) : "");
             burnCells[i,2].text=$"{row.Node.duration+(row.Second?.duration ?? 0):0.0###} s";
             burnCells[i,3].text=$"{row.Cost:N3} m/s";
-            burnCells[i,4].text=$"{row.Fuel:N3} kg";
+            burnCells[i,4].text=row.Body && row.Body.UnlimitedPropellant ? "Unlimited" : $"{row.Fuel:N3} kg";
             burnCells[i,5].text=row.Orbit;
-            burnCells[i,5].color=row.Crossing ? Coral : reviewNames[i].color;
+            burnCells[i,5].color=row.Crossing ? Coral : burnCells[i,4].color;
         }
 
         private void NudgeCommand(int slot,int sign)
@@ -93,7 +110,7 @@ internal sealed partial class GroundTrackMap
                 !double.TryParse(fields[slot].text,NumberStyles.Float,CultureInfo.InvariantCulture,out var value) ||
                 !double.IsFinite(value)) return;
             bool engine=proposal.Action==FleetCommand.Kind.Engine;
-            double step=engine ? slot==2 ? .01 : 1 :
+            double step=engine ? slot==2 ? .01 : slot==0 && value<1 ? .001 : 1 :
                 slot==1 ? proposal.ByDuration ? .001 : .1 : slot==2 ? .1 : 1;
             double min=slot==2 && !engine ? -360 : slot==1 && !engine && proposal.ByDuration ? .02 : 0;
             fields[slot].text=Math.Max(min,Math.Round(value+sign*step,9)).ToString("0.#########",CultureInfo.InvariantCulture);
@@ -118,7 +135,13 @@ internal sealed partial class GroundTrackMap
             }
             bool angle=proposal.Timing==FleetTiming.Position;
             bool receipt=proposal.Timing==FleetTiming.Receipt;
-            PositionCommandField(1,receipt ? -532 : -245);
+            bool engine=proposal.Action==FleetCommand.Kind.Engine;
+            enginePreset.gameObject.SetActive(engine);
+            enginePresetLabel.gameObject.SetActive(engine);
+            if (engine) SyncEnginePreset();
+            PositionCommandField(0,engine ? -42 : -532);
+            PositionCommandField(1,engine ? 245 : receipt ? -532 : -245);
+            PositionCommandField(2,engine ? 532 : 42);
             ((RectTransform)units.transform).anchoredPosition=new Vector2(angle ? 307 : receipt ? -274 : 13,211);
         }
 
@@ -160,13 +183,19 @@ internal sealed partial class GroundTrackMap
                 StartReview();
             });
             priority.gameObject.SetActive(false);
+            reviewDirection=Control("Burn direction",-536,378,256,()=>ChangeDirection(reviewDirection));
+            MarkDropdown(Caption(reviewDirection));
             timing=Control("Simultaneous",-469,319,390,ChooseTiming);
-            expiry=Control("Expires   /   Never",375,375,250,ChooseExpiry);
+            expiry=Control("Expires   /   Never",375,378,250,ChooseExpiry);
             MarkDropdown(Caption(expiry));
             MarkDropdown(Caption(timing));
             MarkDropdown(Caption(commandButton));
+            enginePresetLabel=Text(card,"Engine preset",-443,257,442,17);
+            enginePresetLabel.color=Muted;
+            enginePreset=Control(EnginePresets.Custom,-443,211,442,ChooseEnginePreset);
+            MarkDropdown(Caption(enginePreset));
             timingNote=Label("",-245,319,908,18,card);
-            Control("Close",596,375,136,EndCommands);
+            Control("Close",596,378,136,()=>EndCommands());
             for(int i=0;i<4;i++)
             {
                 int x=i==3 ? 400 : -664+i*287;
@@ -209,6 +238,7 @@ internal sealed partial class GroundTrackMap
                 f.onSubmit.AddListener(_=>{ if (holding && f.interactable) f.ActivateInputField(); });
                 f.onValueChanged.AddListener(_=>{
                     if (!holding) return;
+                    if (proposal.Action==FleetCommand.Kind.Engine) SyncEnginePreset();
                     InvalidateReview();
                     pendingReview=true;
                     reviewDue=Time.unscaledTime+.22f;
@@ -216,13 +246,10 @@ internal sealed partial class GroundTrackMap
                 });
                 f.onEndEdit.AddListener(_=>{ if (holding && pendingReview) StartReview(); });
             }
-            units=Control("Use seconds",307,210,206,()=>{
-                proposal.ByDuration=!proposal.ByDuration;
-                SetUnits();
-                StartReview();
-            });
-            viewNodes=Control("View nodes",550,210,228,ViewNodes);
+            units=Control("Use seconds",307,211,206,SwitchReviewUnits);
+            viewNodes=Control("Edit burn in 3D",550,211,228,()=>ViewNodes());
             viewNodes.image.color=Active;
+            backToSpacing=Control("Back to preview",-536,210,256,BackToSpacing);
             BuildNodeView();
             commandSummary=Label("",-664,148,1328,19,card);
             Strip(card,0,126,1328,1,new Color32(36,66,85,255));
@@ -346,11 +373,38 @@ internal sealed partial class GroundTrackMap
             OpenMenu($"Command   /   {recipients.Length} spacecraft","Review each spacecraft before confirming. No changes yet.");
         }
 
-        private void ChooseDirection()
+        private void DirectionOptions(Action<BurnType> select)
         {
             foreach (BurnType direction in Enum.GetValues(typeof(BurnType)))
-                options.Add((direction.ToDisplayName(),()=>BeginCommands(new FleetCommand {Direction=direction})));
+                options.Add((direction.ToDisplayName(),()=>select(direction)));
+        }
+
+        private void ChooseDirection()
+        {
+            DirectionOptions(direction=>BeginCommands(new FleetCommand {Direction=direction}));
             OpenMenu("Maneuver direction","Each satellite uses its own orbital frame.");
+        }
+
+        private void ChangeDirection(Button anchor)
+        {
+            var draft=ViewingNodes ? nodeDraft : proposal;
+            if (draft.IsTransfer) return;
+            DirectionOptions(direction=>
+            {
+                if (draft.Direction==direction) return;
+                draft.Direction=direction;
+                if (ViewingNodes)
+                {
+                    nodeChanged=true;
+                    RefreshFocus();
+                }
+                else
+                {
+                    Caption(reviewDirection).text=direction.ToDisplayName();
+                    StartReview();
+                }
+            });
+            OpenDropdown(anchor,draft.Direction.ToDisplayName());
         }
 
         private void ChoosePointing()
@@ -361,6 +415,62 @@ internal sealed partial class GroundTrackMap
             OpenMenu("Pointing mode","Inertial uses each spacecraft's configured direction.");
         }
 
+        private void SyncEnginePreset()
+        {
+            bool Read(int i,out float value)=>float.TryParse(fields[i].text,NumberStyles.Float,
+                CultureInfo.InvariantCulture,out value);
+            int index=Read(0,out var thrust) && Read(1,out var isp) ? EnginePresets.SelectedIndex(thrust,isp) : 0;
+            Caption(enginePreset).text=index==0 ? EnginePresets.Custom : EnginePresets.Choices[index-1].Name;
+        }
+
+        private void ChooseEnginePreset()
+        {
+            options.Add((EnginePresets.Custom,()=>
+            {
+                Caption(enginePreset).text=EnginePresets.Custom;
+                fields[0].ActivateInputField();
+            }));
+            foreach (var preset in EnginePresets.Choices)
+                options.Add((preset.Name,()=>
+                {
+                    // Update the draft as a pair. Only Confirm sends the reviewed values.
+                    fields[0].SetTextWithoutNotify(preset.Thrust.ToString("R",CultureInfo.InvariantCulture));
+                    fields[1].SetTextWithoutNotify(preset.Isp.ToString("R",CultureInfo.InvariantCulture));
+                    SyncEnginePreset();
+                    StartReview();
+                }));
+            OpenDropdown(enginePreset,Caption(enginePreset).text);
+        }
+
+        private FleetCommand.Review PreviewRow(NBody selected)
+        {
+            int start=reviewPage*reviewNames.Length;
+            var preferred=selected ? selected : lastPreview ? lastPreview : current?.Body;
+            FleetCommand.Review first=null;
+            for (int i=start;i<reviews.Count && i<start+reviewNames.Length;i++)
+            {
+                var row=reviews[i];
+                if (!row.CanInspect) continue;
+                if (row.Body==preferred) return row;
+                first??=row;
+            }
+            return first ?? reviews.Find(row=>row.CanInspect);
+        }
+
+        private void SwitchReviewUnits()
+        {
+            // Match the same spacecraft that Edit burn in 3D would open.
+            var node=PreviewRow(null)?.Node;
+            proposal.ByDuration=!proposal.ByDuration;
+            if (node!=null)
+            {
+                double amount=proposal.ByDuration ? node.duration : node.predictedPropulsiveDeltaVMetersPerSecond;
+                fields[1].SetTextWithoutNotify(amount.ToString("G12",CultureInfo.InvariantCulture));
+            }
+            SetUnits();
+            StartReview();
+        }
+
         private void SetUnits()
         {
             fieldNames[1].text=proposal.ByDuration ? "Burn duration (s)" : "Delta-v (m/s)";
@@ -369,14 +479,19 @@ internal sealed partial class GroundTrackMap
 
         private void BeginCommands(FleetCommand command,FleetOperation retry=null)
         {
-            if (Ctx.TimeController.IsPlanningHeld || recipients.Length==0) return;
+            bool maintenance=command.MaintainSpacing;
+            if (Ctx.TimeController.IsPlanningHeld!=maintenance || recipients.Length==0) return;
             var first=recipients.FirstOrDefault(b=>b);
             if (!first) return;
-            Ctx.TimeController.BeginPlanningHold();
+            if (!maintenance) Ctx.TimeController.BeginPlanningHold();
+            backToSpacing.gameObject.SetActive(maintenance);
             holding=true;
             commandTitle.rectTransform.anchoredPosition=new Vector2(-109,375);
             commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,1110);
             proposal=command;
+            lastPreview=null;
+            reviewPage=0;
+            compareOrbits=false;
             priority.gameObject.SetActive(false);
             customExpiry=false;
             coordination=null;
@@ -397,19 +512,28 @@ internal sealed partial class GroundTrackMap
             };
             commandTitle.text=$"{title}     /     {recipients.Length} spacecraft     /     Clock held";
             commandInfo.text=burn ? "Start after the last queued burn. Results show duration, delta-v, fuel used and predicted perigee / apogee." :
-                engine ? "Initial values come from the first spacecraft. Confirming copies these settings to every ready spacecraft." :
+                engine ? "Start from the first spacecraft or choose a preset. Confirm to copy all three values to every ready spacecraft." :
                 "Only ready spacecraft will receive the command. Blocked spacecraft keep their current settings and schedules.";
             for(int i=0;i<3;i++)
             {
-                bool show=engine || burn && i<2;
+                bool show=engine || burn && !maintenance && i<2;
                 fields[i].gameObject.SetActive(show);
                 fieldNames[i].gameObject.SetActive(show);
             }
+            reviewDirection.gameObject.SetActive(burn && !command.IsTransfer);
+            Caption(reviewDirection).text=command.Direction.ToDisplayName();
             viewNodes.gameObject.SetActive(burn);
-            timing.gameObject.SetActive(burn);
-            timingNote.gameObject.SetActive(burn);
-            commandInfo.gameObject.SetActive(!burn);
-            units.gameObject.SetActive(burn);
+            Caption(viewNodes).text=command.IsTransfer ? "Preview in 3D" : "Edit burn in 3D";
+            timing.gameObject.SetActive(burn && !maintenance);
+            timingNote.gameObject.SetActive(burn && !maintenance);
+            commandInfo.gameObject.SetActive(!burn || maintenance);
+            units.gameObject.SetActive(burn && !maintenance);
+            if (maintenance)
+            {
+                SyncCommandFields();
+                LoadSpacingReview();
+                return;
+            }
             fieldNames[0].text=burn ? "Delay from now (s)" : "Thrust (N)";
             if (burn) SetUnits();
             else fieldNames[1].text="Specific impulse (s)";
@@ -503,8 +627,10 @@ internal sealed partial class GroundTrackMap
             fields[3].gameObject.SetActive(custom);
             timingNote.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,custom ? 620 : 908);
             timingNote.rectTransform.anchoredPosition=new Vector2(custom ? 65 : 209,319);
-            commandTitle.rectTransform.anchoredPosition=new Vector2(flexible ? -214 : -109,375);
-            commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,flexible ? 900 : 1110);
+            float titleLeft=proposal.IsTransfer ? -664 : -380;
+            float titleRight=flexible ? 236 : 446;
+            commandTitle.rectTransform.anchoredPosition=new Vector2((titleLeft+titleRight)/2,378);
+            commandTitle.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,titleRight-titleLeft);
             fields[0].gameObject.SetActive(mode!=FleetTiming.Receipt);
             fieldNames[0].gameObject.SetActive(mode!=FleetTiming.Receipt);
             if (!proposal.Reference) proposal.Reference=current?.Body;
@@ -512,7 +638,7 @@ internal sealed partial class GroundTrackMap
             priority.gameObject.SetActive(mode==FleetTiming.Formation);
             Caption(priority).text=proposal.PreferEarlier ? "Prefer earlier arrival" : "Prefer lower fuel use";
             Caption(timing).text=(match ? "Match   /   " : "Burn timing   /   ")+TimingLabel(mode);
-            commandTitle.text=$"{(match ? "Match reference orbit" : proposal.Direction.ToDisplayName()+" burn")}     /     {recipients.Length} spacecraft     /     Clock held";
+            commandTitle.text=(match ? "Match reference orbit     /     " : "")+$"{recipients.Length} spacecraft     /     Clock held";
             timingNote.text=mode switch
             {
                 FleetTiming.Receipt=>"Each spacecraft burns after its own upload and any earlier orders.",
@@ -547,7 +673,8 @@ internal sealed partial class GroundTrackMap
         {
             coordination=null;
             reviews.Clear();
-            totalFuel=ready=reviewPage=0;
+            // A draft edit changes the predictions, not the recipient list or its page.
+            totalFuel=ready=0;
             reviewed=computing=false;
             DrawReview();
         }
@@ -593,7 +720,7 @@ internal sealed partial class GroundTrackMap
             if (pendingReview && Time.unscaledTime>=reviewDue) { StartReview(); return; }
             if (!computing)
             {
-                if (reviewed && Ctx.GroundControl && Time.unscaledTime>=refresh)
+                if (reviewed && !proposal.MaintainSpacing && Ctx.GroundControl && Time.unscaledTime>=refresh)
                 {
                     refresh=Time.unscaledTime+.3f;
                     forecast.Update(reviews.Skip(reviewPage*reviewNames.Length).Take(reviewNames.Length).Select(r=>r.Body),proposal.Epoch);
@@ -644,31 +771,45 @@ internal sealed partial class GroundTrackMap
                 DrawReviewRow(i,reviews[start+i]);
             }
             bool burn=proposal.Action==FleetCommand.Kind.Burn;
+            burnHeaders[1].text=proposal.MaintainSpacing ? "Reference" : "Contact";
+            burnHeaders[3].text=proposal.MaintainSpacing ? "Burn time" : "Duration";
             for(int j=0;j<burnHeaders.Length;j++)
-                burnHeaders[j].gameObject.SetActive(burn && (j!=1 || Ctx.GroundControl));
+                burnHeaders[j].gameObject.SetActive(burn && (j!=1 || Ctx.GroundControl || proposal.MaintainSpacing));
             bool pages=recipients.Length>reviewNames.Length;
             earlier.gameObject.SetActive(pages);
             later.gameObject.SetActive(pages);
             commandRange.gameObject.SetActive(pages);
             earlier.interactable=start>0;
             later.interactable=start+reviewNames.Length<reviews.Count;
-            commandRange.text=reviews.Count==0 ? "" : $"{start+1}-{Math.Min(start+reviewNames.Length,reviews.Count)} of {reviews.Count}";
+            commandRange.text=reviews.Count<=start ? "" : $"{start+1}-{Math.Min(start+reviewNames.Length,reviews.Count)} of {reviews.Count}";
+            if (proposal.MaintainSpacing)
+            {
+                for (int i=0;i<reviewNames.Length && start+i<ready;i++)
+                {
+                    burnCells[i,0].text=spacingRows[start+i].Command.Reference.name;
+                    burnCells[i,0].color=Muted;
+                }
+                return;
+            }
             int leaders=reviews.Count(row=>row.IsLeader);
             int aligned=reviews.Count(row=>row.InSlot);
+            int finite=burn && reviewed ? reviews.Count(r=>r.Error==null && r.Body && !r.Body.UnlimitedPropellant) : 0;
+            string fuel=finite==0 ? "Unlimited fuel" : $"{totalFuel:N3} kg"+(finite==ready ? " total" : " from finite tanks");
             commandSummary.text=computing ? $"Predicting {reviews.Count} / {recipients.Length}" : !reviewed ?
                 "Updating preview..." : $"{ready} ready     /     {reviews.Count-ready-leaders-aligned} blocked"+
                 (leaders>0 ? "     /     1 reference" : "")+
-                (proposal.Action==FleetCommand.Kind.Burn ? $"     /     {totalFuel:N3} kg total" : "");
+                (burn && ready>0 ? $"     /     {fuel}" : "");
             viewNodes.interactable=reviewed && reviews.Any(r=>r.CanInspect);
             submit.interactable=reviewed && ready>0;
             if (Ctx.GroundControl && reviewed)
             {
                 int offline=reviews.Count(r=>r.Error==null && map.Contact(r.Body).Site==0);
-                commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked   /   {totalFuel:N3} kg   /   6 s per upload. Offline commands wait for contact.";
+                string usage=burn && ready>0 ? $"   /   {fuel}" : "";
+                commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked{usage}   /   6 s per upload. Offline commands wait for contact.";
                 if (proposal.Action==FleetCommand.Kind.Burn && proposal.Flexible)
                     commandSummary.text=$"{ready} eligible   /   {offline} offline   /   {reviews.Count-ready-leaders-aligned} blocked   /   "+
                         (map.Stations.Count==0 ? "Add a station in Ground Track to deliver these orders." :
-                        $"{totalFuel:N3} kg estimated   /   90 min upload forecast");
+                        $"{fuel}   /   90 min upload forecast");
                 else if (proposal.Timing==FleetTiming.Coordinated)
                 {
                     commandSummary.text=$"{ready} ready   /   Last upload ~+{FleetClock(forecastEnd)}   /   Burn +{FleetClock(proposal.CoordinatedDelay)}   /   "+
@@ -750,11 +891,12 @@ internal sealed partial class GroundTrackMap
             nodeLayer.gameObject.SetActive(false);
         }
 
-        private void ViewNodes()
+        private void ViewNodes(NBody selected=null)
         {
             if (!holding || !reviewed) return;
             proposedNodes.Clear();
             nodeDraft=proposal.NodeDraft();
+            var preferred=PreviewRow(selected);
             nodeChanged=false;
             fine[0]=fine[1]=false;
             focusNode=0;
@@ -762,12 +904,12 @@ internal sealed partial class GroundTrackMap
             {
                 var row=reviews[i];
                 if (!row.CanInspect) continue;
-                if (reviewPage==0 ? row.Body==current?.Body : i==reviewPage*reviewNames.Length)
-                    focusNode=proposedNodes.Count;
+                if (row==preferred) focusNode=proposedNodes.Count;
                 proposedNodes.Add((row.Body,row.Node));
                 if (row.Second!=null) proposedNodes.Add((row.Body,row.Second));
             }
             if (proposedNodes.Count==0) return;
+            BuildOrbitList();
             EventSystem.current?.SetSelectedGameObject(null);
             shade.GetComponent<Image>().color=Color.clear;
             board.gameObject.SetActive(false);
@@ -788,12 +930,24 @@ internal sealed partial class GroundTrackMap
 
         private void TickNodes(bool fleetKey=false)
         {
+            if (menuRoot.gameObject.activeSelf)
+            {
+                if (fleetKey || Input.GetKeyDown(KeyCode.Escape)) ClearMenu();
+                return;
+            }
+            if (altitudeCard.gameObject.activeSelf)
+            {
+                if (fleetKey || Input.GetKeyDown(KeyCode.Escape)) CloseAltitude();
+                else TickAltitude();
+                return;
+            }
             if (fleetKey || Input.GetKeyDown(KeyCode.Escape))
             { ApplyNodeEdits(); return; }
             float scale=Mathf.Min(1,nodeLayer.rect.width/1352f,nodeLayer.rect.height/710f);
             nodeBar.localScale=Vector3.one*scale;
             nodeBar.anchoredPosition=new Vector2(0,180*scale);
             ProjectNode();
+            TickOrbitPreviews();
         }
 
         private void ProjectNode()
@@ -807,7 +961,7 @@ internal sealed partial class GroundTrackMap
             bool visible=uv.z>0 && uv.x>=0 && uv.x<=1 && uv.y>=0 && uv.y<=1;
             nodeMarker.gameObject.SetActive(visible);
             if (visible) nodeMarker.anchorMin=nodeMarker.anchorMax=new Vector2(uv.x,uv.y);
-            nodeState.text=burn==null ? "Blocked" : visible ? "Clock held" : "Off screen   /   Clock held";
+            nodeState.text=burn==null ? "Blocked" : visible ? "Clock held" : "Node off screen";
             nodeState.color=visible ? Muted : Amber;
         }
 
@@ -815,7 +969,13 @@ internal sealed partial class GroundTrackMap
         {
             if (!ViewingNodes) return;
             EventSystem.current?.SetSelectedGameObject(null);
-            if (editedOrbit) editedOrbit.gameObject.SetActive(false);
+            if (menuRoot.gameObject.activeSelf) ClearMenu();
+            CloseAltitude();
+            HidePreviewOrbits();
+            comparisonRows.Clear();
+            lastPreview=proposedNodes[focusNode].body;
+            int index=reviews.FindIndex(r=>r.Body==lastPreview);
+            if (index>=0) reviewPage=index/reviewNames.Length;
             nodeLayer.gameObject.SetActive(false);
             shade.GetComponent<Image>().color=new Color32(3,12,23,255);
             board.gameObject.SetActive(true);
@@ -830,13 +990,20 @@ internal sealed partial class GroundTrackMap
             {
                 if (proposal.Timing==FleetTiming.Coordinated && ready!=recipients.Length) return;
             }
-            int sent=Ctx.Uplinks.Journal.Submit(Ctx,proposal,reviews);
+            int sent=proposal.MaintainSpacing ? corrections.Approve(spacingRows,comparison) :
+                Ctx.Uplinks.Journal.Submit(Ctx,proposal,reviews);
+            if (proposal.MaintainSpacing && sent==0)
+            {
+                commandSummary.text="Formation changed. Close and preview again.";
+                submit.interactable=false;
+                return;
+            }
             notice=$"{sent} commands accepted. {reviews.Count(r=>!r.IsLeader && !r.InSlot)-sent} skipped. Open Activity to check results.";
             if (Ctx.GroundControl && sent>0)
             {
                 if (proposal.Action==FleetCommand.Kind.Burn) Ctx.Uplinks.StartBatch(proposal.Batch,sent);
                 notice=$"{sent} queued for upload. Open Activity to follow delivery and execution.";
-                tab=7;
+                if (!proposal.MaintainSpacing) tab=7;
             }
             noticeUntil=Time.unscaledTime+6;
             forecast.Stop();
@@ -846,7 +1013,7 @@ internal sealed partial class GroundTrackMap
             Refresh();
         }
 
-        private void EndCommands()
+        private void EndCommands(bool keepPreview=false)
         {
             if (!holding) return;
             holding=computing=reviewed=pendingReview=false;
@@ -854,7 +1021,12 @@ internal sealed partial class GroundTrackMap
             reviews.Clear();
             commandPanel.gameObject.SetActive(false);
             EventSystem.current?.SetSelectedGameObject(null);
-            Ctx.TimeController.EndPlanningHold();
+            if (proposal.MaintainSpacing)
+            {
+                spacingRows=null;
+                if (!keepPreview) EndCorrections();
+            }
+            else Ctx.TimeController.EndPlanningHold();
         }
     }
 }

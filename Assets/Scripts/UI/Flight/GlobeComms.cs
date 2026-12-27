@@ -110,9 +110,12 @@ public sealed class GlobeComms : MonoBehaviour
         {
             count = CollectEndpoints(origin, links || map.ConstellationCones, out int primary).Length;
             if (map.ConeEnabled)
+            {
+                var mask = map.FootprintMask;
                 for (int i = 0; i < count; i++)
                     if (i == primary || map.ConstellationCones)
-                        DrawCone(endpoints[i], origin, earth.radius, i != primary);
+                        DrawCone(endpoints[i], origin, earth.radius, i != primary, mask);
+            }
         }
         if (display == Display.Off || map.Stations.Count == 0) return;
         var rotation = earth.transform.rotation;
@@ -194,7 +197,7 @@ public sealed class GlobeComms : MonoBehaviour
         indices.Clear();
     }
 
-    private void DrawCone(Vector3 offset, Vector3 origin, float radius, bool secondary)
+    private void DrawCone(Vector3 offset, Vector3 origin, float radius, bool secondary, CoverageMask mask)
     {
         offset.y /= (float)Wgs84.AxisRatio;
         var globe = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(1, (float)Wgs84.AxisRatio, 1));
@@ -229,12 +232,12 @@ public sealed class GlobeComms : MonoBehaviour
             rimTint = Tint(linkMaterial.shader, new Color(1, .79f, .33f, .95f));
         }
         var axis = offset / distance;
-        float c = map.Mask.Beam(distance, radius) / distance;
+        float c = mask.Beam(distance, radius) / distance;
         float width = radius * Mathf.Sqrt(Mathf.Max(0, 1 - c * c));
         var matrix = globe * Matrix4x4.TRS(offset, Quaternion.LookRotation(-axis),
             new Vector3(width, width, distance - radius * c));
         Graphics.DrawMesh(cone, matrix, secondary ? groupTint : beamTint, 0, view, 0, null, ShadowCastingMode.Off, false);
-        c = map.Mask.Limit(distance, radius) / distance;
+        c = mask.Limit(distance, radius) / distance;
         width = radius * Mathf.Sqrt(Mathf.Max(0, 1 - c * c));
         if (width <= 0) return;
         // Fit both edges to the sphere and lift the strip just above the surface.

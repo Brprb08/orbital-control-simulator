@@ -1,3 +1,5 @@
+using System;
+
 /// <summary>
 /// User-facing orbital layout for a Walker-style constellation.
 /// Angles are degrees; semi-major axis is meters.
@@ -17,8 +19,22 @@ public readonly struct ConstellationDefinition
     public readonly int SatellitesPerPlane;
     public readonly int WalkerPhase;
     public readonly double TrueAnomalyOffsetDeg;
+    internal readonly bool LegacyAngleSpacing;
 
     public int TotalSatellites => checked(Planes * SatellitesPerPlane);
+
+    internal double WalkerTurns(int slot, int plane) =>
+        slot / (double)SatellitesPerPlane + plane * (double)(WalkerPhase % TotalSatellites) / TotalSatellites;
+
+    // Only differences between assigned phases matter. Old ellipses started
+    // at equal geometric angles, so recover each slot's original time phase.
+    internal double SlotTurns(int slot, int plane)
+    {
+        double turns = WalkerTurns(slot, plane);
+        if (!LegacyAngleSpacing) return turns;
+        double angle = (TrueAnomalyOffsetDeg % 360 + 360 * turns) % 360;
+        return KeplerUtils.MeanFromTrue(Eccentricity, angle * Math.PI / 180) / (2 * Math.PI);
+    }
 
     public ConstellationDefinition(
         string namePrefix,
@@ -33,7 +49,8 @@ public readonly struct ConstellationDefinition
         int satellitesPerPlane,
         int walkerPhase,
         double trueAnomalyOffsetDeg,
-        double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
+        double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg,
+        bool legacyAngleSpacing = false)
     {
         NamePrefix = namePrefix;
         Mass = mass;
@@ -48,5 +65,6 @@ public readonly struct ConstellationDefinition
         SatellitesPerPlane = satellitesPerPlane;
         WalkerPhase = walkerPhase;
         TrueAnomalyOffsetDeg = trueAnomalyOffsetDeg;
+        LegacyAngleSpacing = legacyAngleSpacing && eccentricity > 0 && (planes > 1 || satellitesPerPlane > 1);
     }
 }

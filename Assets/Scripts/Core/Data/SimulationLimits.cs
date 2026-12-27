@@ -28,6 +28,7 @@ public static class SimulationLimits
     public const float ManualPlacementMinDistanceUnits = 638f;
     public const float ManualPlacementMaxDistanceUnits = 5000f;
     public const double OrbitClearanceRadiusMultiplier = 1.001;
+    public const double MinimumTransferAltitudeUnits = 20000.0 / SimulationUnits.MetersPerUnit;
     public const float MaxPlacementSpeedKmPerSecond = 100f;
     public const float MaxPlacementSpeedUnitsPerSecond = MaxPlacementSpeedKmPerSecond / SimulationUnits.KilometersPerUnit;
     public const float MinPlacementSpeedSquared = 1e-6f;

@@ -47,6 +47,33 @@ public static class KeplerUtils
     }
 
     private static double Deg2Rad(double d) => (d % 360.0) * Math.PI / 180.0;
+    // Elliptic anomalies in radians. Mean anomaly advances uniformly in time.
+    internal static double MeanFromTrue(double e, double trueAnomaly)
+    {
+        double eccentric = Math.Atan2(Math.Sqrt(1 - e * e) * Math.Sin(trueAnomaly),
+            e + Math.Cos(trueAnomaly));
+        return Wrap2Pi(eccentric - e * Math.Sin(eccentric));
+    }
+
+    internal static double TrueFromMean(double e, double meanAnomaly)
+    {
+        double mean = Math.IEEERemainder(meanAnomaly, 2 * Math.PI);
+        // E - e sin(E) is monotone and its root lies within e of the mean.
+        // Safeguard Newton steps near periapsis on very eccentric orbits.
+        double low = mean - e, high = mean + e, eccentric = mean;
+        for (int i = 0; i < 56; i++)
+        {
+            double residual = eccentric - e * Math.Sin(eccentric) - mean;
+            double step = residual / (1 - e * Math.Cos(eccentric));
+            if (Math.Abs(step) < 1e-14) break;
+            if (residual > 0) high = eccentric;
+            else low = eccentric;
+            double next = eccentric - step;
+            eccentric = next > low && next < high ? next : (low + high) * .5;
+        }
+        return Wrap2Pi(Math.Atan2(Math.Sqrt(1 - e * e) * Math.Sin(eccentric), Math.Cos(eccentric) - e));
+    }
+
     private static double Wrap2Pi(double angle)
     {
         double fullTurn = 2 * Math.PI;

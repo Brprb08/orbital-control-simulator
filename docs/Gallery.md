@@ -1,97 +1,99 @@
 # Orbital Control Simulator in flight
 
-[README](../README.md) · [Fleet commands](User-Guide.md#command-a-constellation) · [Ground control](#waiting-for-a-pass) · [Single spacecraft](#single-spacecraft)
+[README](../README.md) · [Fleet burns](#one-burn-fifty-orbits) · [Ground control](#waiting-for-a-pass) · [Station keeping](#station-keeping) · [Single spacecraft](#single-spacecraft)
 
 ## One burn, fifty orbits
 
-I called this group of 50 satellites **Atlas**. They started out on five circular paths, ten satellites to a path. All 50 fired their engines at once to speed up by 640 meters per second.
+These 50 satellites started out on five circular paths, ten satellites to a path. They all fired their engines at the same time to pick up another 640 m/s.
 
-| Before the engines fired | After they shut off |
+| Before ignition | After cutoff |
 | --- | --- |
-| ![Five circular orbits around Earth, each shared by ten satellites](screenshots/atlas-before.png) | ![Fifty oval orbits with their high points spread around Earth](screenshots/atlas-after.png) |
+| ![Ten satellites share each of five circular orbits](screenshots/atlas-before.png) | ![The high points of the new orbits spread out around Earth](screenshots/atlas-after.png) |
 
-Each burn raised the opposite side of the satellite’s orbit. Since the satellites were spread out when they fired, the high points ended up in different places.
-
-For the satellite I was tracking, the lowest point of the orbit (perigee) stayed about 4,112 km above Earth. The highest point (apogee) rose to 9,975 km.
+The lowest point of the orbit I was tracking stayed about 4,112 km above Earth. The high point went up to 9,975 km. The others did much the same thing, each starting from a different spot.
 
 ### Maneuver preview
 
-![A gold line shows the predicted orbit of one satellite while the editor lists the burn settings for all 50](screenshots/fleet-nodes.png)
+I set up the burn again in the fleet editor and changed just the timing.
 
-The gold line shows where one satellite would go after the burn. The duration setting applies to all 50 satellites in the selection.
+| Simultaneous | Ascending node |
+| --- | --- |
+| ![All 50 predicted paths after a shared ignition](screenshots/fleet-nodes.png) | ![Five predicted paths when each satellite waits for its northbound equator crossing](screenshots/fleet-nodes-ascending.png) |
 
-[Fleet maneuvers](User-Guide.md#try-a-fleet-burn) · [Burn timing](User-Guide.md#choose-where-to-burn)
+On the left the editor draws every predicted orbit. On the right each satellite waits until it crosses the equator heading north. The editor shows one example per plane here. All 50 satellites still get their own burn times and predictions.
+
+[Try both burns from the same save](User-Guide.md#try-a-fleet-burn)
 
 ## Waiting for a pass
 
-For this run I put the satellites in a lower orbit, about 2,000 km up. Eight radio stations on the ground send them commands. A satellite has to come within range of a station to receive one.
+For this run I brought the constellation down to 2,000 km and used eight ground stations. The blue cone shows the area the satellite can reach by radio.
 
-![A blue cone connects the tracked satellite to its coverage area over the Americas](screenshots/earth-view.png)
+![Radio footprint over the Americas with the station sites marked on Earth](screenshots/earth-view.png)
 
-### Fleet overview
+### Sending one order to 50 satellites
 
-![The first ten satellites, with fuel levels and a station number or Offline beside each one](screenshots/fleet-overview.png)
+![Fleet overview with 23 satellites linked and 27 offline](screenshots/fleet-overview.png)
 
-The five paths around Earth are tilted in different directions. Each lies in its own orbital plane. **Atlas P01-01** is the first satellite in plane 1. A few rows down, **P01-04** is the fourth satellite in that same plane.
+Take the first and fourth rows. **P01-01** is the first satellite in plane 1. It has a link to **GS02**, ground station 2. **P01-04** is in the same plane, out of range of every station at the moment.
 
-At the start, 23 of the 50 satellites had a radio link. In the Contact column, **GS02** means ground station 2. An **Offline** satellite can still carry out commands it already received.
+![The first order can arrive in six seconds while the fourth has to wait just over ten minutes](screenshots/fleet-review.png)
 
-### Upload timing
+I chose **Upon receipt** and queued the same 25 m/s burn for everybody. The first satellite needs six seconds to get the command. The fourth should get it in about ten minutes. Even two satellites already in range can get different start times if a station runs out of channels.
 
-![The same engine command has different start times depending on when each satellite can receive it](screenshots/fleet-review.png)
+![Operation history with eight verified burns and 42 orders still in the outbox](screenshots/fleet-activity.png)
 
-I chose **Upon receipt**, so each satellite could start its burn as soon as it got the command. The first satellite already had a link to ground station 2 and fired after the six-second upload. The fourth satellite’s next pass was still about ten minutes away.
+Eight have finished. The first satellite delivered the full 25 m/s. The cells marked **Send** are still receiving data. Those marked **Wait** need a link or a free channel.
 
-### Command history
+### Ground track and coverage
 
-![A grid shows which satellites are waiting, receiving a command, firing or finished](screenshots/fleet-activity.png)
+![The selected satellite's recent and predicted ground track through a network of eight stations](screenshots/ground-track.png)
 
-A few seconds in, 15 satellites had completed the burn as planned and five were still firing. The other 30 commands were still in the outbox.
+The dashed line is the previous track and the solid one runs forward. Near the edge of the yellow circle it's worth checking the station itself. The footprint is approximate, and each station can have its own minimum elevation.
 
-### Ground track
+![Six-hour contact forecast for a smaller constellation with gaps marked in orange](screenshots/coverage-analysis.png)
 
-![Map of the selected satellite’s path over Earth and the eight ground stations](screenshots/ground-track.png)
+Here's a smaller group of 12. The six-hour forecast gives the Virginia station a link to at least one of them about 74% of the time. Its longest gap is 16 minutes. The forecast assumes the satellites keep coasting.
 
-The dashed line shows where the satellite has been. The solid line shows where it’s headed. The yellow circle marks the area on the ground it can reach by radio.
+[Set up a network and compare layouts](User-Guide.md#compare-station-layouts)
 
-[Ground station layouts and coverage forecasts](User-Guide.md#compare-station-layouts)
+## Station keeping
+
+For this test I moved half the satellites in each of the first two planes. In planes 3 and 4 I moved just one satellite each.
+
+![A five-plane grid with two rows marked Check and two individual offsets of one degree](screenshots/fleet-spacing.png)
+
+The fourth satellite in plane 3 is a degree ahead. The one below it is a degree behind. The top two rows say **Check** because either half of each plane could be used as the reference. There's no majority to go by.
+
+![Review of 24 proposed burns for 12 satellites across four planes](screenshots/fleet-corrections.png)
+
+**Review all planes** found a way to move five satellites in each of the split planes, plus the two individual corrections. That's 12 satellites, two burns each. The 4.891 kg of fuel at the top is for the whole job.
+
+[Review spacing and follow a correction](User-Guide.md#check-constellation-spacing)
 
 ## Single spacecraft
 
 ### Two burns
 
-![The maneuver editor showing the predicted orbit after each of two engine burns](screenshots/maneuver-queue.png)
+![The first burn is scheduled and the next 15 seconds of thrust are still a draft](screenshots/maneuver-queue.png)
 
-**Kestrel** is the name I used for a single satellite. Its first burn is set for 25 seconds. With the second one at 28 seconds, its altitude would range from about 3,796 to 4,406 km.
-
-## More flights from earlier builds
-
-### Elliptical orbit
-
-![An oval orbit around Earth with the lowest and highest altitudes listed below](screenshots/elliptical-earth.png)
-
-Earth sits off center in an elliptical orbit. The satellite moves fastest when it’s closest to Earth and slowest when it’s farthest away.
-
-### Edit orbit
-
-![The orbit editor compares the current path in blue with a proposed path in gold](screenshots/edit-orbit.png)
-
-The proposed orbit is larger, and its angle to the equator drops from 53.1° to 37°.
+The first burn takes 16 seconds. The clock on the second node starts when the first engine burn ends. With another 15 seconds of thrust near the top of the new orbit, the low point comes up by about 1,285 km.
 
 ### Rendezvous
 
-![Two planned burns bring one satellite close to another](screenshots/rendezvous.png)
+![Two burns bring the selected spacecraft alongside another member of its plane](screenshots/rendezvous.png)
 
-The goal is to get close to a second satellite and match its speed and direction. The planner estimates how far apart the two will be and how fast they’ll be moving relative to each other.
+These two start more than 12,000 km apart on the same circular orbit. There's very little difference between the lines at this scale, but almost two days on a slightly different orbit gives them time to come together. The predicted separation is 109 m with a relative speed of 0.11 m/s.
 
 ### Switchback
 
-![Two target orbits and a preview of a 13-second burn in the Switchback mission](screenshots/switchback.png)
+![A maneuver draft alongside the target orbit in the Switchback mission](screenshots/switchback.png)
 
-In this mission, the 13-second burn gets the high point close to the 1,600 km target. The remaining goals are to lower the other end of the orbit to 400 km and change its tilt by 4°.
+An 8.6-second burn puts the high point at 1,596 km, close enough for the 1,600 km goal. That still leaves the low point to bring down to 400 km and the plane to tilt by 4°.
 
-### Coverage over six hours
+### Orbit editor
 
-![Map of overlapping radio coverage beside a six-hour forecast for ground station 5](screenshots/coverage-analysis.png)
+| A satellite from the default simulation | Editing a different satellite by hand |
+| --- | --- |
+| ![An elliptical orbit ranging from about 7,000 to 20,000 km in altitude](screenshots/elliptical-earth.png) | ![The orbit editor compares a circular orbit in blue with a proposed ellipse in gold](screenshots/edit-orbit.png) |
 
-The map shows how many satellites are in range at each location. The orange sections in the forecast show when ground station 5 loses contact.
+**Edit Orbit** is how I set up a particular starting point quickly. To fly the change and see what it costs in fuel, use the [maneuver editor](User-Guide.md#plan-a-burn).

@@ -8,8 +8,10 @@ using Unity.Mathematics;
 internal sealed class FormationTransfer
 {
     private const double Limit=172800;
-    private readonly NBody leader, craft, earth;
+    private readonly ManeuverBurnPredictor.Inputs anchor, vehicle;
+    private readonly double radius;
     private readonly double epoch, mu, phase, yaw, period;
+    private readonly bool followJ2;
     internal readonly struct Arc
     {
         internal readonly double Departure, Arrival, Score;
@@ -28,49 +30,92 @@ internal sealed class FormationTransfer
             ctx.ConstellationRegistry.TryGetPlaneForBody(craft,out var other,out _) && layout==other;
     }
 
-    internal FormationTransfer(NBody leader,NBody craft,NBody earth,double epoch,ConstellationDefinition layout)
+    internal FormationTransfer(NBody leader,NBody craft,NBody earth,double epoch,ConstellationDefinition layout,
+        bool maintainSpacing=false)
     {
-        this.leader=leader;
-        this.craft=craft;
-        this.earth=earth;
+        anchor=new ManeuverBurnPredictor.Inputs(leader);
+        vehicle=new ManeuverBurnPredictor.Inputs(craft);
+        radius=earth.radius;
         this.epoch=epoch;
         mu=PhysicsConstants.GDouble*earth.TotalMassKilograms;
         var a=leader.GetComponent<ConstellationMember>();
         var b=craft.GetComponent<ConstellationMember>();
         int planes=b.planeIndex-a.planeIndex;
+        followJ2=maintainSpacing && planes==0 && anchor.J2!=0;
         yaw=math.radians(layout.RaanSpreadDeg*planes/layout.Planes);
-        phase=(b.slotIndex-a.slotIndex)/(double)layout.SatellitesPerPlane+
-            planes*(double)(layout.WalkerPhase%layout.TotalSatellites)/layout.TotalSatellites;
+        phase=layout.SlotTurns(b.slotIndex,b.planeIndex)-layout.SlotTurns(a.slotIndex,a.planeIndex);
         phase-=Math.Floor(phase);
-        period=Period(leader.state.position,leader.state.velocity);
+        period=Period(anchor.Position,anchor.Velocity,mu);
     }
 
-    private double Period(double3 p,double3 v)
+    internal static double Period(double3 p,double3 v,double mu)
     {
         double a=1/(2/math.length(p)-math.lengthsq(v)/mu);
         return 2*Math.PI*Math.Sqrt(a*a*a/mu);
     }
 
-    private double3 Rotate(double3 p) => new(
-        p.x*Math.Cos(yaw)-p.z*Math.Sin(yaw),p.y,p.x*Math.Sin(yaw)+p.z*Math.Cos(yaw));
+    private double3 Rotate(double3 p) => Rotate(p,yaw);
 
+    private static double3 Rotate(double3 p,double angle) => new(
+        p.x*Math.Cos(angle)-p.z*Math.Sin(angle),p.y,p.x*Math.Sin(angle)+p.z*Math.Cos(angle));
+
+    internal const double SlotMeters=100, SlotMps=.05;
     internal static bool WithinSlot(double meters,double metersPerSecond) =>
-        meters<100 && metersPerSecond<.05;
+        meters<SlotMeters && metersPerSecond<SlotMps;
 
     internal bool Target(double at,out double3 p,out double3 v)
     {
         p=v=default;
-        var coast=new CoastPath(leader.state.position,leader.state.velocity,leader);
+        var coast=anchor.Coast(anchor.Position,anchor.Velocity);
         if (!double.IsFinite(period) || !coast.At(mu,at-epoch,out var r,out var u)) return false;
-        double shift=phase*Period(r,u);
-        return double.IsFinite(shift) && KeplerPropagator.TryPropagateUniversal(Rotate(r),Rotate(u),mu,shift,out p,out v);
+        return TargetFrom(r,u,out p,out v);
+    }
+
+    // The integrator can supply a reference state at an exact cutoff inside
+    // a warp tick, before either spacecraft's scene state has been updated.
+    internal bool TargetFrom(double3 r,double3 u,out double3 p,out double3 v)
+    {
+        p=v=default;
+        double orbitPeriod=Period(r,u,mu);
+        if (!double.IsFinite(orbitPeriod)) return false;
+        if (followJ2) return SpacedTarget(r,u,orbitPeriod,out p,out v);
+        return KeplerPropagator.TryPropagateUniversal(Rotate(r),Rotate(u),mu,phase*orbitPeriod,out p,out v);
+    }
+
+    // Different latitudes on a J2 orbit have different instantaneous energy.
+    // Match the monitor's mean phase on the perturbed orbit, undoing the
+    // extra nodal precession. A phase offset adds no elapsed drag exposure.
+    private bool SpacedTarget(double3 r,double3 u,double orbitPeriod,out double3 p,out double3 v)
+    {
+        p=v=default;
+        var normal=math.normalize(math.cross(r,u));
+        double shift=phase*orbitPeriod;
+        double angle=2*Math.PI*phase+FormationSpacing.MeanPhaseOffset(r,u,mu);
+        if (!double.IsFinite(angle)) return false;
+        var direction=math.normalize(r*Math.Cos(angle)+math.cross(normal,r)*Math.Sin(angle));
+        var path=new CoastPath(r,u,anchor.DryMass+anchor.Fuel,anchor.J2,0,0);
+        for(int i=0;i<4;i++)
+        {
+            if (!path.At(mu,shift,out var point,out var speed)) return false;
+            var h=math.cross(point,speed);
+            double turn=math.lengthsq(normal.xz)<1e-12 ? 0 :
+                Math.Atan2(normal.z,normal.x)-Math.Atan2(h.z,h.x);
+            p=Rotate(point,turn);
+            v=Rotate(speed,turn);
+            double error=Math.Atan2(math.dot(math.cross(direction,p),normal),math.dot(direction,p))
+                + FormationSpacing.MeanPhaseOffset(p,v,mu);
+            if (!double.IsFinite(error)) return false;
+            if (Math.Abs(error)<1e-9) return true;
+            shift-=error*orbitPeriod/(2*Math.PI);
+        }
+        return false;
     }
 
     internal bool Clear(double3 p,double3 v)
     {
         var h=math.cross(p,v);
         double e=math.length(math.cross(v,h)/mu-math.normalize(p));
-        return e<1 && math.lengthsq(h)/mu/(1+e)>earth.radius;
+        return e<1 && math.lengthsq(h)/mu/(1+e)>radius;
     }
 
     // Screen impulsive candidates before running the much more expensive finite burns.
@@ -79,16 +124,27 @@ internal sealed class FormationTransfer
     internal List<Arc> Search(double3 p,double3 v,double time,double earliest,double mass,double fuel,bool preferEarlier)
     {
         var best=new List<Arc>();
-        double own=Period(p,v), span=(period+own)*.5;
-        if (!double.IsFinite(span) || span<=0) return best;
-        double acceleration=craft.EffectiveThrustNewtons/mass/SimulationUnits.MetersPerUnit;
-        double budget=craft.UnlimitedPropellant ? double.PositiveInfinity :
-            craft.SpecificImpulseSeconds*NBody.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-fuel));
+        foreach (var step in SearchSteps(p,v,time,earliest,mass,fuel,preferEarlier,best)) { }
+        return best;
+    }
+
+    // The onboard search yields between departure samples. Keep both initial
+    // states at the same epoch even when the live simulation advances.
+    internal IEnumerable<int> SearchSteps(double3 p,double3 v,double time,double earliest,double mass,double fuel,
+        bool preferEarlier,List<Arc> best)
+    {
+        var initialP=Rotate(anchor.Position);
+        var initialV=Rotate(anchor.Velocity);
+        double own=Period(p,v,mu), span=(period+own)*.5;
+        if (!double.IsFinite(span) || span<=0) yield break;
+        double acceleration=vehicle.Thrust/mass/SimulationUnits.MetersPerUnit;
+        double budget=vehicle.Unlimited ? double.PositiveInfinity :
+            vehicle.Isp*NBody.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-fuel));
         void Sample(double depart,double flight,int laps)
         {
             if (depart<=earliest || depart+flight>epoch+Limit || flight<=0) return;
             if (!KeplerPropagator.TryPropagateUniversal(p,v,mu,depart-time,out var r,out var u) ||
-                !KeplerPropagator.TryPropagateUniversal(Rotate(leader.state.position),Rotate(leader.state.velocity),mu,
+                !KeplerPropagator.TryPropagateUniversal(initialP,initialV,mu,
                     depart+flight-epoch+period*phase,out var q,out var w)) return;
             bool longWay=math.dot(math.cross(r,q),math.cross(r,u))<0;
             for(int branch=0;branch<=(laps==0 ? 0 : 1);branch++)
@@ -114,8 +170,11 @@ internal sealed class FormationTransfer
         {
             double depart=earliest+own*(.055+i*.1);
             foreach(int laps in new[]{0,1,3,7,15})
+            {
                 foreach(double fraction in new[]{.31,.48,.62,.84})
                     Sample(depart,span*(laps+fraction),laps);
+                yield return i;
+            }
         }
         // Refine time and duration around the lowest cost arc.
         for(double step=.045;step>.002;step*=.45)
@@ -126,8 +185,8 @@ internal sealed class FormationTransfer
             for(int i=-1;i<=1;i++)
                 for(int j=-1;j<=1;j++)
                     if (i!=0 || j!=0) Sample(seed.Departure+i*step*own,flight+j*step*span,(int)(flight/span));
+            yield return 10;
         }
-        return best;
     }
 
     // Correct the departure vector against the propagated position error. The
@@ -140,8 +199,8 @@ internal sealed class FormationTransfer
         double3x3 positions=default, velocities=default;
         const double h=1e-8;
         bool Sample(double3 offset,out double3 r,out double3 u) =>
-            new CoastPath(first.predictedPostBurnPosition,first.predictedPostBurnVelocity+offset,
-                craft,first.predictedPostBurnMassKg).At(mu,dt,out r,out u);
+            vehicle.Coast(first.predictedPostBurnPosition,first.predictedPostBurnVelocity+offset,
+                first.predictedPostBurnMassKg).At(mu,dt,out r,out u);
         if (!Sample(default,out var p,out var v)) return false;
         for(int i=0;i<3;i++)
         {

@@ -193,7 +193,7 @@ internal sealed partial class GroundTrackMap
         var sites = new double3[p.Sites.Count];
         for (int i = 0; i < sites.Length; i++) sites[i] = p.Sites[i].ToDouble3();
         int focus = p.ActiveSite, window = hours;
-        var mask = Mask;
+        var mask = p.Mask;
         float radius = p.Radius;
         double mu = PhysicsConstants.GDouble * earthBody.TotalMassKilograms;
         cancelForecast = new CancellationTokenSource();

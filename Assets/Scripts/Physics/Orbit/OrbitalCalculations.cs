@@ -322,19 +322,7 @@ public static class OrbitalCalculations
             if (radialVelocityDot < 0.0)
                 trueAnomaly = TwoPi - trueAnomaly;
 
-            double cosNuVal = Math.Cos(trueAnomaly);
-            double sinNuVal = Math.Sin(trueAnomaly);
-
-            // Convert true anomaly to eccentric anomaly, then apply Kepler's equation.
-            double cosE = (eccentricity + cosNuVal) / (1.0 + eccentricity * cosNuVal);
-            double sinE = Math.Sqrt(1.0 - eccentricity * eccentricity) * sinNuVal / (1.0 + eccentricity * cosNuVal);
-
-            double eccentricAnomaly = Math.Atan2(sinE, cosE);
-            if (eccentricAnomaly < 0.0) eccentricAnomaly += TwoPi;
-
-            meanAnomaly = eccentricAnomaly - eccentricity * Math.Sin(eccentricAnomaly);
-            meanAnomaly %= TwoPi;
-            if (meanAnomaly < 0.0) meanAnomaly += TwoPi;
+            meanAnomaly = KeplerUtils.MeanFromTrue(eccentricity, trueAnomaly);
         }
 
         result.trueAnomaly = (float)trueAnomaly;

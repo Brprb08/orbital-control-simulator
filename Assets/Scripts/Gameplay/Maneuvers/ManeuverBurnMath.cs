@@ -2,6 +2,34 @@ using UnityEngine;
 
 public static class ManeuverBurnMath
 {
+    // Solver-only encoding. Modes +/-2 track velocity and +/-3 track radius.
+    // Pass magnitude on one axis so normalizing a float direction cannot bias
+    // the throttle. Fixed inertial commands and manual attitude remain vectors.
+    internal static bool TryBuildIntegrationCommand(BurnType type, bool vector, Vector3 direction,
+        Vector3 position, Vector3 velocity, Vector3 center, float newtons,
+        ref Vector3 vCache, ref Vector3 hCache, out Vector3 force, out sbyte mode)
+    {
+        if (!vector && NativePhysics.SupportsOrbitalSteering)
+        {
+            mode = type switch
+            {
+                BurnType.Prograde => (sbyte)2, BurnType.Retrograde => (sbyte)-2,
+                BurnType.RadialOut => (sbyte)3, BurnType.RadialIn => (sbyte)-3,
+                _ => (sbyte)0
+            };
+            if (mode != 0)
+            {
+                float magnitude = SimulationUnits.ForceNewtonsToWorld(newtons);
+                force = new Vector3(magnitude, 0, 0);
+                if (float.IsFinite(magnitude) && magnitude > 0) return true;
+                force = Vector3.zero;
+                return false;
+            }
+        }
+        return TryBuildBurnCommand(type, vector, direction, position, velocity, center, newtons,
+            ref vCache, ref hCache, out force, out mode);
+    }
+
     public static bool DoesBurnOverlap(ManeuverNode node, NBody targetBody, double startTime, double endTime)
     {
         return node != null &&

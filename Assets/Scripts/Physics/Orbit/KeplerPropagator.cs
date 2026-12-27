@@ -37,6 +37,19 @@ public static class KeplerPropagator
         if (!IsFinite(universalAnomaly))
             return false;
 
+        // On an ellipse, sqrt(alpha) * chi is the change in eccentric anomaly.
+        // It differs from the change in mean anomaly by e * (sin E1 - sin E0),
+        // bounded by two radians. Keep Newton inside this bracket near periapsis.
+        double low = double.NegativeInfinity, high = double.PositiveInfinity;
+        if (alpha > 0)
+        {
+            double center = sqrtMu * alpha * deltaTime;
+            double halfWidth = 2 / Math.Sqrt(alpha);
+            low = center - halfWidth;
+            high = center + halfWidth;
+            if (universalAnomaly < low || universalAnomaly > high) universalAnomaly = center;
+        }
+
         // Newton correction solves the universal-variable time-of-flight equation.
         for (int i = 0; i < MaxIterations; i++)
         {
@@ -59,10 +72,20 @@ public static class KeplerPropagator
                 return false;
 
             double correction = timeResidual / timeDerivative;
-            universalAnomaly -= correction;
-
-            if (Math.Abs(correction) < 1e-9)
+            double next = universalAnomaly - correction;
+            if (Math.Abs(correction) < 1e-9 || next == universalAnomaly)
+            {
+                universalAnomaly = next;
                 break;
+            }
+            if (alpha > 0)
+            {
+                if (timeResidual > 0) high = universalAnomaly;
+                else low = universalAnomaly;
+                if (!(next > low && next < high)) next = (low + high) * .5;
+                if (i == MaxIterations - 1 && high - low > 1e-9) return false;
+            }
+            universalAnomaly = next;
         }
 
         double finalZ = alpha * universalAnomaly * universalAnomaly;

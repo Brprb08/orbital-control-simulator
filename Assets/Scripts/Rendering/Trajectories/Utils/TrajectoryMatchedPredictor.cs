@@ -243,7 +243,7 @@ public static class TrajectoryMatchedPredictor
                             burn.UsesVectorDirection ? .5f : MaxNativeStepDt,
                             remaining);
 
-                    ManeuverBurnMath.TryBuildBurnCommand(
+                    ManeuverBurnMath.TryBuildIntegrationCommand(
                         burn.Type, burn.UsesVectorDirection, new Vector3((float)burn.VectorDirectionWorld.x,
                             (float)burn.VectorDirectionWorld.y, (float)burn.VectorDirectionWorld.z),
                         new Vector3(
@@ -416,7 +416,7 @@ public static class TrajectoryMatchedPredictor
             return true;
         }
 
-        private static bool ClearSegment(double3 p0, double3 p1, double3 p2, double3 p3,
+        internal static bool ClearSegment(double3 p0, double3 p1, double3 p2, double3 p3,
             double radius, int depth)
         {
             double3 min = math.min(math.min(p0, p1), math.min(p2, p3));
@@ -526,7 +526,7 @@ public static class TrajectoryMatchedPredictor
                 {
                     cancellation.ThrowIfCancellationRequested();
                     float dt = (float)Math.Min(MaxNativeStepDt, remaining);
-                    ManeuverBurnMath.TryBuildBurnCommand(burn.Type, burn.UsesVectorDirection,
+                    ManeuverBurnMath.TryBuildIntegrationCommand(burn.Type, burn.UsesVectorDirection,
                         new Vector3((float)burn.VectorDirectionWorld.x, (float)burn.VectorDirectionWorld.y,
                             (float)burn.VectorDirectionWorld.z),
                         new Vector3((float)positions[0].x, (float)positions[0].y, (float)positions[0].z),

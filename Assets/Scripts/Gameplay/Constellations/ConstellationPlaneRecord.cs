@@ -8,6 +8,7 @@ public sealed class ConstellationPlaneRecord
     public string ConstellationName { get; }
     public int PlaneIndex { get; }
     public IReadOnlyList<NBody> Members => members;
+    internal FormationSpacing.PlaneReading Spacing { get; set; }
 
     public string DisplayName => $"{ConstellationName} Plane {PlaneIndex + 1}";
 
@@ -25,7 +26,10 @@ public sealed class ConstellationPlaneRecord
     }
 
     // Only removal from the simulation changes membership; maneuvering does not.
-    internal void RemoveMember(NBody body) => members.Remove(body);
+    internal void RemoveMember(NBody body)
+    {
+        if (members.Remove(body)) Spacing = default;
+    }
 
     public NBody RepresentativeBody
     {

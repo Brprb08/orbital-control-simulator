@@ -141,7 +141,7 @@ internal sealed partial class GroundTrackMap
         spacingEdited = false;
         compare = !layout;
         compareButton.text = compare ? "Hide current" : "Show current";
-        phaseCaption.text = layout ? "Initial phase (deg)" : titles[7];
+        phaseCaption.text = layout ? "First true anomaly (deg)" : titles[7];
         // Collapse the panel when the three Walker rows are absent.
         card.sizeDelta = new Vector2(526, layout ? 1000 : 760);
         heading.text = "EDIT ORBIT    /    " + (layout ? group.Name : edit.Target.name);
@@ -243,7 +243,8 @@ internal sealed partial class GroundTrackMap
         if (IsOpen) InvalidateAnalysis();
         string error = ValidateEdit();
         ready = error == null;
-        changed = replacement || (edit.Group != null && inputs[12].text.Trim() != initial.NamePrefix);
+        changed = replacement || initial.LegacyAngleSpacing ||
+            (edit.Group != null && inputs[12].text.Trim() != initial.NamePrefix);
         for (int i = 0; i < (edit.Group == null ? 8 : 12); i++)
             if (i != 2 && i != 3 && Math.Abs(numbers[i] - original[i]) > 1e-11) changed = true;
         applyOrbit.interactable = ready && changed;
@@ -275,7 +276,8 @@ internal sealed partial class GroundTrackMap
         {
             string count = edit.Delta > 0 ? $"Add {edit.Delta} satellites" : edit.Delta < 0
                 ? $"Remove {-edit.Delta} satellites" : $"Keep all {edit.Members.Count} satellites";
-            warning.text = changed ? $"{count}. Reposition all members.\nExisting members keep fuel but lose orbit edits."
+            string action = initial.LegacyAngleSpacing ? "Move all to equal time slots." : "Reposition all members.";
+            warning.text = changed ? $"{count}. {action}\nExisting members keep fuel but lose orbit edits."
                 : "Editing the saved design. Apply moves every member.";
         }
         else if (GroupOf(edit.Target) != null)
@@ -329,16 +331,21 @@ internal sealed partial class GroundTrackMap
     {
         EventSystem.current?.SetSelectedGameObject(null);
         shield.gameObject.SetActive(false);
-        ClearGhost();
-        edit = null;
+        ReleaseDraft();
         if (IsOpen) PlaceAnalysis();
         nextRefresh = 0;
+    }
+
+    private void ReleaseDraft()
+    {
+        ClearGhost();
+        edit = null;
         if (ctx.TimeController) ctx.TimeController.EndPlanningHold();
     }
 
     private void DisposeEditor()
     {
-        if (Editing) CloseEditor();
+        if (Editing) ReleaseDraft();
         if (shield) Object.Destroy(shield.gameObject);
         if (ghostMaterial) Object.Destroy(ghostMaterial);
         if (ghostMesh) Object.Destroy(ghostMesh);

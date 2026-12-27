@@ -16,6 +16,72 @@ public class ScenarioStoreTests
     }
 
     [Test]
+    public void MaintenanceArrivalRoundTripsWithoutInventingLegacyMeasurements()
+    {
+        var data = Fixture();
+        data.communications.operations = new[] { new FleetOperation {
+            id = Guid.NewGuid().ToString("N"), title = "Station keeping",
+            timing = (int)FleetTiming.Formation, maintainSpacing = true,
+            results = data.satellites.Take(3).Select((body, i) => new FleetOperation.Result {
+                body = body.id, name = body.name, completed = 2, state = FleetState.Verified,
+                arrivalRecorded = i != 0, arrivalMeters = i == 1 ? 4.25 : 0, arrivalMps = i == 1 ? .007 : 0
+            }).ToArray()
+        } };
+        ScenarioStore.Write(data, path);
+        var rows = ScenarioStore.Read(path).Data.communications.operations.Single().results;
+        Assert.False(rows[0].arrivalRecorded);
+        Assert.True(rows[1].arrivalRecorded);
+        Assert.AreEqual(4.25, rows[1].arrivalMeters);
+        Assert.AreEqual(.007, rows[1].arrivalMps);
+        Assert.True(rows[2].arrivalRecorded);
+        Assert.AreEqual(0, rows[2].arrivalMeters);
+    }
+
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void EllipticalSpacingAndLiveStateRoundTrip(bool timeSpaced)
+    {
+        var data = Fixture();
+        var layout = data.constellations.Single();
+        layout.eccentricity = .15;
+        layout.anomalyDeg = 70;
+        if (timeSpaced) layout.timeSpaced = true;
+        var design = layout.Definition();
+        Assert.AreEqual(!timeSpaced, design.LegacyAngleSpacing);
+        var body = data.satellites.First(b => b.group == layout.id);
+        var before = (double[])body.positionM.Clone();
+        var velocity = (double[])body.velocityMps.Clone();
+
+        data.constellations[0] = ScenarioData.Layout.FromDefinition(layout.id, design);
+        ScenarioStore.Write(data, path);
+        var restored = ScenarioStore.Read(path).Data;
+        var savedDesign = restored.constellations.Single().Definition();
+        Assert.AreEqual(design, savedDesign);
+        var savedBody = restored.satellites.Single(b => b.id == body.id);
+        CollectionAssert.AreEqual(before, savedBody.positionM);
+        CollectionAssert.AreEqual(velocity, savedBody.velocityMps);
+    }
+
+    [Test]
+    public void SpacingTimersRoundTripAndInvalidHistoryIsDiscarded()
+    {
+        var data = Fixture();
+        Assert.IsTrue(data.satellites.All(b => b.spacing == null));
+        Assert.IsTrue(data.satellites.All(b => !b.maintenanceExcluded));
+        data.satellites[2].maintenanceExcluded = true;
+        data.satellites[1].spacing = new ScenarioData.SpacingTimer { since = 1, ahead = true, confirmed = true };
+        data.satellites[2].spacing = new ScenarioData.SpacingTimer { since = data.simulationSeconds + 1 };
+        ScenarioStore.Write(data, path);
+        var saved = ScenarioStore.Read(path).Data.satellites;
+        Assert.AreEqual(1, saved[1].spacing.since);
+        Assert.IsTrue(saved[1].spacing.ahead);
+        Assert.IsTrue(saved[1].spacing.confirmed);
+        Assert.IsNull(saved[2].spacing);
+        Assert.IsTrue(saved[2].maintenanceExcluded);
+    }
+
+    [Test]
     public void FleetOperationsRoundTrip()
     {
         var data = Fixture();
@@ -69,6 +135,57 @@ public class ScenarioStoreTests
         Assert.AreEqual(15,packet.delay);
         Assert.AreEqual(GroundUplinks.Never,packet.deadline);
         Assert.IsTrue(packet.Flexible && packet.byDuration);
+    }
+
+    [Test]
+    public void StationKeepingUploadPreservesReferenceAndDeliveryRules()
+    {
+        var data=Fixture();
+        var now=data.simulationSeconds;
+        var b=data.satellites[0];
+        var leader=data.satellites[1].id;
+        var id=Guid.NewGuid().ToString("N");
+        ScenarioPlan.Command Leg(int seconds) => new() {
+            start=now+seconds,duration=1,marker=new float[]{700,0,0},vector=new float[]{0,0,1}
+        };
+        data.communications.outbox=new[]{new ScenarioData.Upload {
+            id=Guid.NewGuid().ToString("N"),body=b.id,batch=id,partner=leader,
+            created=now,deadline=GroundUplinks.Never,progress=3,delay=60,thrust=200,isp=350,scale=1,
+            timing=(int)FleetTiming.Formation,maintainSpacing=true,wholePlane=true,fuelLimit=3.25,
+            burns=new[]{Leg(120),Leg(4000)}
+        }};
+        data.communications.operations=new[]{new FleetOperation {
+            id=id,title="Station keeping",ground=true,maintainSpacing=true,timing=(int)FleetTiming.Formation,
+            results=new[]{new FleetOperation.Result {body=b.id,name=b.name,reference=leader,state=FleetState.Waiting}}
+        }};
+        ScenarioStore.Write(data,path);
+        var saved=ScenarioStore.Read(path).Data.communications;
+        var operation=saved.operations.Single();
+        var upload=saved.outbox.Single();
+        Assert.True(operation.maintainSpacing && upload.maintainSpacing && upload.wholePlane);
+        Assert.AreEqual(leader,operation.results.Single().reference);
+        Assert.AreEqual(leader,upload.partner);
+        Assert.AreEqual(3,upload.progress);
+        Assert.AreEqual(FleetState.Waiting,operation.results.Single().state);
+        Assert.AreEqual(3.25,upload.fuelLimit);
+
+        data.communications.outbox=null;
+        data.communications.operations.Single().results.Single().state=FleetState.Deferred;
+        var objective=new ScenarioData.Maintenance { body=b.id,reference=leader,batch=id,
+            nextAttempt=now+120,attempts=2,fuelLimit=upload.fuelLimit,wholePlane=true };
+        data.communications.maintenance=new[]{objective};
+        ScenarioStore.Write(data,path);
+        saved=ScenarioStore.Read(path).Data.communications;
+        Assert.AreEqual(FleetState.Deferred,saved.operations.Single().results.Single().state);
+        var restored=saved.maintenance.Single();
+        Assert.AreEqual(now+120,restored.nextAttempt);
+        Assert.AreEqual(2,restored.attempts);
+        Assert.AreEqual(3.25,restored.fuelLimit);
+        Assert.True(restored.wholePlane);
+        objective.reference=b.id;
+        Assert.IsNotEmpty(data.Validate());
+        Assert.IsEmpty(data.communications.maintenance);
+        Assert.AreEqual(FleetState.Unverified,data.communications.operations.Single().results.Single().state);
     }
 
     [Test]

@@ -80,6 +80,21 @@ public partial class FlightExecution_EditModeTests
         return start;
     }
 
+    [TestCase(BurnType.RadialIn)]
+    [TestCase(BurnType.RadialOut)]
+    public void Radial_burn_applies_no_torque_at_max_warp(BurnType direction)
+    {
+        // Central gravity and purely radial thrust preserve specific angular momentum.
+        var before = math.cross(body.state.position, body.state.velocity);
+        Queue(1);
+        nodes.CurrentNode.burnType = direction;
+        nodes.CurrentNode.burnTime = 3.137;
+        nodes.CurrentNode.duration = 6.923;
+        step(50);
+        Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(69.23).Within(.0001));
+        Assert.Less(math.distance(before, math.cross(body.state.position, body.state.velocity)), 1e-8);
+    }
+
     [Test]
     public void J2_projected_maneuver_coast_matches_flight_and_rewinds()
     {

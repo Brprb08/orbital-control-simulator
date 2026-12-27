@@ -9,7 +9,10 @@ public sealed class ConstellationRegistry : MonoBehaviour
     private readonly Dictionary<string, ConstellationRecord> constellationById = new();
 
     private BodyService bodyService;
+    internal FormationMonitor Monitor { get; private set; }
 
+    // Membership and layout changes invalidate the tracking dropdown. A burn
+    // only changes a member's flight state, leaving the same entries in place.
     public event Action Changed;
 
     public IReadOnlyList<ConstellationRecord> Constellations => constellations;
@@ -20,12 +23,16 @@ public sealed class ConstellationRegistry : MonoBehaviour
         bodyService = ctx.BodyService;
         if (bodyService != null)
             bodyService.BodyRemoved += HandleBodyRemoved;
+        if (bodyService && ctx.BodyRuntimeCoordinator)
+            Monitor = new FormationMonitor(ctx, this);
     }
 
     private void OnDestroy() => Unsubscribe();
 
     private void Unsubscribe()
     {
+        Monitor?.Dispose();
+        Monitor = null;
         if (bodyService != null)
             bodyService.BodyRemoved -= HandleBodyRemoved;
     }
@@ -37,6 +44,7 @@ public sealed class ConstellationRegistry : MonoBehaviour
 
         planeByBody.Remove(body);
         plane.RemoveMember(body);
+        if (body && body.TryGetComponent<ConstellationMember>(out var member)) member.Spacing = default;
         Changed?.Invoke();
     }
 
@@ -50,6 +58,16 @@ public sealed class ConstellationRegistry : MonoBehaviour
 
         if (definition.Planes <= 0)
             throw new ArgumentException("Constellation must have at least one plane.", nameof(definition));
+
+        // A layout edit can reuse both the group ID and the satellite objects.
+        if (constellationById.TryGetValue(id, out var record))
+            foreach (var oldPlane in record.Planes)
+                foreach (var oldBody in oldPlane.Members)
+                {
+                    planeByBody.Remove(oldBody);
+                    if (oldBody && oldBody.TryGetComponent<ConstellationMember>(out var oldMember))
+                        oldMember.Spacing = default;
+                }
 
         var planes = new List<ConstellationPlaneRecord>(definition.Planes);
         for (int plane = 0; plane < definition.Planes; plane++)
@@ -80,15 +98,15 @@ public sealed class ConstellationRegistry : MonoBehaviour
         }
 
         // Preserve references held by the map and navigation when editing a layout.
-        if (constellationById.TryGetValue(id, out var existing))
+        if (record != null)
+            record.ReplaceLayout(definition, planes);
+        else
         {
-            existing.ReplaceLayout(definition, planes);
-            Changed?.Invoke();
-            return existing;
+            record = new ConstellationRecord(id, definition, planes);
+            constellations.Add(record);
+            constellationById[id] = record;
         }
-        var record = new ConstellationRecord(id, definition, planes);
-        constellations.Add(record);
-        constellationById[id] = record;
+        Monitor?.Sample(record);
 
         Changed?.Invoke();
         return record;
@@ -141,6 +159,5 @@ public sealed class ConstellationRegistry : MonoBehaviour
             return;
 
         member.MarkDepartedFromIdeal();
-        Changed?.Invoke();
     }
 }

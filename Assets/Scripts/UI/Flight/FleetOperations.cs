@@ -201,6 +201,9 @@ internal sealed partial class GroundTrackMap
             track=ActionButton("Track satellite",310,-357,215,Track,50);
             locate=ActionButton("Ground Track",543,-357,215,Locate,50);
             track.image.color=locate.image.color=new Color32(26,78,103,255);
+            spacingStatus=Label("",310,-214,300,20);
+            reviewSpacing=ActionButton("Review",618,-214,140,ReviewSpacing);
+            reviewSpacing.image.color=Active;
             BuildCommands();
             BuildMenu();
             Restore(map.savedFleet);
@@ -231,6 +234,8 @@ internal sealed partial class GroundTrackMap
             options.Add(("Quick find",QuickFind));
             options.Add((Ctx.RequireUplink ? "Mode   /   Ground control" : "Mode   /   Sandbox",()=>{confirmRules=true; Refresh();}));
             if (chosen.Count>0 || entries.Count>0) options.Add(("Batch fuel",ChooseFuel));
+            if (CurrentGroup(out _))
+                options.Add(("Station keeping",ChooseMaintenance));
             options.Add(("Reset view",Reset));
             OpenDropdown(toolsButton);
         }
@@ -258,6 +263,7 @@ internal sealed partial class GroundTrackMap
         private void Close()
         {
             EndCommands();
+            if (spacingGroup != null) CloseActivity();
             forecast.Stop();
             CloseMenu();
             confirmRules=false;
@@ -267,9 +273,14 @@ internal sealed partial class GroundTrackMap
 
         internal void Dispose()
         {
-            EndCommands();
+            // The canvas may already be gone. Release the active plan without
+            // navigating back through the node editor and command review.
+            if (corrections != null) EndCorrections();
+            else if (holding && Ctx.TimeController) Ctx.TimeController.EndPlanningHold();
+            holding = false;
             forecast.Stop();
-            if (editedOrbit) UnityEngine.Object.Destroy(editedOrbit.gameObject);
+            foreach (var orbit in previewOrbits)
+                if (orbit.Line) UnityEngine.Object.Destroy(orbit.Line.gameObject);
             if (shade) UnityEngine.Object.Destroy(shade.gameObject);
         }
 
@@ -284,7 +295,8 @@ internal sealed partial class GroundTrackMap
             if (menuRoot.gameObject.activeSelf)
             {
                 if (Input.GetKeyDown(KeyCode.Escape)) CloseMenu();
-                if (Ctx.BodyService.SatelliteCount==0 || !Ctx.BodyService.CentralBody) Close();
+                else if (Ctx.BodyService.SatelliteCount==0 || !Ctx.BodyService.CentralBody) Close();
+                else if (correctionWork!=null) TickCorrections();
                 return;
             }
             if (activity.gameObject.activeSelf && Ctx.BodyService.SatelliteCount>0 && Ctx.BodyService.CentralBody && !fleetKey)

@@ -29,7 +29,7 @@ internal readonly struct ScheduledBurn
         ref Vector3 velocityCache, ref Vector3 normalCache,
         out Vector3 force, out sbyte normalSign)
     {
-        return ManeuverBurnMath.TryBuildBurnCommand(burnType, usesVectorDirection, vectorDirectionWorld,
+        return ManeuverBurnMath.TryBuildIntegrationCommand(burnType, usesVectorDirection, vectorDirectionWorld,
             position, velocity, center, thrustNewtons, ref velocityCache, ref normalCache,
             out force, out normalSign);
     }

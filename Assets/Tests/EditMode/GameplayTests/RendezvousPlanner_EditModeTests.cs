@@ -9,6 +9,124 @@ using Burn = TrajectoryMatchedPredictor.EncounterBurn;
 public class RendezvousPlanner_EditModeTests
 {
     [Test]
+    public void Nearby_orbits_use_low_cost_phasing_and_offer_an_earlier_arrival()
+    {
+        const double r = 677.8137, mu = 398.600408824;
+        double angle = 52 * Math.PI / 180;
+        var x = new double3(1, 0, 0);
+        var t = new double3(0, Math.Sin(angle), Math.Cos(angle));
+        TrajectoryMatchedPredictionWorkItem At(double u) => new(
+            r * (x * Math.Cos(u) + t * Math.Sin(u)),
+            Math.Sqrt(mu / r) * (t * Math.Cos(u) - x * Math.Sin(u)),
+            1000, 2.2f, 4e-8f, mu, 1, .02f, 2, PhysicsConstants.EarthJ2Scale);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
+        var settings = RendezvousPlanner.Settings.Default.WithGoal(goal);
+        var plan = RendezvousPlanner.Solve(At(0), At(.045),
+            new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true), default, settings: settings);
+        Assert.True(plan.Success, plan.Message);
+        Assert.AreEqual(2, plan.Burns.Length);
+        Assert.Less(plan.DeltaV, 8, "This 400 km transfer previously cost 592 m/s.");
+        Assert.LessOrEqual(plan.ArrivalSeconds, settings.MaxHorizon);
+        Assert.IsTrue(Array.Exists(plan.Choices, other => other.ArrivalSeconds < plan.ArrivalSeconds));
+        foreach (var option in plan.Choices)
+        {
+            Assert.True(option.Prediction.TrySample(option.ArrivalSeconds, out var end));
+            Assert.True(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, mu,
+                settings.ValidationDistance, settings.ValidationSpeed));
+        }
+    }
+
+    [TestCase(0, 60)]
+    [TestCase(2, 60)]
+    [TestCase(3, 60)]
+    [TestCase(4, 60)]
+    public void Circular_raise_compares_clear_approach_angles(int count, double budget)
+    {
+        var a = CircularOrbit(700, 0, 0);
+        var b = CircularOrbit(710, .2, 0);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
+        var plan = RendezvousPlanner.Solve(a, b,
+            new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true), default,
+            burnCount: count, settings: RendezvousPlanner.Settings.Default.WithGoal(goal));
+        Assert.True(plan.Success, plan.Message);
+        Assert.Less(plan.DeltaV, budget);
+        if (count != 0) Assert.AreEqual(count, plan.Burns.Length);
+        else
+        {
+            for (int family = 2; family <= 4; family++)
+                Assert.True(Array.Exists(plan.Candidates, option => option.Burns.Length == family));
+            foreach (var option in plan.Candidates)
+                Assert.LessOrEqual(plan.DeltaV, option.DeltaV);
+        }
+        Assert.IsTrue(plan.Prediction.MaintainsClearance(goal.ClearanceMeters));
+        Assert.IsTrue(TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b,
+            plan.ArrivalSeconds, default, out var end, plan.Burns));
+        Assert.True(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, a.Mu, 200, .2));
+    }
+
+    [Test]
+    public void Save_fuel_keeps_the_cheapest_plan_when_arrival_choices_overlap()
+    {
+        var best = Plan(100, 11000);
+        var early = Plan(106, 4500);
+        var earliest = Plan(109, 110);
+        var other = Plan(110, 120);
+        var pool = new[] { other, earliest, early, best };
+        foreach (var plan in pool) plan.Phasing = true;
+        var winner = RendezvousPlanner.RankPlans(pool, RendezvousPlanner.TimingPreference.SaveFuel, null);
+        Assert.AreSame(best, winner);
+        CollectionAssert.AreEquivalent(pool, winner.Candidates);
+        Assert.LessOrEqual(winner.Choices.Length, 3);
+        CollectionAssert.AllItemsAreUnique(winner.Choices);
+    }
+
+    [Test]
+    public void Safe_phasing_handles_a_wide_gap_with_J2()
+    {
+        const double mu = 398.600408824, r = 700;
+        double inclination = 52 * Math.PI / 180;
+        var axis = new double3(1, 0, 0);
+        var tangent = new double3(0, Math.Sin(inclination), Math.Cos(inclination));
+        TrajectoryMatchedPredictionWorkItem At(double u) => new(
+            r * (axis * Math.Cos(u) + tangent * Math.Sin(u)),
+            Math.Sqrt(mu / r) * (tangent * Math.Cos(u) - axis * Math.Sin(u)),
+            1000, 0, 0, mu, 1, .02f, 2, PhysicsConstants.EarthJ2Scale);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
+        var plan = RendezvousPlanner.Solve(At(0), At(.65),
+            new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true), default,
+            settings: RendezvousPlanner.Settings.Default.WithGoal(goal));
+        Assert.True(plan.Success, plan.Message);
+        Assert.Less(plan.DeltaV, 60, "The previous search spent 234 m/s on this transfer.");
+        Assert.True(plan.Prediction.MaintainsClearance(goal.ClearanceMeters));
+        Assert.True(plan.Prediction.TrySample(plan.ArrivalSeconds, out var end));
+        Assert.True(goal.IsSatisfied(end.A, end.VA, end.B, end.VB, mu, 200, .2));
+    }
+
+    [Test]
+    public void Safe_arrival_rejects_a_slow_drift_back_into_the_target()
+    {
+        const double r = 700, gap = 102;
+        var target = CircularOrbit(r, 0, 0);
+        var follower = CircularOrbit(r, -gap / (10000 * r), 0);
+        var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
+            RendezvousPlanner.WaypointDirection.Retrograde, gap, 2);
+        double period = 2 * Math.PI * Math.Sqrt(r * r * r / target.Mu);
+        // A small retrograde offset causes the follower to close the entire
+        // gap after one revolution, well outside the old 60 second check.
+        var slow = follower.StartVelocity - math.normalize(follower.StartVelocity) * (gap / (3 * period * 10000));
+        bool Clear(double3 velocity) => RendezvousPlanner.ClearAfterArrival(follower, target,
+            new TrajectoryMatchedPredictor.EncounterSample(0, follower.StartPosition, target.StartPosition,
+                velocity, target.StartVelocity), 0, goal.ClearanceMeters, default);
+        Assert.True(goal.IsSatisfied(follower.StartPosition, slow, target.StartPosition,
+            target.StartVelocity, target.Mu, 200, .2));
+        Assert.False(Clear(slow));
+        Assert.True(Clear(follower.StartVelocity));
+    }
+
+    [Test]
     public void Completed_burn_queue_keeps_plan_active_for_arrival_coast()
     {
         var owner = new GameObject("Rendezvous lifecycle test");

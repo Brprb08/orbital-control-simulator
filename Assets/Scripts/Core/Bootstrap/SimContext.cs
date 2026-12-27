@@ -9,6 +9,8 @@ public class SimContext
     internal bool GroundControl => RequireUplink && !IsMission;
     private GroundUplinks uplinks;
     internal GroundUplinks Uplinks => uplinks ??= new GroundUplinks(this);
+    private OnboardMaintenance maintenance;
+    internal OnboardMaintenance Maintenance => maintenance ??= new OnboardMaintenance(this);
 
     internal bool CanUplink(NBody body)
     {

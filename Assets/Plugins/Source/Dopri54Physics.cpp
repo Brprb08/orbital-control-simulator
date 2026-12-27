@@ -389,7 +389,11 @@ extern "C"
             const double Cd = static_cast<double>(dragCoeffs[i]);
             const double Auu = static_cast<double>(areasUU[i]);
             const int8_t flag = normalSign ? normalSign[i] : 0; // 0 = free, Â±1 = lateral shaping
-            const bool lateralMode = (flag != 0);
+            // Only scheduled local-frame burns use these mode codes. World vectors
+            // (including manual attitude thrust) keep their supplied direction.
+            const bool lateralMode = std::abs(flag) == 1;
+            const bool velocityMode = std::abs(flag) == 2;
+            const bool radialMode = std::abs(flag) == 3;
             // Only a single-body display request carries its suggestion across calls.
             // A live batch keeps controller state private to each worker and body.
             // Long prediction intervals at altitude can use larger adaptive steps.
@@ -430,6 +434,11 @@ extern "C"
                 {
                     const double msc = finite ? dryMass + fuel : initialMass;
                     bool firing = forceMagnitude > 0.0 && (!finite || fuel > 0.0);
+                    if (firing && (velocityMode || radialMode))
+                    {
+                        const Vector3d &axis = velocityMode ? vel : pos;
+                        firing = axis.x*axis.x + axis.y*axis.y + axis.z*axis.z > 1e-24;
+                    }
                     // Do not spend propellant on a rejected/degenerate normal command.
                     if (finite && firing && lateralMode)
                     {
@@ -479,7 +488,22 @@ extern "C"
                         const Vector3d thBase = firing ? Vector3d{Ti.x / stageMass, Ti.y / stageMass, Ti.z / stageMass} : Vector3d{0, 0, 0};
                         const double thMag = std::sqrt(thBase.x * thBase.x + thBase.y * thBase.y + thBase.z * thBase.z);
 
-                        if (!lateralMode)
+                        if (firing && (velocityMode || radialMode))
+                        {
+                            // Evaluate the local direction at this Runge-Kutta stage,
+                            // keeping the commanded magnitude independent of float normalization.
+                            const Vector3d &axis = velocityMode ? vi : pi;
+                            const double len2 = axis.x*axis.x + axis.y*axis.y + axis.z*axis.z;
+                            if (len2 > 1e-24)
+                            {
+                                const double scale = (flag > 0 ? thMag : -thMag) / std::sqrt(len2);
+                                kv[st].x += axis.x * scale;
+                                kv[st].y += axis.y * scale;
+                                kv[st].z += axis.z * scale;
+                                thrustAcceleration[st] = thMag;
+                            }
+                        }
+                        else if (!lateralMode)
                         {
                             kv[st].x += thBase.x;
                             kv[st].y += thBase.y;
@@ -652,6 +676,10 @@ extern "C"
                        normalSign, count, mu, totalDt, substeps, deltaVOut,
                        dryMasses, fuelMasses, ispSeconds, finiteFuel, j2Scale);
     }
+
+    // Managed callers probe this before sending local-frame mode codes to an
+    // editor that might still have an older plugin loaded.
+    EXPORT int OrbitalSteeringVersion() { return 1; }
 
     EXPORT void IntegrateEarthAdaptive(
         double3 *positions, double3 *velocities, const double *masses,

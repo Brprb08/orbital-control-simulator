@@ -13,13 +13,6 @@ using UnityEngine.EventSystems;
 /// </summary>
 public sealed class EnginePanelUIController : IDisposable
 {
-    // Illustrative simulator presets, not specifications for particular real engines.
-    private static readonly (string Name, float Thrust, float Isp)[] Presets =
-    {
-        ("Low thrust (1 N)", 1f, 3000f),
-        ("Standard (10 kN)", 10000f, 300f),
-        ("High thrust (50 kN)", 50000f, 300f)
-    };
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
     private readonly UIReferences.Engine refs;
     private readonly ICameraTracker tracker;
@@ -55,8 +48,8 @@ public sealed class EnginePanelUIController : IDisposable
             refs.enginePanelButton.onClick.AddListener(Toggle);
         if (refs.enginePresetDropdown != null)
         {
-            var options = new List<string> { "Custom" };
-            foreach (var preset in Presets) options.Add(preset.Name);
+            var options = new List<string> { EnginePresets.Custom };
+            foreach (var preset in EnginePresets.Choices) options.Add(preset.Name);
             refs.enginePresetDropdown.ClearOptions();
             refs.enginePresetDropdown.AddOptions(options);
             refs.enginePresetDropdown.onValueChanged.AddListener(SelectPreset);
@@ -211,14 +204,19 @@ public sealed class EnginePanelUIController : IDisposable
 
     private void SelectPreset(int index)
     {
-        if (!CanEdit() || index <= 0 || index > Presets.Length)
+        if (!CanEdit() || index < 0 || index > EnginePresets.Choices.Length)
         {
             RefreshFields(force: true);
             return;
         }
-        var preset = Presets[index - 1];
-        body.TryConfigurePropulsion(preset.Thrust, preset.Isp, body.ThrustScale);
-        validationMessage = "";
+        if (index == 0)
+        {
+            refs.engineThrustInputField?.ActivateInputField();
+            return;
+        }
+        var preset = EnginePresets.Choices[index - 1];
+        validationMessage = body.TryConfigurePropulsion(preset.Thrust, preset.Isp, body.ThrustScale)
+            ? "" : "Cannot apply this preset at the current thrust multiplier.";
         RefreshFields(force: true);
         RefreshReadouts();
     }
@@ -230,18 +228,13 @@ public sealed class EnginePanelUIController : IDisposable
         if (body == null) return;
         if (refs.engineUnlimitedFuelToggle != null)
             refs.engineUnlimitedFuelToggle.SetIsOnWithoutNotify(body.UnlimitedPropellant);
-        SetInput(refs.engineThrustInputField, body.EngineThrustNewtons.ToString("G9", Numbers), force);
+        SetInput(refs.engineThrustInputField, body.EngineThrustNewtons.ToString("R", Numbers), force);
         SetInput(refs.engineIspInputField, body.SpecificImpulseSeconds.ToString("R", Numbers), force);
         SetInput(refs.engineMassInputField, body.DryMassKilograms.ToString("G17", Numbers), force);
         SetInput(refs.engineFuelMassInputField, body.FuelMassKilograms.ToString("G17", Numbers), force);
         if (refs.enginePresetDropdown != null)
-        {
-            int match = 0;
-            for (int i = 0; i < Presets.Length; i++)
-                if (body.EngineThrustNewtons == Presets[i].Thrust && body.SpecificImpulseSeconds == Presets[i].Isp)
-                    match = i + 1;
-            refs.enginePresetDropdown.SetValueWithoutNotify(match);
-        }
+            refs.enginePresetDropdown.SetValueWithoutNotify(
+                EnginePresets.SelectedIndex(body.EngineThrustNewtons, body.SpecificImpulseSeconds));
     }
 
     private static void SetInput(TMP_InputField field, string value, bool force)
