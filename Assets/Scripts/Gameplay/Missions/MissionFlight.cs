@@ -82,7 +82,7 @@ internal sealed class MissionFlight
             {
                 // A burn can swap the apsides. Classify ignition against the pre-burn orbit.
                 Burns++;
-                double altitude = (math.length(Ship.state.position) - radius) * SimulationUnits.KilometersPerUnit;
+                double altitude = OrbitalCalculations.RadialAltitudeKm(math.length(Ship.state.position - ctx.BodyService.CentralBody.state.position), radius);
                 ignitionFraction = Bound && Apogee - Perigee > 30 ? (altitude - Perigee) / (Apogee - Perigee) : .5;
             }
             if (ignitionFraction > .85) highBurnDeltaV += increment;
@@ -90,12 +90,12 @@ internal sealed class MissionFlight
         }
         current = orbit;
         Bound = orbit.isValid && orbit.eccentricity < 1 && orbit.apogeeRadius > 0;
-        Apogee = (orbit.apogeeRadius - radius) * SimulationUnits.KilometersPerUnit;
-        Perigee = (orbit.perigeeRadius - radius) * SimulationUnits.KilometersPerUnit;
+        Apogee = OrbitalCalculations.RadialAltitudeKm(orbit.apogeeRadius, radius);
+        Perigee = OrbitalCalculations.RadialAltitudeKm(orbit.perigeeRadius, radius);
         DeltaV = delivered;
         firing = increment > 0;
         bool empty = Mission.Finite && Ship.FuelMassKilograms <= 0;
-        bool burning = firing || Ship.isThrusting || ctx.ThrustController.IsNodeBurnActive;
+        bool burning = firing || Ship.isThrusting;
         if (Hold != null)
         {
             if (!partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(partner))

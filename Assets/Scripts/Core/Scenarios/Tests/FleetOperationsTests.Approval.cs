@@ -45,7 +45,7 @@ public sealed partial class FleetOperationsTests
         ctx.BodyRuntimeCoordinator.AdvanceSimulation(300);
         map.OpenFleet();
         Click("Select matches");
-        var before = map.CaptureSettings(0).fleet;
+        var before = CaptureSettings().fleet;
         var camera = ctx.CameraController.CurrentBody;
         Click("Review");
         Click("Preview corrections");
@@ -68,7 +68,7 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(4, craft.Sum(b => ctx.ManeuverNodeManager.CountFor(b)));
         Assert.True(op.results.All(r => r.state == FleetState.Onboard));
         Click("Back to fleet");
-        var after = map.CaptureSettings(0).fleet;
+        var after = CaptureSettings().fleet;
         Assert.AreEqual(before.body, after.body);
         Assert.AreEqual(before.groupKey, after.groupKey);
         Assert.AreSame(camera, ctx.CameraController.CurrentBody);
@@ -119,8 +119,7 @@ public sealed partial class FleetOperationsTests
         {
             foreach (var b in craft.Take(20).Append(craft[23]))
             {
-                AddSite();
-                ctx.Uplinks.Stations[ctx.Uplinks.Stations.Count - 1] = math.normalize(b.state.position).ToVector3();
+                AddSite(math.normalize(b.state.position).ToVector3());
             }
         }
         map.OpenFleet();
@@ -277,7 +276,7 @@ public sealed partial class FleetOperationsTests
         ctx.BodyRuntimeCoordinator.AdvanceSimulation(300);
         AddSite();
         var body = craft[23];
-        ctx.Uplinks.Stations[0] = math.normalize(body.state.position).ToVector3();
+        EditSite(0,s=>s.normal=ScenarioSnapshot.Vec(math.normalize(body.state.position).ToVector3()));
         map.OpenFleet();
         Click("Review");
         Click("Preview corrections");
@@ -311,8 +310,7 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(FleetState.Planning, row.state, row.reason);
         Assert.AreEqual(306, row.acknowledged, .001);
         Assert.AreEqual(0, body.Onboard.Count);
-        ctx.Uplinks.Stations.Clear();
-        ctx.Uplinks.StationIds.Clear();
+        ClearSites();
         var objectives = ctx.Maintenance.Capture();
         Assert.AreEqual(1, objectives.Length);
         Assert.Greater(objectives[0].fuelLimit, 0);
@@ -347,8 +345,7 @@ public sealed partial class FleetOperationsTests
         SetupCorrections(eccentricity: eccentricity);
         ctx.RequireUplink = true;
         ctx.BodyRuntimeCoordinator.AdvanceSimulation(300);
-        AddSite();
-        ctx.Uplinks.Stations[0] = math.normalize(craft[23].state.position).ToVector3();
+        AddSite(math.normalize(craft[23].state.position).ToVector3());
         var plan = PreviewCorrections();
         ctx.TimeController.BeginPlanningHold();
         Assert.AreEqual(1, plan.Approve(plan.Recipients()));
@@ -368,8 +365,7 @@ public sealed partial class FleetOperationsTests
         Assert.Greater(packet.delay, 60);
         using var runner = new BodyPhysicsStepper(ctx.BodyService, ctx);
         runner.Step(6);
-        ctx.Uplinks.Stations.Clear();
-        ctx.Uplinks.StationIds.Clear();
+        ClearSites();
         var row = op.results.Single();
         for (int i = 0; i < 500 && row.Planning; i++) runner.Step(50);
         Assert.AreEqual(FleetState.Onboard, row.state, row.reason);
@@ -421,14 +417,12 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(FleetState.Planning, op.results.Single().state);
         if (plannedWhileWaiting)
         {
-            ctx.Uplinks.Stations.Clear();
-            ctx.Uplinks.StationIds.Clear();
+            ClearSites();
             FinishPlanning(runner, op);
             Assert.AreEqual(2, b.Onboard.Count);
             Assert.IsFalse(ctx.Maintenance.Cancel(b, "different batch"));
             Assert.AreEqual(2, b.Onboard.Count);
-            AddSite();
-            ctx.Uplinks.Stations[0] = math.normalize(b.state.position).ToVector3();
+            AddSite(math.normalize(b.state.position).ToVector3());
         }
         runner.Step(6);
         Assert.IsEmpty(ctx.Uplinks.Pending);
@@ -566,8 +560,7 @@ public sealed partial class FleetOperationsTests
         ctx.ConstellationRegistry.Monitor.Refresh();
         for (int i = 0; i < 10; i++)
         {
-            AddSite();
-            ctx.Uplinks.Stations[i] = math.normalize(craft[i].state.position).ToVector3();
+            AddSite(math.normalize(craft[i].state.position).ToVector3());
         }
         var plan = PreviewCorrections();
         var comparison = ComparePlane(plan);
@@ -581,10 +574,8 @@ public sealed partial class FleetOperationsTests
         Assert.True(tickets.All(t => t.Data.wholePlane && t.Data.maintainSpacing));
         ctx.Uplinks.Withdraw(tickets[0]);
         var first = tickets[1].Body;
-        ctx.Uplinks.Stations.Clear();
-        ctx.Uplinks.StationIds.Clear();
-        AddSite();
-        ctx.Uplinks.Stations[0] = math.normalize(first.state.position).ToVector3();
+        ClearSites();
+        AddSite(math.normalize(first.state.position).ToVector3());
         using var runner = new BodyPhysicsStepper(ctx.BodyService, ctx);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         runner.Step(6);
@@ -599,8 +590,7 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(2, craft.Sum(b => ctx.ManeuverNodeManager.CountFor(b)));
         foreach (var t in tickets.Skip(2))
         {
-            AddSite();
-            ctx.Uplinks.Stations[ctx.Uplinks.Stations.Count - 1] = math.normalize(t.Body.state.position).ToVector3();
+            AddSite(math.normalize(t.Body.state.position).ToVector3());
         }
         elapsed.Restart();
         runner.Step(6);

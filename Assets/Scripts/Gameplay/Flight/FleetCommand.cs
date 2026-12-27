@@ -50,16 +50,16 @@ internal sealed class FleetCommand
             ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || ctx.BodyRuntimeCoordinator.IsImpactHeld(b)) return "Unavailable";
         var manager=ctx.ManeuverNodeManager;
         if (!receiving && ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
-        if (!manager || b.isThrusting || ctx.ThrustController.IsThrusting && ctx.CameraTracker.CurrentBody==b)
+        if (!manager || b.isThrusting)
             return "Flight controls busy";
-        if (manager.HasRendezvousPlan && manager.PlanUses(b)) return "Rendezvous active";
+        if (manager.RendezvousUses(b)) return "Rendezvous active";
         if (manager.EditingNode?.targetBody==b && !manager.EditingNode.isFinalized) return "Unconfirmed draft";
         if (!receiving && ctx.GroundControl && ctx.Uplinks.Conflict(b,Action) is string conflict) return conflict;
         if (Action==Kind.Cancel) return manager.NextFor(b)==null ? "No scheduled burns" : null;
         if (Action==Kind.Point)
         {
             if (!b.GetComponent<AttitudeController>()) return "No attitude controller";
-            if (manager.NextFor(b)?.burnTime<=Epoch+20) return "Preparing for burn";
+            if (manager.NextFor(b)?.burnTime<=Epoch+ScheduledBurn.AttitudeLeadTime) return "Preparing for burn";
         }
         if (Action==Kind.Engine && (!b.CanEditFlightConfiguration || manager.PlanUses(b))) return "Schedule locked";
         if (Action==Kind.Burn)
@@ -184,7 +184,7 @@ internal sealed class FleetCommand
             { r.Error="Transfer needs two free burn slots"; return false; }
             var burn=new ManeuverNode { targetBody=b,burnTime=start,duration=duration,burnType=direction,
                 usesVectorDirection=vector!=default,vectorDirectionWorld=vector,
-                isFinalized=true,isPinned=true,trajectorySnapshot=new List<Vector3>() };
+                isFinalized=true,isPinned=true };
             double before=fuel;
             if (!Predict(burn)) return false;
             r.Fuel+=burn.predictedFuelUsedKg=before-fuel;

@@ -37,7 +37,7 @@ internal static class GroundNetwork
 
     internal static Site Make(string name,float lat,float lon,int channels=1,bool disabled=false)
     {
-        var normal=GroundTrackPlot.Direction(new Vector2(lon,lat)*(1536f/360f));
+        var normal=Wgs84.SurfaceNormalRadians(lon*Mathf.Deg2Rad,lat*Mathf.Deg2Rad);
         return new Site {name=name,normal=ScenarioSnapshot.Vec(normal),channels=channels,
             localMask=true,elevation=10,disabled=disabled};
     }

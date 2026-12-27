@@ -38,10 +38,10 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     private int visibleBurns;
     private bool showingActiveBurn;
 
-    public void UpdateTimeline(ManeuverNode first, Queue<ManeuverNode> remaining, double now, bool firing)
+    public void UpdateTimeline(Queue<ManeuverNode> plan, double now, bool firing)
     {
         if (!burnTimeline) return;
-        if (first == null || !first.isFinalized)
+        if (plan == null || plan.Count == 0 || !plan.Peek().isFinalized)
         {
             if (visibleBurns > 0) burnTimeline.text = string.Empty;
             visibleBurns = 0;
@@ -50,8 +50,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
         int count = 0;
         bool changed = showingActiveBurn != firing;
-        Read(first);
-        foreach (var node in remaining) Read(node);
+        foreach (var node in plan) Read(node);
         if (!changed && visibleBurns == count) return;
         visibleBurns = count;
         showingActiveBurn = firing;

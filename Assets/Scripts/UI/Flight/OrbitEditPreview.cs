@@ -28,6 +28,7 @@ internal sealed partial class GroundTrackMap
         previewHeat = clip.gameObject.AddComponent<RawImage>();
         previewPlot = Box(clip, "Orbit preview", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
         previewPlot.raycastTarget = false;
+        previewPlot.RuleAt = StationRuleAt;
         previewTitle = Text(previewFrame, "", -106, 445, 1288, 32);
         Button("Analysis", 667, 445, 202, ToggleAnalysis, previewFrame);
         traceLegend = Text(previewFrame, Cyan + "Solid   /   Proposed</color>        <color=#FFCC80>Dashed   /   Current</color>        One orbit each   /   " + ForecastModel,
@@ -39,7 +40,6 @@ internal sealed partial class GroundTrackMap
     {
         var p = previewPlot;
         previewEarth.texture = earth.texture;
-        p.Network=ctx.Uplinks;
         p.Sites.Clear();
         p.Sites.AddRange(plot.Sites);
         p.ActiveSite = plot.ActiveSite;

@@ -272,11 +272,11 @@ public class ScenarioStoreTests
     [Test]
     public void FleetForecastReportsNetworkTransitions()
     {
-        var strip=new GroundTrackMap.ContactStrip { Epoch=100, Valid=5 };
+        var strip=new ContactStrip { Epoch=100, Valid=5 };
         strip.Samples[2]=strip.Samples[3]=true;
-        Assert.AreEqual("AOS  00:00:50",strip.Transition(110,false));
-        Assert.AreEqual("LOS  00:00:59",strip.Transition(161,true));
-        Assert.AreEqual("Unavailable",strip.Transition(250,false));
+        Assert.AreEqual("AOS  00:00:50",GroundTrackMap.FormatContactTransition(strip,110,false));
+        Assert.AreEqual("LOS  00:00:59",GroundTrackMap.FormatContactTransition(strip,161,true));
+        Assert.AreEqual("Unavailable",GroundTrackMap.FormatContactTransition(strip,250,false));
     }
 
     [Test]
@@ -431,6 +431,45 @@ public class ScenarioStoreTests
         var export = Path.Combine(store.Exchange,"example.json");
         ScenarioStore.Write(check.Data,export,false,true);
         Assert.AreEqual(3,ScenarioStore.Read(export,true).Data.satellites.Length);
+    }
+
+    [Test]
+    public void SavingChangesBeforeRestorePreservesBothVersions()
+    {
+        var data = Fixture();
+        data.step = 1;
+        ScenarioStore.Write(data,path);
+        data.step = 2;
+        ScenarioStore.Write(data,path);
+        data.step = 3;
+        Assert.True(ScenarioMenu.NeedsSaveCopy(path,false,path));
+        Assert.True(ScenarioMenu.NeedsSaveCopy(null,false,path));
+        Assert.Throws<IOException>(() => store.NewSavePath("Test"));
+        string copy = store.NewSavePath("Changes");
+        Assert.True(ScenarioMenu.NeedsSaveCopy(copy,true,path));
+        Assert.False(ScenarioMenu.NeedsSaveCopy(copy,false,path));
+        Assert.False(ScenarioMenu.NeedsSaveCopy(path,false,null));
+        ScenarioStore.Write(data,copy);
+        Assert.AreEqual(1,ScenarioStore.Read(path+".bak").Data.step);
+        Assert.AreEqual(2,ScenarioStore.Read(path).Data.step);
+        Assert.AreEqual(3,ScenarioStore.Read(copy).Data.step);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void PolarFlightRoundTripsForManualAndAutomaticSaves(bool manual)
+    {
+        var data = Fixture();
+        var body = data.satellites[0];
+        body.radiusM = 300;
+        body.positionM = new double[] { 0,6370000,0 };
+        string target = manual ? path : store.Automatic(3);
+        ScenarioStore.Write(data,target,manual);
+        CollectionAssert.AreEqual(body.positionM,ScenarioStore.Read(target).Data.satellites[0].positionM);
+
+        // The center is above the pole, but the spacecraft still intersects Earth.
+        body.positionM[1] = PhysicsConstants.EarthRadiusMeters * Wgs84.AxisRatio + 150;
+        Assert.Throws<InvalidDataException>(() => ScenarioStore.Write(data,target,manual));
     }
 
     [Test]

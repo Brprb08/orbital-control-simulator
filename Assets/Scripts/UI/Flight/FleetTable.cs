@@ -11,7 +11,7 @@ internal sealed partial class GroundTrackMap
         private sealed class Entry
         {
             internal NBody Body;
-            internal Link Link;
+            internal StationContact Link;
             internal ConstellationMember Member;
             internal AttitudeController Attitude;
             internal ManeuverNode Node;
@@ -281,7 +281,7 @@ internal sealed partial class GroundTrackMap
         }
 
         private string Transition(Entry e) => map.Stations.Count==0 ? "No stations" :
-            forecast.Get(e.Body)?.Transition(now,e.Link.Site>0) ?? "Computing";
+            FormatContactTransition(forecast.Get(e.Body),now,e.Link.Site>0);
         private string NextBurn(Entry e) => e.Node==null ? "-" : e.Node.burnTime<=now ? "Active" : FleetClock(e.Node.burnTime-now);
         private string Plan(Entry e) => e.Node==null ? "-" :
             Ctx.ManeuverNodeManager.HasRendezvousPlan && Ctx.ManeuverNodeManager.CurrentNode==e.Node ?
@@ -292,7 +292,7 @@ internal sealed partial class GroundTrackMap
         {
             var orbit=OrbitalCalculations.TryParams(e.Body,Ctx.BodyService);
             string Alt(double radius) => radius>0 && double.IsFinite(radius) ?
-                $"{(radius-Ctx.BodyService.CentralBody.radius)*SimulationUnits.KilometersPerUnit:N1} km" : "-";
+                $"{OrbitalCalculations.RadialAltitudeKm(radius,Ctx.BodyService.CentralBody.radius):N1} km" : "-";
             return orbit.isValid ? new[]{Alt(orbit.apogeeRadius),Alt(orbit.perigeeRadius),$"{orbit.inclination:F2}°",
                 orbit.orbitalPeriod>0 ? FleetClock(orbit.orbitalPeriod) : "-"} : new[]{"-","-","-","-"};
         }
@@ -445,7 +445,7 @@ internal sealed partial class GroundTrackMap
 
             track.gameObject.SetActive(confirmRules || e!=null);
             locate.gameObject.SetActive(confirmRules || e!=null);
-            track.interactable=confirmRules || !PlanLocked && e!=null && !Ctx.ThrustController.IsThrusting && !Ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress;
+            track.interactable=confirmRules || !PlanLocked && e!=null && !Ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting;
             locate.interactable=confirmRules || e!=null;
             Caption(track).text=confirmRules ? "Apply preset" : PlanLocked ? "Tracking locked by plan" : "Track satellite";
             Caption(locate).text=confirmRules ? "Cancel" : "Ground Track";

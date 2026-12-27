@@ -13,7 +13,7 @@ public class AttitudeUIController : MonoBehaviour
     private TextMeshProUGUI btnText;
     public Toggle tSnap;
     public Slider slewRate;
-    private ThrustController thrustController;
+    private ManeuverNodeManager maneuverNodes;
 
     private Dictionary<AttitudeController.PointingMode, Button> modeToButton;
 
@@ -38,7 +38,7 @@ public class AttitudeUIController : MonoBehaviour
     {
         scenarioContext = ctx;
         this.cameraTracker = ctx.CameraTracker;
-        this.thrustController = ctx.ThrustController;
+        maneuverNodes = ctx.ManeuverNodeManager;
     }
 
     void Awake()
@@ -267,7 +267,7 @@ public class AttitudeUIController : MonoBehaviour
 
     private bool IsLockedByNodeBurn()
     {
-        return thrustController != null && thrustController.IsNodeBurnActive;
+        return maneuverNodes?.TrackedBurnInProgress == true;
     }
 
     private void RefreshAuxiliaryControls()

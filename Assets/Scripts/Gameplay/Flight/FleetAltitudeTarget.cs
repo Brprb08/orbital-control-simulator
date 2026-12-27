@@ -48,8 +48,7 @@ internal sealed class FleetAltitudeTarget
         var burn = review.Node;
         var orbit = OrbitalCalculations.CalculateOrbitalParameters(earth.TotalMassKilograms,
             earth.state.position, burn.predictedPostBurnPosition, burn.predictedPostBurnVelocity);
-        double altitude = ((apogee ? orbit.apogeeRadius : orbit.perigeeRadius) - earth.radius)
-            * SimulationUnits.KilometersPerUnit;
+        double altitude = OrbitalCalculations.RadialAltitudeKm(apogee ? orbit.apogeeRadius : orbit.perigeeRadius, earth.radius);
         bool usable = orbit.isValid && orbit.eccentricity < 1 && !review.Crossing && double.IsFinite(altitude);
         double error = usable ? (altitude - targetKm) * (raising ? 1 : -1) : double.PositiveInfinity;
         if (Math.Abs(error) <= .025)

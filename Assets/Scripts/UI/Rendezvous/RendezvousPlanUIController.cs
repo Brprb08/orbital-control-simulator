@@ -714,10 +714,10 @@ public sealed class RendezvousPlanUIController : IDisposable
             refs.rendezvousPlanChoiceDropdown.interactable = proposal != null && choices?.Length > 1;
             refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(proposal != null && choices?.Length > 1);
         }
-        bool canReplaceScheduledPlan = scheduled && runtime != null && !runtime.IsNodeBurnInProgress;
+        bool canReplaceScheduledPlan = scheduled && runtime != null && !runtime.IsTrackedBurnInProgress;
         if (refs.rendezvousBuildPlanButton != null) refs.rendezvousBuildPlanButton.interactable = visible && validGoal && task == null && nodes != null && (!nodes.HasNode || canReplaceScheduledPlan) && !controlled.isThrusting && !target.isThrusting && !alreadyRendezvoused;
         if (refs.rendezvousSchedulePlanButton != null) refs.rendezvousSchedulePlanButton.interactable = visible && proposal != null && task == null &&
-            (!scheduled || runtime != null && !runtime.IsNodeBurnInProgress) && !alreadyRendezvoused;
+            (!scheduled || runtime != null && !runtime.IsTrackedBurnInProgress) && !alreadyRendezvoused;
         if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || task != null || scheduled;
         RefreshPlanText(selected, scheduled, validGoal, alreadyRendezvoused);
         LayoutRows(selected, edit, waypoint, proposal != null && choices?.Length > 1, scheduled);

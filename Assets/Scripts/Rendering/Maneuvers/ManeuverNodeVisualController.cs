@@ -44,8 +44,9 @@ public class ManeuverNodeVisualController : MonoBehaviour
 
     public void DestroyVisual(ManeuverNode node)
     {
-        if (node != null && node.marker != null)
-            Destroy(node.marker);
+        if (node == null || node.marker == null) return;
+        Destroy(node.marker);
+        node.marker = null;
     }
 
 }

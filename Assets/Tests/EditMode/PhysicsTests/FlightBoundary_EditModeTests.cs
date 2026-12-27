@@ -142,7 +142,8 @@ public class FlightBoundary_EditModeTests
             rig.Ctx.ManeuverNodeManager = manager;
             var node = new ManeuverNode { targetBody = body, burnType = BurnType.Prograde,
                 burnTime = 0.005f, duration = 1f, isFinalized = true };
-            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
+            body.ScheduleCommand(node);
+            manager.AttachSchedule(body);
 
             object stepper = typeof(BodyService)
                 .GetField("physicsStepper", BindingFlags.Instance | BindingFlags.NonPublic)

@@ -14,18 +14,19 @@ public class ManeuverNodeUIController_EditModeTests
     {
         root = new GameObject("Queue");
         var manager = root.AddComponent<ManeuverNodeManager>();
-        var first = new ManeuverNode { isFinalized = true };
-        var second = new ManeuverNode { isFinalized = true };
-        typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, first);
+        var body = root.AddComponent<NBody>();
+        var first = new ManeuverNode { targetBody = body, isFinalized = true };
+        var second = new ManeuverNode { targetBody = body, isFinalized = true };
+        body.ScheduleCommand(first);
+        body.ScheduleCommand(second);
+        manager.AttachSchedule(body);
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var queue = typeof(ManeuverNodeManager).GetField("manualQueue", flags).GetValue(manager);
-        ((System.Collections.Generic.Queue<ManeuverNode>)queue).Enqueue(second);
         typeof(ManeuverNodeManager).GetField("draftNode", flags).SetValue(manager, new ManeuverNode());
 
         manager.RemoveFromEditor();
         Assert.AreSame(first, manager.EditingNode);
         Assert.AreEqual(2, manager.ManualNodeCount);
-        manager.CompleteNode(first);
+        body.CompleteCommand(first);
         Assert.AreSame(second, manager.CurrentNode);
         manager.RemoveFromEditor();
         Assert.IsFalse(manager.HasNode);
@@ -140,7 +141,7 @@ public class ManeuverNodeUIController_EditModeTests
                 snapshotDeltaTime = 4,
                 trajectorySnapshot = new System.Collections.Generic.List<Vector3> { Vector3.right, Vector3.down }
             };
-            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
+            typeof(ManeuverNodeManager).GetField("draftNode", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(manager, node);
             manager.SetNodeAtFloatIndex(0.125f);
             manager.NudgeNodeTime(1);
             Assert.AreEqual(101.5, node.burnTime);
@@ -202,26 +203,29 @@ public class ManeuverNodeUIController_EditModeTests
         var first = new ManeuverNode { burnTime = 80, duration = 5.25, burnType = BurnType.RadialIn };
         var next = new ManeuverNode { isFinalized = true, burnTime = 100, burnType = BurnType.Retrograde };
         var queue = new System.Collections.Generic.Queue<ManeuverNode>();
-        controller.UpdateTimeline(first, queue, 60, false);
+        queue.Enqueue(first);
+        controller.UpdateTimeline(queue, 60, false);
         Assert.IsTrue(string.IsNullOrEmpty(label.text));
 
         first.isFinalized = true;
         first.hasPredictedPostBurnState = true;
         first.predictedPropulsiveDeltaVMetersPerSecond = 123.4;
         queue.Enqueue(next);
-        controller.UpdateTimeline(first, queue, 60.25, false);
+        controller.UpdateTimeline(queue, 60.25, false);
         StringAssert.Contains("1  Radial In", label.text);
         StringAssert.Contains("00:00:20", label.text);
         StringAssert.Contains("5.25", label.text);
         StringAssert.Contains("123.4", label.text);
         StringAssert.Contains("2  Retrograde", label.text);
-        controller.UpdateTimeline(first, queue, 81, true);
+        controller.UpdateTimeline(queue, 81, true);
         StringAssert.Contains("FIRING", label.text);
         StringAssert.Contains("00:00:19", label.text);
-        controller.UpdateTimeline(queue.Dequeue(), queue, 86, false);
+        queue.Dequeue();
+        controller.UpdateTimeline(queue, 86, false);
         StringAssert.Contains("1  Retrograde", label.text);
         StringAssert.DoesNotContain("Radial In", label.text);
-        controller.UpdateTimeline(null, queue, 110, false);
+        queue.Dequeue();
+        controller.UpdateTimeline(queue, 110, false);
         Assert.IsEmpty(label.text);
     }
 

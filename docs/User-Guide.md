@@ -1,6 +1,6 @@
 # Flying the simulator
 
-[README](../README.md) · [Fleet burns](#try-a-fleet-burn) · [Ground control](#send-commands-through-ground-stations) · [Station keeping](#check-constellation-spacing) · [Rendezvous](#meet-another-satellite) · [Saves](#keep-an-experiment)
+[README](../README.md) · [Gallery](Gallery.md)
 
 Choose **Default simulation** to open the sandbox. You can fly the satellites already there. **Track Cam** follows one, **Earth Cam** backs up to show the orbit and **Free Cam** is where you add your own.
 
@@ -29,7 +29,7 @@ If the flight controls disappear when you pause, resume at 1×. The fleet editor
 
 ## Command a constellation
 
-In **Free Cam → Constellation**, try this setup. Each of the five circular orbits starts with ten satellites spaced 36° apart. RAAN spread sets how far around the equator the planes are distributed.
+To match the gallery, start in Sandbox and turn **J2 perturbation** and **Atmospheric drag** off under **Simulation → Physics**. In **Free Cam → Constellation**, try this setup. Each of the five circular orbits starts with ten satellites spaced 36° apart. RAAN spread sets how far around the equator the planes are distributed.
 
 | Setting | Value |
 | --- | --- |
@@ -42,21 +42,48 @@ In **Free Cam → Constellation**, try this setup. Each of the five circular orb
 
 Place the constellation, track a member and press **F**. Click a name to inspect a satellite. Check its box to include it in the next command. **Select constellation** covers every page. If you've filtered the list, **Select matches** adds the matching rows. Check the count because earlier selections can be hidden.
 
+<details>
+<summary>Finding a satellite in Fleet operations</summary>
+
+![Fleet overview with the inspected satellite at right and selection boxes at left](screenshots/fleet-overview.png)
+
+</details>
+
 ### Try a fleet burn
 
 1. In **Sandbox**, select the constellation and open **Choose command → Configure propulsion**. Enter 9,000 N, 345 s specific impulse and a 1× multiplier. Confirm, then use **More tools → Batch fuel → Use finite fuel**.
 2. Save with **Ctrl+S** before scheduling anything. Make sure all 50 are selected, then open **Choose command → Schedule maneuver → Prograde**. Leave **Simultaneous** and the 60-second delay in place. Enter **640 m/s** for delta-v, the speed you'll add with this burn.
 3. Click **Edit burn in 3D** or a row in the review. Choose **Show all orbits**. The high points fan out around Earth. **Previous** and **Next** change the satellite you're looking at. **Your edits still apply to all 50.**
 4. Press **F** to return to review. With these settings expect about 121 kg of fuel per satellite and an apogee around 9,975 km. Check the ready count before confirming. **Activity** follows the batch. **View → Maneuvers** shows individual schedules.
-5. Load the save with **Ctrl+O**, resume and repeat with **Burn timing → Ascending node**. Each satellite waits for its own northbound equator crossing. Give the fleet about three hours of simulation time to finish. [Compare the previews](Gallery.md#maneuver-preview).
+5. Load the save with **Ctrl+O**, resume and repeat with **Burn timing → Ascending node**. Each satellite waits for its own northbound equator crossing. Give the fleet about three hours of simulation time to finish. Compare both runs at the same elapsed time in Earth Cam. You should see five distinct ellipses after the ascending node burns.
 
 ### Choose where to burn
 
 For a burn tied to a crossing, **Show all planes** previews one spacecraft per plane. The event sets the ignition time, so the time slider locks. **Orbital position** takes an angle from the ascending node. **Next apogee** and **Next perigee** need a distinct high and low point.
 
+<details>
+<summary>Why the two previews show different numbers of paths</summary>
+
+**Simultaneous** can show the orbit of every recipient. Look for **All orbits** next to the navigation buttons.
+
+![A timed burn with all 50 predicted paths visible](screenshots/fleet-nodes.png)
+
+**Ascending node** shows one representative per plane. The editor still calculates every satellite's burn separately. Check **Editing all 50** before returning to review.
+
+![A northbound crossing with the editor set to one example per plane](screenshots/fleet-nodes-ascending.png)
+
+</details>
+
 You can change direction on either screen. For a prograde or retrograde burn, try **Target altitude → Find delta-v**. It solves for the apogee or perigee of the spacecraft in view. Everyone gets that same delta-v, so check the other rows before confirming. Circularizing takes a separate burn.
 
 **Edit Orbit** is handy for setting up a test. Applying it changes the orbit directly and can clear existing plans.
+
+<details>
+<summary>Comparing the current and proposed orbits</summary>
+
+![Edit Orbit shows the original circle in blue and the proposed ellipse in gold](screenshots/edit-orbit.png)
+
+</details>
 
 ### Match a reference orbit
 
@@ -80,7 +107,16 @@ Resume if the clock is paused. Try the fleet burn again with **25 m/s** and **Up
 | Simultaneous | At a shared time suggested from predicted deliveries plus a margin |
 | Fixed time | At a shared time you set relative to submission |
 
-**Await pass** means the 90-minute forecast couldn't find a slot. Flexible orders can wait indefinitely unless you set **Expires**. For a shared ignition, anyone who misses the deadline sits out. The rest can still fire. [See the same order at three stages of delivery](Gallery.md#waiting-for-a-pass).
+**Await pass** means the 90-minute forecast couldn't find a slot. Flexible orders can wait indefinitely unless you set **Expires**. For a shared ignition, anyone who misses the deadline sits out. The rest can still fire.
+
+<details>
+<summary>Reading the upload times before you confirm</summary>
+
+![The first satellite can receive its order in six seconds and the fourth has to wait over ten minutes](screenshots/fleet-review.png)
+
+P01-05 and P01-06 both have contact with GS05 and can fire in six seconds. P01-07 has a link to GS06 but has to wait twelve seconds. Check **Ignition from now** even if everyone you picked has a link.
+
+</details>
 
 ### Compare station layouts
 
@@ -98,13 +134,22 @@ If one member of a ten-satellite plane moves 1° ahead, the gaps on either side 
 - **Review all planes** combines the proposed fixes. Check which satellites made the list. Fuel and delta-v at the top are totals. **Preview in 3D** lets you inspect the burns before you confirm.
 - In Ground control, each satellite plans its correction after its own upload. **Deferred** means it'll try again. The times and costs in review are estimates.
 
-Afterward, check **Activity**. **Burns verified** means the engine delivered the planned delta-v. **Arrival on target** checks position and velocity when the second burn ended. **Now** shows how the satellite is spaced relative to its neighbors. [See a four-plane correction](Gallery.md#station-keeping).
+Afterward, check **Activity**. **Burns verified** means the engine delivered the planned delta-v. **Arrival on target** checks position and velocity when the second burn ended. **Now** shows how the satellite is spaced relative to its neighbors.
 
 ## Meet another satellite
 
 Track the one you want to fly. Open **Rendezvous**, select a target and choose **Safe rendezvous**, then **Build Plan**. Check separation and relative speed together. Passing within a few meters at several kilometers per second makes for a very short visit.
 
 **Settings** lets you trade fuel against time. Try **Save fuel** and **Start sooner** from the same save. **Start Plan** schedules the approach. **Waypoint** lets you choose an offset. **Intercept** aims for contact and can destroy both spacecraft.
+
+<details>
+<summary>Reading a rendezvous plan</summary>
+
+![A two-burn plan with the current distance and predicted pass at right](screenshots/rendezvous.png)
+
+In this example the two paths almost overlap at Earth scale. Read **Now** and **Planned pass** on the right. The pass is a prediction until you start the plan and fly it.
+
+</details>
 
 ## Keep an experiment
 

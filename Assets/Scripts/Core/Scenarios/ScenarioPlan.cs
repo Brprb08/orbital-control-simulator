@@ -21,6 +21,25 @@ public sealed class ScenarioPlan
         public bool moreInBatch;
         public double deliveredMps;
         public float[] marker, vector;
+
+        // Uploads describe future intent. Only an onboard save resumes execution history.
+        internal static Command FromManeuver(ManeuverNode node) => new()
+        {
+            start = node.burnTime, duration = node.duration, type = (int)node.burnType,
+            marker = ScenarioSnapshot.Vec(node.pinnedWorldPosition),
+            vector = node.usesVectorDirection ? ScenarioSnapshot.Vec(node.vectorDirectionWorld) : null,
+            deltaVMps = node.predictedPropulsiveDeltaVMetersPerSecond
+        };
+
+        internal static Command FromOnboard(ManeuverNode node)
+        {
+            var saved = FromManeuver(node);
+            saved.batch = node.batch;
+            saved.leg = node.leg;
+            saved.moreInBatch = node.moreInBatch;
+            saved.deliveredMps = node.deliveredMps;
+            return saved;
+        }
     }
 
     internal static ManeuverNode ManualNode(NBody body,Command b) => new() {
@@ -29,7 +48,7 @@ public sealed class ScenarioPlan
         usesVectorDirection=b.vector!=null, vectorDirectionWorld=b.vector==null ? default : ScenarioSnapshot.Vec(b.vector),
         burnType=(BurnType)b.type, isPinned=true, position=ScenarioSnapshot.Vec(b.marker),
         predictedPropulsiveDeltaVMetersPerSecond=b.deltaVMps,
-        pinnedWorldPosition=ScenarioSnapshot.Vec(b.marker), trajectorySnapshot=new List<Vector3>()
+        pinnedWorldPosition=ScenarioSnapshot.Vec(b.marker)
     };
 
     internal bool Valid(HashSet<string> ids,double now)
@@ -62,19 +81,19 @@ public partial class ManeuverNodeManager
 {
     internal ScenarioPlan CapturePlan()
     {
-        if (bodyRuntimeCoordinator.IsNodeBurnInProgress || thrustController.IsThrusting || thrustController.IsNodeBurnActive)
+        if (bodyRuntimeCoordinator.AnySpacecraftThrusting)
             throw new InvalidOperationException("Finish thrusting before saving.");
         if (!HasRendezvousPlan && CurrentNode?.isFinalized!=true) return null;
-        var nodes=new List<ManeuverNode>();
-        var p=new ScenarioPlan();
+        var p=new ScenarioPlan { body=planBody.ScenarioId,
+            burns=planBody.CaptureOnboard() ?? Array.Empty<ScenarioPlan.Command>() };
         if (HasRendezvousPlan)
         {
-            nodes.AddRange(GetRendezvousSchedule());
-            p.body=rendezvousBody.ScenarioId;
             p.target=rendezvousTarget.ScenarioId;
             p.arrival=RendezvousArrivalTime;
             var r=rendezvousPlan;
-            p.completed=r.CompletedBeforeLoad+r.Burns.Length-nodes.Count;
+            int offset=r.Burns.Length-p.burns.Length;
+            p.completed=r.CompletedBeforeLoad+offset;
+            for(int i=0;i<p.burns.Length;i++) p.burns[i].deltaVMps=r.BurnDeltaVs[offset+i];
             p.mode=(int)r.Goal.Mode;
             p.direction=(int)r.Goal.Direction;
             p.distanceM=r.Goal.DistanceMeters;
@@ -83,25 +102,6 @@ public partial class ManeuverNodeManager
             p.arrivalMps=r.ArrivalSpeedTolerance;
             p.flightM=r.FlightPositionTolerance;
             p.flightMps=r.FlightSpeedTolerance;
-        }
-        else
-        {
-            p.body=CurrentNode.targetBody.ScenarioId;
-            nodes.Add(CurrentNode);
-            nodes.AddRange(manualQueue);
-        }
-        p.burns=new ScenarioPlan.Command[nodes.Count];
-        for (int i=0;i<nodes.Count;i++)
-        {
-            var n=nodes[i];
-            p.burns[i]=new ScenarioPlan.Command {
-                start=n.burnTime, duration=n.duration, type=(int)n.burnType, batch=n.batch,
-                leg=n.leg, moreInBatch=n.moreInBatch, deliveredMps=n.deliveredMps,
-                marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition),
-                vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
-                deltaVMps=HasRendezvousPlan ? rendezvousPlan.BurnDeltaVs[rendezvousPlan.Burns.Length-nodes.Count+i] :
-                    n.predictedPropulsiveDeltaVMetersPerSecond
-            };
         }
         return p;
     }
@@ -115,7 +115,7 @@ public partial class ManeuverNodeManager
             RestoreEncounter(p,body,bodies[p.target]);
             return;
         }
-        foreach (var b in p.burns) body.Onboard.Enqueue(ScenarioPlan.ManualNode(body,b));
+        foreach (var b in p.burns) body.ScheduleCommand(ScenarioPlan.ManualNode(body,b));
         AttachSchedule(body);
     }
 

@@ -15,7 +15,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal int Selected, Now, Coverage;
     internal float Radius, BeamLimit;
     internal CoverageMask Mask;
-    internal GroundUplinks Network;
+    internal Func<int, StationRule> RuleAt;
     internal readonly List<Vector3> Caps = new();
 
     internal void ResetPositions(CoverageMask mask, float radius)
@@ -38,7 +38,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal bool ShowBeam;
     internal readonly List<float> Limits = new();
     internal Vector3 Sun;
-    internal List<Vector3> Sites = new();
+    internal readonly List<Vector3> Sites = new();
 
     // One row per station. Counts, map lines and analysis share one snapshot.
     private sealed class LinkRow
@@ -69,7 +69,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         if (row.Visible.Length < Positions.Count)
             row.Visible = new bool[Mathf.NextPowerOfTwo(Positions.Count)];
         var normal = up.ToDouble3();
-        StationRule? rule=Network?.Rule(index);
+        StationRule? rule=RuleAt?.Invoke(index);
         row.Count = 0;
         for (int j = 0; j < Positions.Count; j++)
         {
@@ -111,7 +111,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal static Vector3 Direction(Vector2 point)
     {
         float lon = point.x * (2 * Mathf.PI / Width), lat = point.y * (Mathf.PI / Height);
-        return new Vector3(-Mathf.Cos(lon) * Mathf.Cos(lat), Mathf.Sin(lat), -Mathf.Sin(lon) * Mathf.Cos(lat));
+        return Wgs84.SurfaceNormalRadians(lon, lat);
     }
 
     internal static string Coordinates(Vector3 p)

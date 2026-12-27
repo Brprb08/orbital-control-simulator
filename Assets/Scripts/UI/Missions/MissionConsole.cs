@@ -111,7 +111,7 @@ public sealed class MissionConsole : MonoBehaviour
     {
         if (ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive)
             Notify("Finish placement with Set Velocity.");
-        else if (ctx.ThrustController.IsThrusting)
+        else if (ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting)
             Notify("Wait for thrust to stop first.");
         else if (ctx.TimeController.IsPlanningHeld)
             Notify("Finish or cancel planning first.");
@@ -207,7 +207,7 @@ public sealed class MissionConsole : MonoBehaviour
         // Freeze the score on this physics tick, before warp can advance another queued burn.
         ctx.BodyRuntimeCoordinator.SimulationAdvanced -= SampleFlight;
         ctx.IsMissionReview = true;
-        ctx.ThrustController.StopAllThrust();
+        ctx.ThrustController.StopManualThrustAndEffects();
         ctx.ManeuverNodeManager.ClearNode();
         ctx.TimeController.SetTimeScale(1);
         ctx.UIRoot.RefreshAllUi();
@@ -342,8 +342,8 @@ public sealed class MissionConsole : MonoBehaviour
         {
             var orbit = nodes.PreviewOrbitParams;
             double earth = ctx.BodyService.CentralBody.radius;
-            if (definition.MeetsGoal((orbit.apogeeRadius - earth) * SimulationUnits.KilometersPerUnit,
-                (orbit.perigeeRadius - earth) * SimulationUnits.KilometersPerUnit, orbit))
+            if (definition.MeetsGoal(OrbitalCalculations.RadialAltitudeKm(orbit.apogeeRadius, earth),
+                OrbitalCalculations.RadialAltitudeKm(orbit.perigeeRadius, earth), orbit))
                 status = "Preview on target";
             else if (flight.Hold != null && orbit.orbitalPeriod > 0 && !flight.Hold.Holding)
                 status = $"Plan {orbit.orbitalPeriod:F1} s";

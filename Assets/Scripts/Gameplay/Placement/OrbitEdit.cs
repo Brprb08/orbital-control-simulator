@@ -94,7 +94,7 @@ internal sealed class OrbitEdit
         foreach (var body in Members)
         {
             if (!body || !body.isActiveAndEnabled || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body)) return false;
-            if (body.isThrusting || ctx.ThrustController.IsNodeBurnActive)
+            if (body.isThrusting || ctx.BodyRuntimeCoordinator.IsTrackedBurnInProgress)
             {
                 error = "Stop thrust or finish the active burn before editing.";
                 return false;
@@ -116,8 +116,7 @@ internal sealed class OrbitEdit
     {
         ctx.Scenarios?.Modified();
         ctx.Maintenance.OrbitEdited();
-        foreach (var b in Members) b.ClearOnboard();
-        if (ClearsPlan) ctx.ManeuverNodeManager.ClearNode();
+        foreach (var b in Members) ctx.ManeuverNodeManager.CancelFor(b);
         NBody focus = Target;
         if (Group == null)
         {

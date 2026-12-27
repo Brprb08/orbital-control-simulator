@@ -71,11 +71,14 @@ public sealed class ManualVelocityLaunchService
         Vector3 center = central != null ? central.transform.position : Vector3.zero;
         float centralRadius = central != null ? central.radius : (float)PhysicsConstants.EarthRadiusUnits;
         float satelliteRadius = SatelliteSizing.ResolvePhysicalRadiusSimUnits(placeholderRadiusMeters);
-        // Keep the entire satellite outside the central body, not just its center.
-        double minimum = System.Math.Max(PlacementSpawnBuilder.PositionBounds.Min, centralRadius + satelliteRadius);
-        if (!PlacementSafety.TryValidatePosition(pendingBody.transform.position - center, minimum,
+        // Manual placement has a separate allowed distance range. Surface contact
+        // uses the same ellipsoid and physical radius as the live simulation.
+        var offset = pendingBody.transform.position - center;
+        if (!PlacementSafety.TryValidatePosition(offset, PlacementSpawnBuilder.PositionBounds.Min,
                 PlacementSpawnBuilder.PositionBounds.Max, out error))
             return ManualVelocityLaunchResult.Failed(error);
+        if (Wgs84.Inside(offset.ToDouble3(), centralRadius, satelliteRadius))
+            return ManualVelocityLaunchResult.Failed("The spacecraft intersects the central body.");
 
         NBody nbody = SatelliteSpawner.InitializeSatellite(
             pendingBody, placeholderMass, placeholderRadiusMeters, velocityToApply,

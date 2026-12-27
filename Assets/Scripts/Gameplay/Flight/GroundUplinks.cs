@@ -4,6 +4,7 @@ using System.Linq;
 using Unity.Mathematics;
 using UnityEngine;
 using Upload=ScenarioData.Upload;
+using Command=ScenarioPlan.Command;
 using Kind=FleetCommand.Kind;
 
 // Ground packets are separate from executable nodes. Only a completed acknowledgement
@@ -40,9 +41,7 @@ internal sealed class GroundUplinks
     }
 
     internal const int MaxPending=4;
-    internal readonly List<Vector3> Stations=new();
-    internal readonly List<int> StationIds=new();
-    internal CoverageMask Mask=new(180,0);
+    internal GroundStations Stations { get; }
 
     internal sealed class Ticket
     {
@@ -63,14 +62,12 @@ internal sealed class GroundUplinks
     private readonly List<Ticket> pending=new();
     private readonly List<Ticket> candidates=new();
     private readonly HashSet<NBody> seen=new();
-    internal readonly Dictionary<int,ScenarioData.Site> Settings=new();
-    internal int Budget;
     private readonly Dictionary<int,int> reserved=new();
-    internal StationRule Rule(int index) => new(Settings.TryGetValue(StationIds[index],out var s) ? s : null,Mask,Now);
-    internal int Channels => Enumerable.Range(0,StationIds.Count).Sum(i=>Rule(i).Online() ? Rule(i).Capacity : 0);
+    internal StationRule Rule(int index) => Stations.Rule(index,Now);
+    internal int Channels => Enumerable.Range(0,Stations.Count).Sum(i=>Rule(i).Online() ? Rule(i).Capacity : 0);
     private bool Reserve(int id)
     {
-        int index=StationIds.IndexOf(id);
+        int index=Stations.IndexOf(id);
         if (index<0) return false;
         reserved.TryGetValue(id,out int n);
         if (n>=Rule(index).Capacity) return false;
@@ -78,7 +75,11 @@ internal sealed class GroundUplinks
         return true;
     }
     private double Now => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
-    internal GroundUplinks(SimContext context) => ctx=context;
+    internal GroundUplinks(SimContext context)
+    {
+        ctx = context;
+        Stations = new GroundStations(ReleaseStation);
+    }
     internal bool Active => ctx.GroundControl && pending.Count>0;
     internal IReadOnlyList<Ticket> Pending => pending;
     internal Ticket First(NBody b)
@@ -106,26 +107,26 @@ internal sealed class GroundUplinks
         }
     }
 
-    internal GroundTrackMap.Link Contact(NBody b,int required=0,bool free=false)
+    internal StationContact Contact(NBody b,int required=0,bool free=false)
     {
         var earth=ctx.BodyService.CentralBody;
         if (!b || !earth || Stations.Count==0) return default;
         var p=(Quaternion.Inverse(earth.transform.rotation)*(b.state.position-earth.state.position).ToVector3()).ToDouble3();
-        GroundTrackMap.Link best=default;
+        StationContact best=default;
         for(int i=0;i<Stations.Count;i++)
         {
-            int id=StationIds[i];
+            int id=Stations.Id(i);
             var rule=Rule(i);
             if ((required!=0 && required!=id) || !rule.Online() ||
                 (free && reserved.TryGetValue(id,out int used) && used>=rule.Capacity)) continue;
-            var up=Stations[i].ToDouble3();
+            var up=Stations.Direction(i).ToDouble3();
             var site=Wgs84.Surface(up,earth.radius);
             if (!rule.Mask.Linked(p,up,site)) continue;
             var line=p-site;
             double range=math.length(line);
             double angle=math.degrees(math.asin(math.clamp(math.dot(line,up)/range,-1,1)));
             if (best.Site==0 || angle>best.Elevation)
-                best=new GroundTrackMap.Link(id,angle,range*SimulationUnits.KilometersPerUnit);
+                best=new StationContact(id,angle,range*SimulationUnits.KilometersPerUnit);
         }
         return best;
     }
@@ -194,12 +195,6 @@ internal sealed class GroundUplinks
         return null;
     }
 
-    private static ScenarioPlan.Command Encode(ManeuverNode n) => new() {
-        start=n.burnTime,duration=n.duration,type=(int)n.burnType,marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition),
-        vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
-        deltaVMps=n.predictedPropulsiveDeltaVMetersPerSecond
-    };
-
     internal bool QueueGuidance(NBody body,NBody target,RendezvousPlanner.Result plan,double epoch,
         double replaces,double deadline=0)
     {
@@ -244,13 +239,13 @@ internal sealed class GroundUplinks
         };
         if (command.Action==Kind.Burn || command.Action==Kind.Cancel)
         {
-            if (prior.Length>0) packet.prior=prior.Select(Encode).ToArray();
+            if (prior.Length>0) packet.prior=prior.Select(Command.FromManeuver).ToArray();
             if (command.Action==Kind.Burn)
             {
                 var node=review.Node;
                 if (node==null || node.usesVectorDirection && !command.IsTransfer || prior.Length+(review.Second==null ? 1 : 2)>4 ||
                     prior.Length>0 && ManeuverBurnMath.GetBurnEndTime(prior.Last())>node.burnTime) return false;
-                packet.burns=review.Second==null ? new[]{Encode(node)} : new[]{Encode(node),Encode(review.Second)};
+                packet.burns=review.Second==null ? new[]{Command.FromManeuver(node)} : new[]{Command.FromManeuver(node),Command.FromManeuver(review.Second)};
                 packet.timing=(int)command.Timing;
                 packet.deadline=node.burnTime;
                 if (command.Flexible)
@@ -339,7 +334,7 @@ internal sealed class GroundUplinks
             }
     }
 
-    internal void ReleaseStation(int id)
+    private void ReleaseStation(int id)
     {
         foreach(var t in pending)
             if (t.Data.station!=0 && (id==0 || id==t.Data.station))
@@ -360,12 +355,12 @@ internal sealed class GroundUplinks
         if (t.Action is Kind.Guidance or Kind.AbortGuidance)
         {
             var target=ctx.BodyService.Bodies.FirstOrDefault(x=>x && x.ScenarioId==p.partner);
-            if (!target || !manager || b.isThrusting || ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress) return false;
-            if (p.replacesArrival!=0 && (!manager.HasRendezvousPlan || !manager.PlanUses(b) ||
+            if (!target || !manager || b.isThrusting || ctx.BodyRuntimeCoordinator.IsTrackedBurnInProgress) return false;
+            if (p.replacesArrival!=0 && (!manager.RendezvousUses(b) ||
                 Math.Abs(manager.RendezvousArrivalTime-p.replacesArrival)>.001)) return false;
             if (t.Action==Kind.AbortGuidance)
             {
-                if (!manager.PlanUses(target)) return false;
+                if (!manager.RendezvousUses(target)) return false;
                 manager.ClearNode();
                 return true;
             }
@@ -439,7 +434,7 @@ internal sealed class GroundUplinks
         cmd.Execute(ctx,review);
         // Only the immediate successor depends directly on this new schedule.
         var later=pending.FirstOrDefault(x=>x!=t && x.Body==t.Body && x.Action==Kind.Burn);
-        if (later!=null) later.Data.prior=ctx.ManeuverNodeManager.OrdersFor(t.Body).Select(Encode).ToArray();
+        if (later!=null) later.Data.prior=ctx.ManeuverNodeManager.OrdersFor(t.Body).Select(Command.FromManeuver).ToArray();
     }
 
     // Per-site capacity and one radio per craft. Keep live reservations, then
@@ -448,14 +443,12 @@ internal sealed class GroundUplinks
     // incrementally during the planning hold so long ground tracks do not block input.
     internal sealed class Coordination
     {
-        private readonly GroundUplinks network;
         private readonly CoastPath[] paths;
         private readonly NBody[] bodies;
         internal readonly Dictionary<NBody,double> Receipts=new();
         private readonly int[] remaining;
         private readonly int[] occupied;
-        private readonly StationRule[] rules;
-        private readonly double3[] normals, surfaces;
+        private readonly GroundStations.Sample[] stations;
         private readonly double mu;
         private double elapsed;
         internal int Missing { get; private set; }
@@ -463,14 +456,11 @@ internal sealed class GroundUplinks
 
         internal Coordination(GroundUplinks network,NBody[] members)
         {
-            this.network=network;
             var earth=network.ctx.BodyService.CentralBody;
             var local=Quaternion.Inverse(earth.transform.rotation);
             mu=PhysicsConstants.GDouble*earth.TotalMassKilograms;
-            normals=network.Stations.Select(n=>n.ToDouble3()).ToArray();
-            surfaces=normals.Select(n=>Wgs84.Surface(n,earth.radius)).ToArray();
-            occupied=new int[normals.Length];
-            rules=Enumerable.Range(0,normals.Length).Select(network.Rule).ToArray();
+            stations=network.Stations.SampleAt(network.Now,earth.radius);
+            occupied=new int[stations.Length];
             var work=network.pending.OrderBy(t=>t.Data.deadline).Select(t=>t.Body).Concat(members).ToArray();
             bodies=work.Distinct().ToArray();
             var targets=new HashSet<NBody>(members);
@@ -499,7 +489,7 @@ internal sealed class GroundUplinks
             if (occupied.Length==0 || Missing==0 || elapsed>=86400) return false;
             Array.Clear(occupied,0,occupied.Length);
             int free=0;
-            for(int j=0;j<rules.Length;j++) free+=rules[j].Capacity;
+            for(int j=0;j<stations.Length;j++) free+=stations[j].Rule.Capacity;
             for(int i=0;i<paths.Length && free>0;i++)
             {
                 if (remaining[i]==0 || !paths[i].At(mu,elapsed,out var a) ||
@@ -510,9 +500,10 @@ internal sealed class GroundUplinks
                 double elevation=-2;
                 for(int j=0;j<occupied.Length;j++)
                 {
-                    if (occupied[j]>=rules[j].Capacity || !rules[j].Available(elapsed,Seconds) || !rules[j].Mask.Linked(a,normals[j],surfaces[j]) ||
-                        !rules[j].Linked(b,normals[j],surfaces[j],elapsed+Seconds)) continue;
-                    double score=math.dot(math.normalize(a-surfaces[j]),normals[j]);
+                    ref readonly var site=ref stations[j];
+                    if (occupied[j]>=site.Rule.Capacity || !site.Rule.Available(elapsed,Seconds) ||
+                        !site.Linked(a,elapsed) || !site.Linked(b,elapsed+Seconds)) continue;
+                    double score=math.dot(math.normalize(a-site.Surface),site.Normal);
                     if (score>elevation) { elevation=score; best=j; }
                 }
                 if (best<0) continue;
@@ -538,12 +529,7 @@ internal sealed class GroundUplinks
         reserved.Clear();
         candidates.Clear();
         double now=Now;
-        double dt=Stations.Count==0 ? limit : Math.Min(limit,1d);
-        foreach(var cfg in Settings.Values)
-        {
-            if (cfg.offlineFrom>now) dt=Math.Min(dt,cfg.offlineFrom-now);
-            if (cfg.offlineUntil>now) dt=Math.Min(dt,cfg.offlineUntil-now);
-        }
+        double dt=Stations.Count==0 ? limit : Stations.LimitForOutages(now,Math.Min(limit,1d));
         foreach(var t in pending)
         {
             var p=t.Data;
@@ -605,7 +591,10 @@ internal sealed class GroundUplinks
         }
     }
 
-    internal void Finish(float seconds)
+    // Manual control needs the updated contact after Earth rotation and delivery,
+    // before applying the same input for the rest of this physics tick.
+    internal event Action BeforeNextSlice;
+    internal void Finish(float seconds, bool moreSlices)
     {
         Expire();
         for(int i=0;i<pending.Count;)
@@ -628,6 +617,7 @@ internal sealed class GroundUplinks
             pending.RemoveAt(i);
             Acknowledge(t);
         }
+        if (moreSlices) BeforeNextSlice?.Invoke();
     }
 
     private void Acknowledge(Ticket t)

@@ -38,7 +38,7 @@ public class RocketThrustAudio : MonoBehaviour
 
     private void SyncBurnState()
     {
-        SetThrustActive(ctx?.ThrustController != null && ctx.ThrustController.IsThrusting);
+        SetThrustActive(ctx?.ThrustController != null && ctx.ThrustController.IsPresentingThrust);
     }
 
     public void SetThrustActive(bool active)

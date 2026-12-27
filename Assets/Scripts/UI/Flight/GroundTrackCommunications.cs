@@ -1,73 +1,18 @@
 using System;
 using TMPro;
-using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
 
-// A circular nadir beam and a uniform station elevation mask on WGS84.
-internal readonly struct CoverageMask
-{
-    internal readonly float Width, Elevation;
-    private readonly double sinBeam, cosBeam, sinElevation, cosElevation;
-
-    internal CoverageMask(float fullWidth, float elevation)
-    {
-        Width=fullWidth;
-        Elevation=elevation;
-        double half = fullWidth * Math.PI / 360;
-        sinBeam = Math.Sin(half);
-        cosBeam = Math.Cos(half);
-        sinElevation = Math.Sin(elevation * Math.PI / 180);
-        cosElevation = Math.Cos(elevation * Math.PI / 180);
-    }
-
-    internal bool Linked(Vector3 p, Vector3 up, float radius) =>
-        Linked(p.ToDouble3(), up.ToDouble3(), radius);
-
-    internal bool Linked(double3 p, double3 up, float radius) =>
-        Linked(p, up, Wgs84.Surface(up, radius));
-
-    internal bool Linked(double3 p, double3 up, double3 site)
-    {
-        var line = p - site;
-        double length = math.length(line);
-        return math.dot(line, up) > sinElevation * length &&
-            math.dot(p, line) > cosBeam * math.length(p) * length;
-    }
-
-    internal bool InBeam(Vector3 p, Vector3 line) =>
-        Vector3.Dot(p, line) > cosBeam * p.magnitude * line.magnitude;
-
-    // Compare satellite dot stationUp with distance * cos(geocentric coverage angle).
-    // A beam wider than the apparent disc stops at the geometric horizon.
-    internal float Beam(float distance, float radius)
-    {
-        double x = distance * sinBeam / radius;
-        if (x >= 1 || distance <= radius) return radius;
-        return (float)(distance * (cosBeam * Math.Sqrt(1 - x * x) + x * sinBeam));
-    }
-
-    internal float Limit(float distance, float radius)
-    {
-        float beam = Beam(distance, radius);
-        if (sinElevation == 0 || distance <= radius) return beam;
-        double adjacent = radius * cosElevation;
-        double elevation = adjacent * cosElevation + sinElevation *
-            Math.Sqrt((double)distance * distance - adjacent * adjacent);
-        return Math.Max(beam, (float)elevation);
-    }
-}
-
 internal sealed partial class GroundTrackMap
 {
-    internal CoverageMask Mask => ctx.Uplinks.Mask;
+    internal CoverageMask Mask => stations.Mask;
 
     // A footprint illustrates the focused site's elevation rule. Other sites
     // still use their own rules for contact, forecasts and uploads.
-    private int FootprintStation => stationIds.Count == 0 ? -1 : Math.Max(0, FocusStation);
+    private int FootprintStation => stations.Count == 0 ? -1 : Math.Max(0, FocusStation);
     internal CoverageMask FootprintMask => FootprintStation < 0 ? Mask : StationRuleAt(FootprintStation).Mask;
     private bool HasLocalMinimum(int index) => index >= 0 &&
-        ctx.Uplinks.Settings.TryGetValue(stationIds[index], out var station) && station.localMask;
+        stations.HasLocalMask(index);
     private enum ConeMode { Off, Single, Constellation }
     private ConeMode cones;
     internal bool ConeEnabled => cones != ConeMode.Off;
@@ -98,8 +43,7 @@ internal sealed partial class GroundTrackMap
         slider.onValueChanged.AddListener(_ =>
         {
             ctx.Scenarios?.Modified();
-            ctx.Uplinks.Mask = new CoverageMask(beam.value, minimum.value);
-            nextCommsRefresh = nextRefresh = 0;
+            stations.SetMask(beam.value, minimum.value);
         });
         return slider;
     }
@@ -244,14 +188,14 @@ internal sealed partial class GroundTrackMap
         if (locked)
         {
             minimumValue.text = $"Minimum elevation    {Cyan}{footprint.Elevation:0.##}°</color>    /    Locked";
-            editMinimum.text = $"Edit in Network    /    {StationName(focus)}";
+            editMinimum.text = $"Edit in Network    /    {stations.Name(focus)}";
         }
         else
         {
-            int inherited = stationIds.Count;
-            for (int i = 0; i < stationIds.Count; i++)
+            int inherited = stations.Count;
+            for (int i = 0; i < stations.Count; i++)
                 if (HasLocalMinimum(i)) inherited--;
-            string scope = inherited == stationIds.Count ? "" : $"    /    {inherited} of {stationIds.Count} stations";
+            string scope = inherited == stations.Count ? "" : $"    /    {inherited} of {stations.Count} stations";
             minimumValue.text = $"Global minimum elevation    {Cyan}{minimum.value:F0}°</color>{scope}";
         }
         float beamLimit = footprint.Beam(distance, radius);

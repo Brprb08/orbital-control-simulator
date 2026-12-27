@@ -110,18 +110,6 @@ public static class KeplerUtils
         double argumentOfPerigee = Deg2Rad(argpDeg);
         double trueAnomaly = Deg2Rad(trueAnomDeg);
 
-        // Handle circular/equatorial degeneracies by absorbing angles consistently
-        if (Math.Abs(e) < 1e-8)
-        {
-            trueAnomaly = Wrap2Pi(argumentOfPerigee + trueAnomaly);
-            argumentOfPerigee = 0.0;
-        }
-        if (Math.Abs(Math.Sin(inclination)) < 1e-8)
-        {
-            argumentOfPerigee = Wrap2Pi(raan + argumentOfPerigee);
-            raan = 0;
-        }
-
         // Semi-latus rectum sets radius and velocity in the orbital plane.
         double p = a * (1 - e * e);
         double cosTrueAnomaly = Math.Cos(trueAnomaly);
@@ -131,7 +119,8 @@ public static class KeplerUtils
         var perifocalPosition = new Vector3d(radiusMagnitude * cosTrueAnomaly, radiusMagnitude * sinTrueAnomaly, 0);
         var perifocalVelocity = new Vector3d(-Math.Sqrt(mu / p) * sinTrueAnomaly, Math.Sqrt(mu / p) * (e + cosTrueAnomaly), 0);
 
-        // Rotate from the orbital plane to ECI: Rz(RAAN) * Rx(inclination) * Rz(perigee argument).
+        // The forward rotation stays defined for circular and equatorial orbits.
+        // Keep RAAN separate because the in-plane rotation reverses at 180 degrees.
         var perifocalToEci = Mul(RotationAboutZ(raan), Mul(RotationAboutX(inclination), RotationAboutZ(argumentOfPerigee)));
         var rEci = Mul(perifocalToEci, perifocalPosition);
         var vEci = Mul(perifocalToEci, perifocalVelocity);

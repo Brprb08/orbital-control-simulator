@@ -143,7 +143,7 @@ internal sealed partial class GroundTrackMap
     internal void FindMember()
     {
         var constellation = GroupOf(ctx.CameraTracker.CurrentBody);
-        if (ctx.ThrustController.IsThrusting) return;
+        if (ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
         PrepareFlightPicker();
         pickerHeader.text = "Find satellite";
         void Add(NBody body)
@@ -151,8 +151,7 @@ internal sealed partial class GroundTrackMap
             if (!body || !body.isActiveAndEnabled || body.isReferenceOrbit || !body.CompareTag("Satellite")) return;
             choices.Add((body.name, () =>
             {
-                if (!body || !body.isActiveAndEnabled || ctx.ThrustController.IsThrusting ||
-                    ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress) return;
+                if (!body || !body.isActiveAndEnabled || ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
                 ctx.CameraController.TrackBodyPreservingCameraMode(body);
                 if (ctx.TutorialController && ctx.TutorialController.inTutorialMode)
                     ctx.TutorialController.hasSwitchedSatellites = true;

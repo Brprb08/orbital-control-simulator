@@ -17,7 +17,7 @@ public partial class ManeuverNodeManager
         else if (HasNode && !addingToSequence)
             ClearNode();
 
-        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsNodeBurnInProgress)
+        if (TrackedBurnInProgress)
         {
             uiController?.ShowBurnInProgressFeedback();
             return;
@@ -57,7 +57,7 @@ public partial class ManeuverNodeManager
         {
             if (!this || requestGeneration != nodeSnapshotGeneration ||
                 trajectoryRenderer == null || trajectoryRenderer.trackedBody != body ||
-                (addingToSequence && (CurrentNode == null || !CurrentNode.isFinalized)))
+                HasRendezvousPlan || LastManualNode() != precedingNode)
                 return;
             if (traj == null || traj.Count < 2)
             {
@@ -93,15 +93,7 @@ public partial class ManeuverNodeManager
                 snapshotDeltaTime = usedDt
             };
 
-            if (precedingNode != null)
-            {
-                node.hasPredictionSeed = true;
-                node.predictionSeedTime = precedingNode.predictedBurnEndTime;
-                node.predictionSeedPosition = precedingNode.predictedPostBurnPosition;
-                node.predictionSeedVelocity = precedingNode.predictedPostBurnVelocity;
-                node.predictionSeedMassKg = precedingNode.predictedPostBurnMassKg;
-                node.predictionSeedFuelKg = precedingNode.predictedPostBurnFuelKg;
-            }
+            if (precedingNode != null) SeedAfter(node, precedingNode);
 
             node.position = TrajectorySampler.PositionAt(node, desiredBurnTime - startTime);
             ActivatePreviewNode(node);
@@ -119,16 +111,16 @@ public partial class ManeuverNodeManager
     {
         if (HasRendezvousPlan || context?.IsMissionReview == true)
             return;
-        if (EditingNode == null)
+        if (draftNode == null)
             return;
 
-        var node = EditingNode;
-        if (node == null || node.marker == null)
+        var node = draftNode;
+        if (node.marker == null)
             return;
 
 
         ResolveNodeBurnTimeIntoFuture(node);
-        if (draftNode == node && node.burnTime < GetLastManualBurnEnd() + 1f)
+        if (AddingDraft && node.burnTime < GetLastManualBurnEnd() + 1f)
             node.burnTime = GetLastManualBurnEnd() + 1f;
         BuildNodeFixedStepSchedule(node);
         if (context?.GroundControl==true)
@@ -140,7 +132,7 @@ public partial class ManeuverNodeManager
                 context.Scenarios?.Notify("Cannot queue burn. Check pending uplinks and allow more than 6 seconds before ignition.");
                 return;
             }
-            if (draftNode==node) RemoveDraftNode();
+            if (AddingDraft) RemoveDraftNode();
             else ClearNode();
             uiController?.SetEditingEnabled(false);
             context.Scenarios?.Notify("Burn queued for upload. Check Fleet Operations > Uplinks.");
@@ -154,14 +146,9 @@ public partial class ManeuverNodeManager
         node.pinnedWorldPosition = node.marker.transform.position;
         node.isPinned = true;
 
-        if (draftNode == node)
-        {
-            if (CurrentNode == null)
-                CurrentNode = node;
-            else
-                manualQueue.Enqueue(node);
-            draftNode = null;
-        }
+        SetPlanBody(node.targetBody);
+        planBody.ScheduleCommand(node);
+        draftNode = null;
 
         thrustController?.StopForwardThrust();
         visualController?.SetupNodeVisuals(node, isPreview: false, manager: this);
@@ -209,16 +196,8 @@ public partial class ManeuverNodeManager
         if (node == null)
             return;
 
-        if (CurrentNode != null && CurrentNode.isFinalized)
-        {
-            RemoveDraftNode();
-            draftNode = node;
-        }
-        else
-        {
-            ClearNode();
-            CurrentNode = node;
-        }
+        RemoveDraftNode();
+        draftNode = node;
 
         visualController?.SetupNodeVisuals(node, isPreview: true, manager: this);
 
@@ -227,16 +206,13 @@ public partial class ManeuverNodeManager
         uiController?.SetEditingEnabled(true);
         uiController?.SetupNodeSlider(node);
         RefreshSetupNodeButtonState();
-        uiController?.ShowPreviewManeuverFeedback(draftNode != null);
+        uiController?.ShowPreviewManeuverFeedback(AddingDraft);
     }
 
     private double GetLastManualBurnEnd()
     {
-        double end = CurrentNode != null && CurrentNode.isFinalized
-            ? ManeuverBurnMath.GetBurnEndTime(CurrentNode) : 0f;
-        foreach (var node in manualQueue)
-            end = System.Math.Max(end, ManeuverBurnMath.GetBurnEndTime(node));
-        return end;
+        var last = LastManualNode();
+        return last == null ? 0 : ManeuverBurnMath.GetBurnEndTime(last);
     }
 
     private void RemoveDraftNode()
@@ -286,7 +262,7 @@ public partial class ManeuverNodeManager
         if (node.isFinalized || traj == null || traj.Count < 2 || dt <= 0 || !double.IsFinite(seconds))
             return;
 
-        double earliest = node == draftNode ? GetLastManualBurnEnd() + 1 - node.snapshotStartTime : 0;
+        double earliest = AddingDraft ? GetLastManualBurnEnd() + 1 - node.snapshotStartTime : 0;
         seconds = System.Math.Min((traj.Count - 1) * dt, System.Math.Max(earliest, seconds));
         if (allowNodeSlider)
             uiController?.SetNodeSliderValueWithoutNotify((float)(seconds / dt));

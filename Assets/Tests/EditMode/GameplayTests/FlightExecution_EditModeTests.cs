@@ -42,14 +42,12 @@ public partial class FlightExecution_EditModeTests
 
     private void Queue(int count, double epoch = 0)
     {
-        var queue = (Queue<ManeuverNode>)typeof(ManeuverNodeManager)
-            .GetField("manualQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nodes);
         for (int i = 0; i < count; i++)
         {
             var node = new ManeuverNode { targetBody = body, isFinalized = true, burnType = BurnType.Prograde,
                 burnTime = epoch + .1 + i * 1.2, duration = .2 };
-            if (i == 0) typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
-            else queue.Enqueue(node);
+            body.ScheduleCommand(node);
+            if (i == 0) nodes.AttachSchedule(body);
         }
     }
 
@@ -211,7 +209,8 @@ public partial class FlightExecution_EditModeTests
             burnTime = wasteFuelAtApogee || !mission.Finite ? 1 : initial.timeToPerigee + offset - duration / 2,
             duration = wasteFuelAtApogee ? 12 : duration
         };
-        typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
+        body.ScheduleCommand(node);
+        nodes.AttachSchedule(body);
         Assert.That(node.burnTime, Is.InRange(0d, 3100d));
         for (double t = 0; t < node.burnTime + node.duration + 2; t += tick) step(tick);
         var final = OrbitalCalculations.TryParams(body, rig.BodyService);
@@ -293,9 +292,6 @@ public partial class FlightExecution_EditModeTests
         double Axis(double period) => Math.Pow(mu * Math.Pow(period / (2 * Math.PI), 2), 1d / 3);
         double mass = body.TotalMassKilograms;
         double end = 0;
-        var queue = (Queue<ManeuverNode>)typeof(ManeuverNodeManager)
-            .GetField("manualQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nodes);
-
         void Burn(double center, double change, bool plane = false)
         {
             double dv = Math.Abs(change) * SimulationUnits.MetersPerUnit;
@@ -314,8 +310,8 @@ public partial class FlightExecution_EditModeTests
             typeof(ManeuverNodeManager).GetMethod("BuildNodeFixedStepSchedule", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(nodes, new object[] { node });
             Assert.Greater(node.burnTime, end);
-            if (end == 0) typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(nodes, node);
-            else queue.Enqueue(node);
+            body.ScheduleCommand(node);
+            if (end == 0) nodes.AttachSchedule(body);
             end = center + duration / 2;
         }
 

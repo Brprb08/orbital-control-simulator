@@ -48,6 +48,7 @@ public sealed class TrajectoryCentralBodyCache
         Vector3 center = centralBodyTransform.position;
         float radius = centralBodyRadiusWorld;
         float radiusSquared = radius * radius;
+        float scaleY = (float)Wgs84.ContactScaleY(radius);
 
         for (int i = 1; i < points.Length; i++)
         {
@@ -56,8 +57,8 @@ public sealed class TrajectoryCentralBodyCache
             Vector3 delta = b - a;
 
             Vector3 offset = a - center;
-            offset.y /= (float)Wgs84.AxisRatio;
-            delta.y /= (float)Wgs84.AxisRatio;
+            offset.y *= scaleY;
+            delta.y *= scaleY;
             float A = Vector3.Dot(delta, delta);
             if (A == 0f) continue;
             float B = 2f * Vector3.Dot(offset, delta);

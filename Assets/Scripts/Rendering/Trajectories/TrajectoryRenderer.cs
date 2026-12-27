@@ -46,7 +46,6 @@ public class TrajectoryRenderer : MonoBehaviour
     [SerializeField] private TrajectoryDragRefreshPolicy dragRefreshPolicy = new();
 
     [Header("Refs")]
-    public ThrustController thrustController;
     public CameraMovement cameraMovement;
     public BodyRuntimeCoordinator bodyRuntimeCoordinator;
     public BodyService bodyService;
@@ -135,7 +134,6 @@ public class TrajectoryRenderer : MonoBehaviour
         bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         cameraController = ctx.CameraController;
         cameraMovement = ctx.CameraMovement;
-        thrustController = ctx.ThrustController;
         ui = ctx.UIRoot != null ? ctx.UIRoot.TrajectoryUI : null;
         bodyService = ctx.BodyService;
 
@@ -194,7 +192,6 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         if (!bodyRuntimeCoordinator) Debug.LogError("[TrajectoryRenderer] Missing BodyRuntimeCoordinator");
         if (!cameraMovement) Debug.LogError("[TrajectoryRenderer] Missing CameraMovement");
-        if (!thrustController) Debug.LogError("[TrajectoryRenderer] Missing ThrustController");
         if (ui == null) Debug.LogError("[TrajectoryRenderer] Missing TrajectoryUI");
         if (!cameraController) Debug.LogError("[TrajectoryRenderer] Missing CameraController");
     }
@@ -712,10 +709,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void UpdateThrustState()
     {
-        if (!thrustController)
-            return;
-
-        bool nowThrusting = thrustController.IsThrusting;
+        bool nowThrusting = trackedBody != null && trackedBody.isThrusting;
 
         if (nowThrusting && !savedOriginalOrbit)
         {
@@ -966,7 +960,7 @@ public class TrajectoryRenderer : MonoBehaviour
         // Respect the same extra attractors as the numerical prediction.
         foreach (var other in bodyService.Bodies)
             if (other != null && other != body && other != central &&
-                (other.isCentralBody || other.name == "Moon")) return false;
+                BodyService.IsPredictionSource(other)) return false;
 
         double radius = Math.Max(central.radius, centralBodyCache?.RadiusWorld ?? 0f);
         if (body.EffectiveDrag > 0)
@@ -1225,8 +1219,9 @@ public class TrajectoryRenderer : MonoBehaviour
 
         if (ui != null)
         {
-            float apogeeKm = (high - (float)PhysicsConstants.EarthRadiusUnits) * SimulationUnits.KilometersPerUnit;
-            float perigeeKm = (low - (float)PhysicsConstants.EarthRadiusUnits) * SimulationUnits.KilometersPerUnit;
+            float radius = bodyService?.CentralBody?.radius ?? (float)PhysicsConstants.EarthRadiusUnits;
+            float apogeeKm = (float)OrbitalCalculations.RadialAltitudeKm(high, radius);
+            float perigeeKm = (float)OrbitalCalculations.RadialAltitudeKm(low, radius);
 
             ui?.UpdateOrbitUI(
                 apogeeKm,

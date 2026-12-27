@@ -44,7 +44,6 @@ public partial class NBody : MonoBehaviour
     [Header("References - Scripts")]
     private TrajectoryComputeController _tcc;
     private BodyRuntimeCoordinator _bodyRuntimeCoordinator;
-    public ThrustController thrustController;
     private LineVisibilityController _lineVisibilityController;
     private BodyService _bodyService;
     private AttitudeController _attitudeController;
@@ -93,8 +92,20 @@ public partial class NBody : MonoBehaviour
         return true;
     }
 
-    [Header("Thrust State")]
-    public bool isThrusting = false;
+    // The solver and manual throttle own firing state. Presentation only observes it.
+    private bool firing;
+    internal event Action<NBody> ThrustChanged;
+    public bool isThrusting
+    {
+        get => firing;
+        internal set
+        {
+            if (firing == value) return;
+            firing = value;
+            ThrustChanged?.Invoke(this);
+        }
+    }
+    internal bool IsExecutingScheduledBurn => firing && NextCommand != null;
 
     // Serialized per-body data; changes go through the validated API below.
     // Unlimited mode keeps mass constant. Finite mode consumes fuel in the shared native integrator.
@@ -133,19 +144,7 @@ public partial class NBody : MonoBehaviour
     internal double J2Scale => _ctx?.J2Scale ?? 0;
     internal float EffectiveDrag => _ctx?.DisableDrag == true && !_ctx.IsMission ? 0 : dragCoefficient;
     internal bool MissionEngineLocked => _ctx?.IsMission == true;
-    public bool CanEditFlightConfiguration
-    {
-        get
-        {
-            var node = _ctx?.ManeuverNodeManager != null ? _ctx.ManeuverNodeManager.CurrentNode : null;
-            if (isThrusting || Onboard.Count!=0)
-                return false;
-            if (thrustController != null && thrustController.IsThrusting &&
-                _ctx?.CameraTracker?.CurrentBody == this)
-                return false;
-            return !(node != null && node.isFinalized && node.targetBody == this);
-        }
-    }
+    public bool CanEditFlightConfiguration => !isThrusting && Onboard.Count == 0;
 
     public bool TrySetMassKilograms(double kilograms)
         => TrySetMassesKilograms(kilograms, fuelMassKg);
@@ -245,12 +244,12 @@ public partial class NBody : MonoBehaviour
         _bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         _lineVisibilityController = ctx.LineVisibilityController;
         _tcc = ctx.TrajectoryComputeController;
-        thrustController = ctx.ThrustController;
         _bodyService = ctx.BodyService;
 
         // Migrate the old scene-wide settings once; later edits belong to this body.
         if (!propulsionInitialized && !isCentralBody)
         {
+            var thrustController = ctx.ThrustController;
             float defaultThrust = thrustController != null ? thrustController.LegacyDefaultThrustNewtons : 10000f;
             float defaultScale = ctx.ManeuverNodeManager != null
                 ? ctx.ManeuverNodeManager.LegacyDefaultThrustScale
@@ -300,7 +299,9 @@ public partial class NBody : MonoBehaviour
         SyncAfterBatch(state.position);
     }
 
-    public void SyncAfterBatch(double3 previousPosition)
+    public void SyncAfterBatch(double3 previousPosition) => SyncAfterBatch(previousPosition, clearForce: true);
+
+    internal void SyncAfterBatch(double3 previousPosition, bool clearForce)
     {
         _previousPhysicsPosition = previousPosition;
         _currentPhysicsPosition = state.position;
@@ -309,7 +310,7 @@ public partial class NBody : MonoBehaviour
         transform.position = state.position.ToVector3();
         velocity = state.velocity.ToVector3();
 
-        state.force = Vector3.zero;
+        if (clearForce) state.force = Vector3.zero;
     }
 
     private void LateUpdate()
@@ -372,14 +373,11 @@ public partial class NBody : MonoBehaviour
         return position.ToVector3();
     }
 
-    public void ForceStopBurnEffects()
+    internal void StopThrust()
     {
-        thrustController?.StopThrustForBody(this);
-
-        if (_attitudeController != null)
-            _attitudeController.lockNormalParity = false;
-
         isThrusting = false;
+        if (_attitudeController == null) TryGetComponent(out _attitudeController);
+        if (_attitudeController != null) _attitudeController.lockNormalParity = false;
     }
 
     /// <summary>

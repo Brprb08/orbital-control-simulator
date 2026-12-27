@@ -197,7 +197,7 @@ public class BodyDropdownManager : MonoBehaviour
     public void HandleDropdownValueChanged(int index)
     {
         if (bodyDropdown == null) return;
-        if (ctx != null && ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive)
+        if (ctx?.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true)
         {
             UpdateDropdownSelection();
             return;

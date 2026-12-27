@@ -94,7 +94,7 @@ internal sealed partial class GroundTrackMap
         private void OpenOperation()
         {
             if (current==null || !map.ctx.Uplinks.Journal.Records.Contains(current) ||
-                map.ctx.TimeController.IsPlanningHeld || map.ctx.ThrustController.IsThrusting) return;
+                map.ctx.TimeController.IsPlanningHeld || map.ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
             card.gameObject.SetActive(false);
             map.OpenFleet();
             map.operations.OpenTransfer(current,progress.FirstIssue);

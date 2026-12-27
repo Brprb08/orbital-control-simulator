@@ -4,15 +4,15 @@ using Unity.Mathematics;
 
 public partial class ManeuverNodeManager
 {
-    private readonly Queue<ManeuverNode> rendezvousQueue = new();
     public bool HasRendezvousPlan { get; private set; }
     private RendezvousPlanner.Result rendezvousPlan;
     private double rendezvousEpoch;
     private NBody rendezvousBody;
     private NBody rendezvousTarget;
 
-    internal bool PlanUses(NBody body) => body && (body.Onboard.Count>0 || EditingNode?.targetBody == body ||
-        CurrentNode?.targetBody == body || (HasRendezvousPlan && (rendezvousBody == body || rendezvousTarget == body)));
+    internal bool RendezvousUses(NBody body) => HasRendezvousPlan && (rendezvousBody == body || rendezvousTarget == body);
+    internal bool PlanUses(NBody body) => body && (body.NextCommand != null || draftNode?.targetBody == body ||
+        RendezvousUses(body));
     public enum RendezvousOutcome { Succeeded, Failed, Canceled }
     public event System.Action<RendezvousOutcome, string> RendezvousEnded;
 
@@ -101,26 +101,24 @@ public partial class ManeuverNodeManager
     internal double RendezvousArrivalTime => HasRendezvousPlan
         ? rendezvousEpoch + rendezvousPlan.ArrivalSeconds
         : double.PositiveInfinity;
-    public int RendezvousBurnsRemaining => HasRendezvousPlan ? rendezvousQueue.Count + (HasNode ? 1 : 0) : 0;
+    public int RendezvousBurnsRemaining => HasRendezvousPlan ? planBody.Onboard.Count : 0;
 
     public ManeuverNode[] GetRendezvousSchedule()
     {
         if (!HasRendezvousPlan || CurrentNode == null)
             return System.Array.Empty<ManeuverNode>();
-        var nodes = new List<ManeuverNode> { CurrentNode };
-        nodes.AddRange(rendezvousQueue);
-        return nodes.ToArray();
+        return planBody.Onboard.ToArray();
     }
 
     public bool TryScheduleRendezvousPlan(NBody body, NBody target, RendezvousPlanner.Result plan, double epoch)
     {
         bool replacingPlan = HasRendezvousPlan && bodyRuntimeCoordinator != null &&
-            !bodyRuntimeCoordinator.IsNodeBurnInProgress;
+            !TrackedBurnInProgress;
         if ((HasNode && !replacingPlan) || body == null || bodyRuntimeCoordinator == null ||
             trajectoryRenderer == null || trajectoryRenderer.trackedBody != body)
             return false;
         if (target == null || target == body || plan == null || !plan.Success ||
-            body.Onboard.Count!=0 || target.Onboard.Count!=0)
+            (body.Onboard.Count!=0 && !(replacingPlan && body==rendezvousBody)) || target.Onboard.Count!=0)
             return false;
 
         int minimumBurnCount = plan.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept ? 1 : 2;
@@ -154,8 +152,7 @@ public partial class ManeuverNodeManager
                 usesVectorDirection = burn.UsesVectorDirection,
                 vectorDirectionWorld = burn.VectorDirectionWorld.ToVector3(),
                 pinnedWorldPosition = sample.A.ToVector3(),
-                isPinned = true,
-                trajectorySnapshot = new List<Vector3>()
+                isPinned = true
             });
         }
         // Keep the old queue intact until the replacement has been completely
@@ -172,17 +169,14 @@ public partial class ManeuverNodeManager
         rendezvousTarget = target;
         rendezvousBody.FlightConfigurationChanged += OnRendezvousConfigurationChanged;
         rendezvousTarget.FlightConfigurationChanged += OnRendezvousConfigurationChanged;
-        foreach (var node in nodes)
-            rendezvousQueue.Enqueue(node);
+        SetPlanBody(body);
+        foreach (var node in nodes) body.ScheduleCommand(node);
         AdvanceRendezvousPlan();
         return true;
     }
 
     private void AdvanceRendezvousPlan()
     {
-        if (CurrentNode != null)
-            visualController?.DestroyVisual(CurrentNode);
-        CurrentNode = rendezvousQueue.Count > 0 ? rendezvousQueue.Dequeue() : null;
         if (CurrentNode == null)
         {
             // The live orbit now covers the final coast. Keep arrival validation active.

@@ -12,7 +12,10 @@ public class BodyService : MonoBehaviour, IBodyService
     private int sourceFrame = -1;
     internal int MembershipVersion { get; private set; }
 
-    // A bulk spawn runs Start for the entire fleet in one frame. Scan names once,
+    // Prediction and the Kepler display must agree about additional attractors.
+    internal static bool IsPredictionSource(NBody body) => body.isCentralBody || body.CompareTag("Planet");
+
+    // A bulk spawn runs Start for the entire fleet in one frame. Scan once,
     // preserving the existing per-body snapshot and central-body ordering.
     internal List<NBody> PredictionSourcesFor(NBody owner)
     {
@@ -21,9 +24,9 @@ public class BodyService : MonoBehaviour, IBodyService
             predictionSources.Clear();
             foreach (var body in _bodies)
             {
-                if (!body) continue;
+                if (!body || !IsPredictionSource(body)) continue;
                 if (body.isCentralBody) predictionSources.Insert(0, body);
-                else if (body.name == "Moon") predictionSources.Add(body);
+                else predictionSources.Add(body);
             }
             sourceFrame = Time.frameCount;
         }
@@ -122,8 +125,10 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body) return;
         if (!_bodies.Remove(body)) return;
+        if (body.isThrusting) body.StopThrust();
         ctx?.Uplinks.RemoveBody(body);
-        body.ClearOnboard();
+        if (ctx?.ManeuverNodeManager != null) ctx.ManeuverNodeManager.CancelFor(body);
+        else body.ClearOnboard();
         registered.Remove(body);
         MembershipVersion++;
         sourceFrame = -1;

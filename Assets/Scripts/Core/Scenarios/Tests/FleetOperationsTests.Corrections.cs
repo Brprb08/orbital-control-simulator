@@ -105,8 +105,7 @@ public sealed partial class FleetOperationsTests
         ctx.RequireUplink = true;
         ctx.BodyRuntimeCoordinator.AdvanceSimulation(300);
         StringAssert.Contains("upload", PreviewCorrections().Results.Single().Blocked);
-        AddSite();
-        ctx.Uplinks.Stations[0] = math.normalize(craft[23].state.position).ToVector3();
+        AddSite(math.normalize(craft[23].state.position).ToVector3());
         var row = PreviewCorrections().Results.Single();
         Assert.True(row.Ready, row.Blocked);
         Assert.True(row.Review.Estimated);
@@ -121,7 +120,7 @@ public sealed partial class FleetOperationsTests
         SetupCorrections();
         ctx.BodyRuntimeCoordinator.AdvanceSimulation(300);
         map.OpenFleet();
-        var before = map.CaptureSettings(0).fleet.body;
+        var before = CaptureSettings().fleet.body;
         Click("More tools");
         Click("Station keeping");
         Click("Exclude satellite on assignment");
@@ -145,7 +144,7 @@ public sealed partial class FleetOperationsTests
         Click("Close");
         Assert.False(ctx.TimeController.IsPlanningHeld);
         Assert.IsEmpty(ctx.Uplinks.Journal.Records);
-        Assert.AreEqual(before, map.CaptureSettings(0).fleet.body);
+        Assert.AreEqual(before, CaptureSettings().fleet.body);
     }
 
     private static FormationCorrections.Comparison ComparePlane(FormationCorrections plan)

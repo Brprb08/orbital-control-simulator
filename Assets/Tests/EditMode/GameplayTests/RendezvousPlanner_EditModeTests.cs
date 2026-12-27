@@ -135,18 +135,19 @@ public class RendezvousPlanner_EditModeTests
             var manager = owner.AddComponent<ManeuverNodeManager>();
             var first = new ManeuverNode { burnTime = 10, duration = 2, isFinalized = true };
             var second = new ManeuverNode { burnTime = 20, duration = 3, isFinalized = true };
-            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, first);
+            var body = owner.AddComponent<NBody>();
+            first.targetBody = second.targetBody = body;
+            body.ScheduleCommand(first);
+            body.ScheduleCommand(second);
+            manager.AttachSchedule(body);
             typeof(ManeuverNodeManager).GetProperty("HasRendezvousPlan").SetValue(manager, true);
             typeof(ManeuverNodeManager).GetField("rendezvousPlan", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(manager, new RendezvousPlanner.Result { ArrivalSeconds = 40 });
-            var queue = (Queue<ManeuverNode>)typeof(ManeuverNodeManager)
-                .GetField("rendezvousQueue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
-            queue.Enqueue(second);
 
-            manager.CompleteNode(first);
+            body.CompleteCommand(first);
             Assert.AreSame(second, manager.CurrentNode);
             Assert.AreEqual(1, manager.GetRendezvousSchedule().Length);
-            manager.CompleteNode(second);
+            body.CompleteCommand(second);
             Assert.IsNull(manager.CurrentNode);
             Assert.IsTrue(manager.HasRendezvousPlan, "Arrival must still be verified after the final burn.");
             Assert.IsEmpty(manager.GetRendezvousSchedule());

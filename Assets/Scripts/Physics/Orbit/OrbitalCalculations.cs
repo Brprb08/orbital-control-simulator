@@ -9,6 +9,12 @@ using Unity.Mathematics;
 /// </summary>
 public static class OrbitalCalculations
 {
+    // Apsides and mission targets use a fixed equatorial datum. Local surface
+    // height varies with latitude and is evaluated separately by Wgs84.Height.
+    public static double RadialAltitudeKm(double orbitalRadius, double equatorialRadius,
+        double kilometersPerUnit = SimulationUnits.KilometersPerUnit) =>
+        (orbitalRadius - equatorialRadius) * kilometersPerUnit;
+
     private const double MinimumRadiusUnits = 1.0;
     private const double MinimumSpeedUnits = 1e-12;
     private const double MinimumAngularMomentum = 1e-12;

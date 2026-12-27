@@ -41,12 +41,17 @@ internal static class ScenarioSnapshot
         ctx.ConstellationRegistry.Monitor?.Refresh();
     }
 
+    // Version 2 stores the displayed plan separately. Emit each queue exactly once.
+    internal static ScenarioPlan.Command[] CaptureOrders(NBody body, ScenarioPlan plan) =>
+        plan != null && body.ScenarioId == plan.body ? null : body.CaptureOnboard();
+
     internal static ScenarioData Capture(SimContext ctx, string name, string created)
     {
         var clock = ctx.BodyRuntimeCoordinator;
         var cam = ctx.CameraMovement;
         var earth = ctx.BodyService.CentralBody;
         var now = DateTime.UtcNow.ToString("O");
+        var plan = ctx.ManeuverNodeManager.CapturePlan();
         var craft = new List<ScenarioData.Craft>(ctx.BodyService.SatelliteCount);
         foreach (var b in ctx.BodyService.Bodies)
         {
@@ -60,7 +65,7 @@ internal static class ScenarioSnapshot
                 id=b.ScenarioId, name=b.name,
                 positionM=SI(b.state.position-earth.state.position), velocityMps=SI(b.state.velocity-earth.state.velocity),
                 radiusM=b.radius*(float)Unit, dryKg=b.DryMassKilograms, fuelKg=b.FuelMassKilograms,
-                fuelReferenceKg=b.FuelReferenceKg, orders=b.CaptureOnboard(), history=b.CommandHistory.ToArray(),
+                fuelReferenceKg=b.FuelReferenceKg, orders=CaptureOrders(b,plan), history=b.CommandHistory.ToArray(),
                 throttle=b.ThrustScale, thrustN=b.EngineThrustNewtons, ispS=b.SpecificImpulseSeconds,
                 unlimited=b.UnlimitedPropellant, deltaVMps=b.DeliveredDeltaVMetersPerSecond,
                 density=b.atmosphericDensity0, dragAreaM2=b.ConfiguredArea, dragCoefficient=b.dragCoefficient,
@@ -78,18 +83,20 @@ internal static class ScenarioSnapshot
             if (!g.Planes.Any(p => p.Members.Count > 0)) continue;
             layouts.Add(ScenarioData.Layout.FromDefinition(g.Id, g.Definition));
         }
+        var communications = CommunicationsSnapshot.Capture(ctx);
+        ctx.UIRoot.CaptureCommunicationsView(communications);
         var tracked = ctx.CameraTracker.CurrentBody;
         return new ScenarioData
         {
             enableJ2=ctx.EnableJ2, disableDrag=ctx.DisableDrag,
             utcTicks=ctx.Sky?.Utc.Ticks ?? 0, sidereal=ctx.Sky?.Sidereal == true, dynamicSun=ctx.Sky?.DynamicSun == true,
-            saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=ctx.ManeuverNodeManager.CapturePlan(), name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
+            saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=plan, name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
             simulationSeconds=clock.SimulationTimeSeconds, step=clock.simulationStep, earthRotation=Rot(earth.transform.rotation),
             paused=ctx.TimeController.Paused, warp=ctx.TimeController.RequestedScale,
             cameraMode=(int)ctx.CameraTracker.Mode, selectedId=tracked && !tracked.isCentralBody ? tracked.ScenarioId : null,
             distance=cam.distance, pivotRotation=Rot(cam.cameraPivotTransform.rotation),
             cameraRotation=Rot(cam.cameraTransform.rotation), cameraPosition=Vec(cam.cameraTransform.position),
-            satellites=craft.ToArray(), constellations=layouts.ToArray(), communications=ctx.UIRoot.CaptureCommunications()
+            satellites=craft.ToArray(), constellations=layouts.ToArray(), communications=communications
         };
     }
 
@@ -150,7 +157,8 @@ internal static class ScenarioSnapshot
         }
         finally { spawner.EndBulkSpawn(); }
         ctx.BodyDropdownManager.RebuildOptionsAndSelection();
-        ctx.UIRoot.LoadCommunications(data.communications,byId);
+        CommunicationsSnapshot.Restore(ctx, data.communications, byId);
+        ctx.UIRoot.RestoreCommunicationsView(data.communications, byId);
         var cam=ctx.CameraMovement;
         if (data.cameraMode == (int)CameraMode.Free || byId.Count == 0)
         {
@@ -171,68 +179,5 @@ internal static class ScenarioSnapshot
         if (data.plan != null) ctx.ManeuverNodeManager.RestorePlan(data.plan,byId);
         RestoreSpacing(data,ctx,byId);
         ctx.UIRoot.RestoreWorkspace(data.workspace);
-    }
-}
-
-internal sealed partial class GroundTrackMap
-{
-    internal ScenarioData.Communications CaptureSettings(int globe)
-    {
-        var stations = new ScenarioData.Site[plot.Sites.Count];
-        for (int i=0;i<stations.Length;i++)
-            stations[i] = StationAt(i);
-        return new ScenarioData.Communications
-        {
-            stationBudget=ctx.Uplinks.Budget, requireUplink=ctx.RequireUplink, fleet=operations?.Capture() ?? savedFleet,
-            operations=ctx.Uplinks.Journal.Capture(),
-            maintenance=ctx.Maintenance.Capture(),
-            outbox=ctx.Uplinks.Capture(), lastBatch=ctx.Uplinks.LastBatch, batchSize=ctx.Uplinks.BatchSize,
-            batchDelivered=ctx.Uplinks.Delivered, batchCompleted=ctx.Uplinks.Completed,
-            beamDeg=beam.value, elevationDeg=minimum.value, cones=(int)cones, globe=globe,
-            links=linkMode, layer=coverage, beamOutline=plot.ShowBeam, stations=stations,
-            selectedId=selected ? selected.ScenarioId : null, scope=(int)scope,
-            focus=plot.ActiveSite < 0 ? -1 : stationIds[plot.ActiveSite], nextId=nextId
-        };
-    }
-
-    internal void LoadSettings(ScenarioData.Communications data, Dictionary<string,NBody> byId)
-    {
-        CloseNetwork();
-        ctx.RequireUplink=data.requireUplink;
-        ctx.Uplinks.Settings.Clear();
-        ctx.Uplinks.Budget=data.stationBudget;
-        foreach(var label in stationLabels) if (label) RemoveLabel(label);
-        stationLabels.Clear();
-        counts.Clear();
-        stationIds.Clear();
-        plot.Sites.Clear();
-        plot.ActiveSite=-1;
-        savedFleet=data.fleet;
-        operations?.Restore(savedFleet);
-        beam.value=data.beamDeg;
-        minimum.value=data.elevationDeg;
-        cones=(ConeMode)data.cones;
-        linkMode=data.links;
-        coverage=data.layer;
-        plot.ShowBeam=data.beamOutline;
-        if (data.selectedId != null && byId.TryGetValue(data.selectedId,out selected))
-        {
-            scope=(Scope)data.scope;
-            group=GroupOf(selected);
-            if (scope == Scope.Constellation && group == null) scope=Scope.All;
-        }
-        foreach (var site in data.stations)
-        {
-            nextId=site.id;
-            AddStation(site.Copy());
-        }
-        nextId=data.nextId;
-        plot.ActiveSite=stationIds.IndexOf(data.focus);
-        ctx.Uplinks.Restore(data.outbox,byId);
-        ctx.Uplinks.Journal.Restore(data.operations);
-        ctx.Maintenance.Restore(data.maintenance,byId);
-        ctx.Uplinks.StartBatch(data.lastBatch,Guid.TryParseExact(data.lastBatch,"N",out _) ? Math.Max(0,data.batchSize) : 0);
-        ctx.Uplinks.Delivered=Math.Clamp(data.batchDelivered,0,ctx.Uplinks.BatchSize);
-        ctx.Uplinks.Completed=Math.Clamp(data.batchCompleted,0,ctx.Uplinks.Delivered);
     }
 }

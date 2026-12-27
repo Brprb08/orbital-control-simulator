@@ -9,6 +9,10 @@ public static class Wgs84
     private const double E2 = Flattening * (2 - Flattening);
     private const double A = PhysicsConstants.EarthRadiusUnits;
 
+    // Ground station and map coordinates use the same Earth-fixed axes.
+    internal static Vector3 SurfaceNormalRadians(float lon, float lat) =>
+        new(-Mathf.Cos(lon) * Mathf.Cos(lat), Mathf.Sin(lat), -Mathf.Sin(lon) * Mathf.Cos(lat));
+
     public static double3 Normal(double3 p, double a = A)
     {
         double horizontalSq = p.x * p.x + p.z * p.z;
@@ -46,11 +50,16 @@ public static class Wgs84
     public static Vector3 Site(Vector3 up, double a) =>
         (Vector3)(float3)Surface((double3)(float3)up, a);
 
+    // A spherical spacecraft adds its physical radius to both axes. Transform
+    // points and swept paths with the same scale before testing for contact.
+    internal static double ContactScaleY(double a, double padding = 0) =>
+        padding == 0 ? 1 / AxisRatio : (a + padding) / (a * AxisRatio + padding);
+
     public static bool Inside(double3 p, double a = A, double padding = 0)
     {
         double radius = a + padding;
         if (math.lengthsq(p) > radius * radius || radius <= 0) return false;
-        p.y *= radius / (a * AxisRatio + padding);
+        p.y *= ContactScaleY(a, padding);
         return math.lengthsq(p) <= radius * radius;
     }
 }

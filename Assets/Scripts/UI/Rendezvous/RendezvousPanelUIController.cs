@@ -472,7 +472,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     {
         bool available = open && gameplayVisible && controlled != null && target != null && runtime != null;
         if (available) ObserveEncounterPlan();
-        bool burning = available && (controlled.isThrusting || target.isThrusting || runtime.IsNodeBurnInProgress);
+        bool burning = available && (controlled.isThrusting || target.isThrusting || runtime.IsTrackedBurnInProgress);
         if (burning)
         {
             InvalidateEncounter();

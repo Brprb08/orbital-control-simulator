@@ -14,8 +14,7 @@ using Site=ScenarioData.Site;
 
 internal sealed partial class GroundTrackMap
 {
-    private bool BudgetFull => ctx.Uplinks.Budget>0 && stationIds.Count>=ctx.Uplinks.Budget;
-    private StationRule[] StationRules() => Enumerable.Range(0,stationIds.Count).Select(StationRuleAt).ToArray();
+    private StationRule[] StationRules() => Enumerable.Range(0,stations.Count).Select(StationRuleAt).ToArray();
 
     private static void RemoveLabel(TMP_Text label)
     {
@@ -23,29 +22,30 @@ internal sealed partial class GroundTrackMap
         else Object.DestroyImmediate(label.gameObject);
     }
 
-    private Site StationAt(int index)
+    private void RefreshStations()
     {
-        int id=stationIds[index];
-        var s=ctx.Uplinks.Settings.TryGetValue(id,out var cfg) ? cfg.Copy() : new Site {id=id};
-        s.normal=ScenarioSnapshot.Vec(plot.Sites[index]);
-        return s;
-    }
-
-    private string StationName(int index) => ctx.Uplinks.Settings.TryGetValue(stationIds[index],out var s) &&
-        !string.IsNullOrEmpty(s.name) ? s.name : $"GS{stationIds[index]:00}";
-
-    private void AddStation(Site s)
-    {
-        plot.ActiveSite=stationIds.Count;
-        stationIds.Add(s.id);
-        nextId=Math.Max(nextId,s.id+1);
-        plot.Sites.Add(ScenarioSnapshot.Vec(s.normal).normalized);
-        ctx.Uplinks.Settings[s.id]=s;
-        counts.Add(0);
-        var label=Text(plot.transform,"",0,0,104,17);
-        label.fontStyle=FontStyles.Bold;
-        stationLabels.Add(label);
-        nextRefresh=0;
+        beam.SetValueWithoutNotify(Mask.Width);
+        minimum.SetValueWithoutNotify(Mask.Elevation);
+        plot.Sites.Clear();
+        counts.Clear();
+        for (int i = 0; i < stations.Count; i++)
+        {
+            plot.Sites.Add(stations.Direction(i));
+            counts.Add(0);
+            if (i < stationLabels.Count) continue;
+            var label = Text(plot.transform, "", 0, 0, 104, 17);
+            label.fontStyle = FontStyles.Bold;
+            stationLabels.Add(label);
+        }
+        while (stationLabels.Count > stations.Count)
+        {
+            int last = stationLabels.Count - 1;
+            RemoveLabel(stationLabels[last]);
+            stationLabels.RemoveAt(last);
+        }
+        plot.ActiveSite = Math.Min(plot.ActiveSite, stations.Count - 1);
+        nextRefresh = nextCommsRefresh = 0;
+        InvalidateAnalysis();
     }
 
     private NetworkWorkspace network;
@@ -156,11 +156,11 @@ internal sealed partial class GroundTrackMap
             members=map.bodies.ToArray();
             view=map.scope;
             epoch=map.ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
-            original=Enumerable.Range(0,map.stationIds.Count).Select(map.StationAt).ToArray();
+            original=map.stations.Capture();
             draft=original.Select(s=>s.Copy()).ToList();
             focus=Math.Max(0,map.plot.ActiveSite);
-            budget=map.ctx.Uplinks.Budget;
-            next=map.nextId;
+            budget=map.stations.Budget;
+            next=map.stations.NextId;
             board=Box(map.frame,"Network planner",0,12,1720,1100);
             board.gameObject.AddComponent<Image>().color=new Color32(3,15,25,255);
             Label(board,"GROUND NETWORK",-792,482,363,28).color=Aqua;
@@ -604,21 +604,8 @@ internal sealed partial class GroundTrackMap
         private void Apply()
         {
             if (!FlushEdit()) return;
-            try { GroundNetwork.Validate(draft.ToArray()); }
-            catch (Exception e) { Tell(e.Message,true); return; }
-            var net=map.ctx.Uplinks;
-            foreach(var s in original)
-            {
-                var d=draft.FirstOrDefault(x=>x.id==s.id);
-                if (d==null || d.Capacity!=s.Capacity || d.disabled!=s.disabled || d.localMask!=s.localMask ||
-                    d.elevation!=s.elevation || !new StationRule(d,map.Mask,epoch).Online()) net.ReleaseStation(s.id);
-            }
-            foreach(var label in map.stationLabels) RemoveLabel(label);
-            map.stationLabels.Clear(); map.counts.Clear();
-            net.Settings.Clear(); net.Stations.Clear(); net.StationIds.Clear();
-            net.Budget=budget;
-            foreach(var s in draft) map.AddStation(s.Copy());
-            map.nextId=next;
+            try { map.stations.Apply(draft.ToArray(),budget,next,epoch); }
+            catch (InvalidDataException e) { Tell(e.Message,true); return; }
             map.plot.ActiveSite=draft.Count==0 ? -1 : focus;
             map.ctx.Scenarios?.Modified();
             ReturnToCaller();

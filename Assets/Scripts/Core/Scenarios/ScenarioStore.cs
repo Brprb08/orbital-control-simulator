@@ -46,6 +46,13 @@ internal sealed class ScenarioStore
         return Path.Combine(dir,name+extension);
     }
 
+    internal string NewSavePath(string name)
+    {
+        string path = Named(Saves,name,".orbit");
+        if (File.Exists(path) || File.Exists(path+".bak")) throw new IOException("Name already in use.");
+        return path;
+    }
+
     internal string[] Files(string dir) => Directory.GetFiles(dir,dir == Exchange ? "*.json" : "*.orbit")
         .OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
 

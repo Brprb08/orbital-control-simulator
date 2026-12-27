@@ -4,6 +4,28 @@ using NUnit.Framework;
 public class GpImportTests
 {
     [Test]
+    public void CircularPolarOrbitKeepsCenterBasedElementsWhileSurfaceHeightChanges()
+    {
+        const double radius = 700;
+        const double mass = 5.972e24;
+        double speed = Math.Sqrt(PhysicsConstants.GDouble * mass / radius);
+        var equator = new Unity.Mathematics.double3(radius,0,0);
+        var pole = new Unity.Mathematics.double3(0,radius,0);
+        var expected = OrbitalCalculations.RadialAltitudeKm(radius,PhysicsConstants.EarthRadiusUnits);
+        foreach (var p in new[] { equator,pole })
+        {
+            var v = new Unity.Mathematics.double3(-p.y,p.x,0)*(speed/radius);
+            var elements = OrbitalCalculations.CalculateOrbitalParameters(mass,default,p,v);
+            Assert.IsTrue(elements.isValid);
+            Assert.AreEqual(radius,elements.semiMajorAxis,.0001);
+            foreach (float apsis in new[] { elements.apogeeRadius,elements.perigeeRadius })
+                Assert.AreEqual(expected,OrbitalCalculations.RadialAltitudeKm(apsis,PhysicsConstants.EarthRadiusUnits),.001);
+        }
+        Assert.AreEqual(621.863,expected,1e-6);
+        Assert.AreEqual(21.3847,(Wgs84.Height(pole)-Wgs84.Height(equator))*SimulationUnits.KilometersPerUnit,.0001);
+    }
+
+    [Test]
     public void IssHeightUsesEllipsoidAtSameEpoch()
     {
         var iss = GpImporter.Parse(Header + "\n" + Iss)[0];

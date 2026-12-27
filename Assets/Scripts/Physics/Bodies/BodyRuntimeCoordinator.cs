@@ -37,10 +37,22 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     }
 
     public double SimulationTimeSeconds => accumulatedSimulationTime;
-    public bool IsNodeBurnInProgress =>
-        ctx != null &&
-        ctx.ThrustController != null &&
-        ctx.ThrustController.IsNodeBurnActive;
+    // Tracking constraints apply only to the displayed schedule. Saving must
+    // also check for background thrust, including simultaneous fleet burns.
+    public bool IsTrackedBurnInProgress => ctx?.ManeuverNodeManager?.TrackedBurnInProgress == true;
+    internal bool IsTrackedSpacecraftThrusting =>
+        IsTrackedBurnInProgress || ctx?.CameraTracker?.CurrentBody?.isThrusting == true;
+
+    internal bool AnySpacecraftThrusting
+    {
+        get
+        {
+            var bodies = Bodies;
+            for (int i = 0; i < bodies.Count; i++)
+                if (bodies[i]?.isThrusting == true && bodies[i] != null) return true;
+            return false;
+        }
+    }
 
     [Header("References - UI")]
     public TMP_Dropdown bodyDropdown;
@@ -171,8 +183,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     private void HoldImpactBody(NBody body, double3 position, double deadline)
     {
         impactRemovalTimes[body] = deadline;
-        ctx?.ThrustController?.StopThrustForBody(body);
-        body.ForceStopBurnEffects();
+        body.StopThrust();
         body.state.position = position;
         body.state.velocity = double3.zero;
         body.SyncAfterBatch(position);
@@ -214,10 +225,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
         double3 offset = body.state.position - earth.state.position;
         double distanceSq = math.lengthsq(offset);
-        double collisionThreshold = Math.Max(0.0, body.radius) + Math.Max(0.0, earth.radius);
-        double collisionThresholdSq = collisionThreshold * collisionThreshold;
-
-        if (distanceSq < collisionThresholdSq && Wgs84.Inside(offset, earth.radius, Math.Max(0, body.radius)))
+        if (Wgs84.Inside(offset, earth.radius, Math.Max(0, body.radius)))
         {
             Debug.Log($"[NBODY]: [COLLISION] {body.name} collided with Earth");
             HandleCollision(body, earth);
@@ -268,7 +276,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
                 continue;
             }
 
-            remove.ForceStopBurnEffects();
+            remove.StopThrust();
             ClearNodeStateForBody(remove);
 
             RetargetBeforeRemoval(remove);
@@ -313,7 +321,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     private void ActuallyRemoveSatellite(NBody currentBody)
     {
-        currentBody.ForceStopBurnEffects();
+        currentBody.StopThrust();
         ClearNodeStateForBody(currentBody);
 
         RetargetBeforeRemoval(currentBody);

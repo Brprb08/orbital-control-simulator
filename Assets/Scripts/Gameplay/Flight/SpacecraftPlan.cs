@@ -3,14 +3,25 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-// The foreground maneuver editor owns its visible nodes. All other queues travel with the
-// spacecraft. A transfer between owners never changes absolute burn times or consumes fuel.
+// Every committed command stays with its spacecraft, including while it is selected.
+// Drafts and UI resources belong to the editor and are never executed by the solver.
 public partial class NBody
 {
     internal readonly Queue<ManeuverNode> Onboard = new();
+    internal event Action<ManeuverNode> CommandCompleted;
     internal readonly Queue<string> CommandHistory = new();
     internal Vector3 CommandVelocity = Vector3.right, CommandNormal = Vector3.up;
     internal ManeuverNode NextCommand => Onboard.Count == 0 ? null : Onboard.Peek();
+
+    internal void ScheduleCommand(ManeuverNode node)
+    {
+        if (node.targetBody != this || !node.isFinalized)
+            throw new InvalidOperationException("A flight plan requires a finalized command for this spacecraft.");
+        // Drag samples can contain thousands of points. A committed burn uses its
+        // absolute time and pinned position, so the editor can release the samples.
+        node.trajectorySnapshot=null;
+        Onboard.Enqueue(node);
+    }
     // Only actual impulse from the solver triggers feedback, including burns shorter than a frame.
     internal float LastImpulseTime { get; private set; } = float.NegativeInfinity;
 
@@ -42,113 +53,85 @@ public partial class NBody
         if (Onboard.Count==0) return;
         foreach(var n in Onboard) CancelBatch(n);
         Onboard.Clear();
-        isThrusting=false;
-        if (TryGetComponent<AttitudeController>(out var attitude)) attitude.lockNormalParity=false;
+        StopThrust();
         LogCommand("Schedule canceled");
     }
 
-    internal void FinishDueCommands(double time)
+    internal void CancelFollowingCommands()
     {
-        while (Onboard.Count>0 && time>=ManeuverBurnMath.GetBurnEndTime(Onboard.Peek()))
-        {
-            var node=Onboard.Dequeue();
-            isThrusting=false;
-            if (TryGetComponent<AttitudeController>(out var attitude)) attitude.lockNormalParity=false;
-            node.RecordCompletion();
-            _ctx?.TrajectoryRenderer?.NotifyNodeFinished(this);
-        }
+        if (Onboard.Count <= 1) return;
+        var first=Onboard.Dequeue();
+        while (Onboard.Count>0) CancelBatch(Onboard.Dequeue());
+        Onboard.Enqueue(first);
+    }
+
+    internal void CompleteCommand(ManeuverNode node)
+    {
+        if (node==null || node!=NextCommand) return;
+        Onboard.Dequeue();
+        StopThrust();
+        node.RecordCompletion();
+        CommandCompleted?.Invoke(node);
     }
 
     internal ScenarioPlan.Command[] CaptureOnboard() => Onboard.Count==0 ? null :
-        Onboard.Select(n=>new ScenarioPlan.Command {
-            start=n.burnTime, duration=n.duration, type=(int)n.burnType, batch=n.batch,
-            vector=n.usesVectorDirection ? ScenarioSnapshot.Vec(n.vectorDirectionWorld) : null,
-            leg=n.leg, moreInBatch=n.moreInBatch, deliveredMps=n.deliveredMps,
-            deltaVMps=n.predictedPropulsiveDeltaVMetersPerSecond, marker=ScenarioSnapshot.Vec(n.pinnedWorldPosition)
-        }).ToArray();
+        Onboard.Select(ScenarioPlan.Command.FromOnboard).ToArray();
 
     internal void LoadOnboard(ScenarioData.Craft data)
     {
         if (data.history!=null)
             foreach (string item in data.history) CommandHistory.Enqueue(item);
         if (data.orders!=null)
-            foreach (var c in data.orders) Onboard.Enqueue(ScenarioPlan.ManualNode(this,c));
+            foreach (var c in data.orders) ScheduleCommand(ScenarioPlan.ManualNode(this,c));
     }
 }
 
 public partial class ManeuverNodeManager
 {
-    internal ManeuverNode NextFor(NBody body) =>
-        CurrentNode?.isFinalized==true && CurrentNode.targetBody==body ? CurrentNode : body.NextCommand;
-
-    internal int CountFor(NBody body) => CurrentNode?.targetBody==body ?
-        (HasRendezvousPlan ? RendezvousBurnsRemaining : ScheduledManualCount) : body.Onboard.Count;
-
-    internal IEnumerable<ManeuverNode> OrdersFor(NBody body)
-    {
-        if (CurrentNode?.isFinalized==true && CurrentNode.targetBody==body)
-        {
-            yield return CurrentNode;
-            foreach (var n in HasRendezvousPlan ? rendezvousQueue : manualQueue) yield return n;
-        }
-        foreach (var n in body.Onboard) yield return n;
-    }
+    internal ManeuverNode NextFor(NBody body) => body.NextCommand;
+    internal int CountFor(NBody body) => body.Onboard.Count;
+    internal IEnumerable<ManeuverNode> OrdersFor(NBody body) => body.Onboard;
 
     internal bool CanAppend(NBody b) => b && !b.isThrusting && !b.MissionEngineLocked &&
-        !(HasRendezvousPlan && (b==rendezvousBody || b==rendezvousTarget)) &&
+        !RendezvousUses(b) &&
         !(EditingNode?.targetBody==b && !EditingNode.isFinalized) && CountFor(b)<MaxManualNodes;
 
     internal void AppendFleetNode(ManeuverNode node)
     {
         var b=node.targetBody;
-        if (CurrentNode?.targetBody==b)
+        bool visible=planBody==b;
+        if (visible && b.NextCommand!=null && !node.hasPredictionSeed)
         {
-            manualQueue.Enqueue(node);
-            ShowRestoredNode(node,true);
+            // Fixed-time packets carry the command but no predicted state.
+            var previous=LastManualNode();
+            if (!previous.hasPredictedPostBurnState) previewController?.RequestReadoutRefresh(previous,true);
+            SeedAfter(node,previous);
         }
-        else
-        {
-            b.Onboard.Enqueue(node);
-            if (trajectoryRenderer && trajectoryRenderer.trackedBody==b) AttachSchedule(b);
-        }
+        b.ScheduleCommand(node);
+        if (visible) ShowRestoredNode(node,true);
+        else if (trajectoryRenderer && trajectoryRenderer.trackedBody==b) AttachSchedule(b);
         b.LogCommand($"Queued {(node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName())} at T+{node.burnTime:F1}s for {node.duration:F3}s");
         RefreshSetupNodeButtonState();
     }
 
     internal void CancelFor(NBody b)
     {
-        if (CurrentNode?.targetBody==b) ClearNode();
+        if (planBody==b || draftNode?.targetBody==b || RendezvousUses(b)) ClearNode();
         else b.ClearOnboard();
     }
 
-    private void ParkSchedule()
-    {
-        if (HasRendezvousPlan || CurrentNode?.isFinalized!=true || !CurrentNode.targetBody) return;
-        var b=CurrentNode.targetBody;
-        if (context?.IsMission==true || bodyRuntimeCoordinator?.IsPendingRemoval(b)==true) return;
-        b.Onboard.Enqueue(CurrentNode);
-        foreach (var n in manualQueue) b.Onboard.Enqueue(n);
-        transferring=true;
-        try { ClearNode(); }
-        finally { transferring=false; }
-    }
-
-    private bool transferring;
-    private void AttachSchedule(NBody b)
+    // Tracking only changes presentation. Completion belongs to the physics clock.
+    internal void AttachSchedule(NBody b)
     {
         if (!b || HasNode || HasRendezvousPlan || b.Onboard.Count==0) return;
-        b.FinishDueCommands(bodyRuntimeCoordinator.SimulationTimeSeconds);
+        SetPlanBody(b);
         ManeuverNode previous=null;
-        while (b.Onboard.Count>0)
+        int remaining=b.Onboard.Count;
+        foreach (var n in b.Onboard)
         {
-            var n=b.Onboard.Dequeue();
-            if (previous==null) CurrentNode=n;
-            else
-            {
-                SeedAfter(n,previous);
-                manualQueue.Enqueue(n);
-            }
-            ShowRestoredNode(n,b.Onboard.Count==0);
+            if (previous==null) n.hasPredictionSeed=false;
+            else SeedAfter(n,previous);
+            ShowRestoredNode(n,--remaining==0);
             previous=n;
         }
         uiController?.SetEditingEnabled(false);

@@ -11,7 +11,6 @@ public class FlightUIController
 
     private readonly UIReferences.Flight refs;
     private readonly ManeuverNodeManager maneuverNodeManager;
-    private readonly ThrustController thrustController;
     private readonly EnginePanelUIController enginePanel;
     private readonly RendezvousPanelUIController rendezvousPanel;
     public RendezvousPanelUIController Rendezvous => rendezvousPanel;
@@ -22,7 +21,6 @@ public class FlightUIController
     {
         this.refs = refs.flight;
         maneuverNodeManager = ctx != null ? ctx.ManeuverNodeManager : null;
-        thrustController = ctx != null ? ctx.ThrustController : null;
         enginePanel = new EnginePanelUIController(refs.engine, ctx?.CameraTracker, maneuverNodeManager);
         rendezvousPanel = new RendezvousPanelUIController(refs.rendezvous, ctx?.CameraTracker, ctx?.BodyService,
             ctx?.CameraMovement, ctx?.TrajectoryRenderer, ctx?.BodyRuntimeCoordinator,
@@ -109,7 +107,7 @@ public class FlightUIController
 
     private bool ShouldForceManeuverMode()
     {
-        if (thrustController != null && thrustController.IsNodeBurnActive)
+        if (maneuverNodeManager?.TrackedBurnInProgress == true)
             return true;
 
         ManeuverNode node = maneuverNodeManager != null ? maneuverNodeManager.CurrentNode : null;
@@ -118,7 +116,7 @@ public class FlightUIController
 
     private bool ShouldLockBurnMode()
     {
-        if (thrustController != null && thrustController.IsNodeBurnActive)
+        if (maneuverNodeManager?.TrackedBurnInProgress == true)
             return true;
 
         ManeuverNode node = maneuverNodeManager != null ? maneuverNodeManager.CurrentNode : null;

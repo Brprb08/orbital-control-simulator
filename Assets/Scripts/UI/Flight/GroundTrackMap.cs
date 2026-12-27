@@ -33,8 +33,7 @@ internal sealed partial class GroundTrackMap
     internal StationRule StationRuleAt(int index) => ctx.Uplinks.Rule(index);
     private readonly List<TMP_Text> stationLabels = new();
     private int linkMode;
-    private int nextId = 1;
-    private List<int> stationIds => ctx.Uplinks.StationIds;
+    private GroundStations stations => ctx.Uplinks.Stations;
     private readonly List<int> counts = new();
     private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
     private int coverage = 1;
@@ -76,8 +75,7 @@ internal sealed partial class GroundTrackMap
         heatLayer.raycastTarget = false;
         plot = Box(map, "Tracks", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
         liveLayer = Box(plot.rectTransform, "Live fleet", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
-        plot.Network=ctx.Uplinks;
-        plot.Sites=ctx.Uplinks.Stations;
+        plot.RuleAt=StationRuleAt;
         plot.AttachLiveLayer(liveLayer);
         plot.Picked = Pick;
         plot.StationClicked = SelectStation;
@@ -91,7 +89,43 @@ internal sealed partial class GroundTrackMap
         station = Text(frame, "", 400, -477, 736, 21, TextAlignmentOptions.MidlineRight);
         BuildCommunications();
         BuildPicker();
+        stations.Changed += RefreshStations;
+        RefreshStations();
         root.gameObject.SetActive(false);
+    }
+
+    internal void CaptureView(ScenarioData.Communications data)
+    {
+        data.fleet = operations?.Capture() ?? savedFleet;
+        data.cones = (int)cones;
+        data.links = linkMode;
+        data.layer = coverage;
+        data.beamOutline = plot.ShowBeam;
+        data.selectedId = selected ? selected.ScenarioId : null;
+        data.scope = (int)scope;
+        data.focus = plot.ActiveSite < 0 ? -1 : stations.Id(plot.ActiveSite);
+    }
+
+    internal void RestoreView(ScenarioData.Communications data, Dictionary<string,NBody> byId)
+    {
+        CloseNetwork();
+        savedFleet = data.fleet;
+        operations?.Restore(savedFleet);
+        cones = (ConeMode)data.cones;
+        linkMode = data.links;
+        coverage = data.layer;
+        plot.ShowBeam = data.beamOutline;
+        plot.ActiveSite = stations.IndexOf(data.focus);
+        selected = null;
+        group = null;
+        scope = Scope.All;
+        if (data.selectedId != null && byId.TryGetValue(data.selectedId, out selected))
+        {
+            scope = (Scope)data.scope;
+            group = GroupOf(selected);
+            if (scope == Scope.Constellation && group == null) scope = Scope.All;
+        }
+        nextRefresh = nextCommsRefresh = 0;
     }
 
     private static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
@@ -174,6 +208,7 @@ internal sealed partial class GroundTrackMap
 
     public void Dispose()
     {
+        stations.Changed -= RefreshStations;
         CloseNetwork();
         transferPanel?.Dispose();
         operations?.Dispose();
@@ -228,10 +263,9 @@ internal sealed partial class GroundTrackMap
         if (index >= 0 && index < bodies.Count) selected = bodies[index];
         else
         {
-            if (plot.Sites.Count>=64 || BudgetFull || nextId>=100000000) return;
-            foreach(var existing in plot.Sites) if ((existing-direction).sqrMagnitude<1e-10f) return;
+            if (!stations.TryPlace(direction)) return;
+            plot.ActiveSite = stations.Count - 1;
             ctx.Scenarios?.Modified();
-            AddStation(new ScenarioData.Site {id=nextId,normal=ScenarioSnapshot.Vec(direction)});
         }
         nextRefresh = 0;
     }
@@ -244,14 +278,8 @@ internal sealed partial class GroundTrackMap
         if (remove)
         {
             ctx.Scenarios?.Modified();
-            plot.Sites.RemoveAt(index);
-            RemoveLabel(stationLabels[index]);
-            ctx.Uplinks.Settings.Remove(stationIds[index]);
-            stationLabels.RemoveAt(index);
-            ctx.Uplinks.ReleaseStation(stationIds[index]);
-            stationIds.RemoveAt(index);
-            counts.RemoveAt(index);
-            if (plot.ActiveSite > index || plot.ActiveSite == plot.Sites.Count) plot.ActiveSite--;
+            if (plot.ActiveSite > index) plot.ActiveSite--;
+            stations.RemoveAt(index);
         }
         else plot.ActiveSite = index;
         nextRefresh = 0;
@@ -272,7 +300,7 @@ internal sealed partial class GroundTrackMap
             var label = stationLabels[i];
             label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(p.x, -716, 716), p.y + (p.y > 343 ? -30 : 30));
             label.color = i == plot.ActiveSite ? Color.white : new Color32(145, 255, 219, 255);
-            label.text = $"<mark=#021324EE> GS{stationIds[i]:00}  /  {(StationRuleAt(i).Online() ? count.ToString() : "OFF")} </mark>";
+            label.text = $"<mark=#021324EE> GS{stations.Id(i):00}  /  {(StationRuleAt(i).Online() ? count.ToString() : "OFF")} </mark>";
         }
         // Dense networks keep the focused station's links and all station counts.
         plot.Links = linkMode == 0 && total > 256 ? 1 : linkMode;
@@ -412,10 +440,10 @@ internal sealed partial class GroundTrackMap
             float elevation = 90 - Vector3.Angle(line, site.Value);
             string reason = !rule.Online() ? "Unavailable" : visible ? "Linked" : Vector3.Dot(line, site.Value) <= 0
                 ? "Below horizon" : !Mask.InBeam(current, line) ? "Outside beam" : "Below min elevation";
-            station.text = $"<color=#79FFD2>{StationName(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
+            station.text = $"<color=#79FFD2>{stations.Name(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
         }
         else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";
-        if (BudgetFull) station.text=station.text.Replace("Right-click to remove","Site budget reached");
+        if (stations.BudgetFull) station.text=station.text.Replace("Right-click to remove","Site budget reached");
         else if (plot.Sites.Count >= 64)
             station.text = station.text.Replace("Right-click to remove", "64 station limit");
         plot.SetVerticesDirty();

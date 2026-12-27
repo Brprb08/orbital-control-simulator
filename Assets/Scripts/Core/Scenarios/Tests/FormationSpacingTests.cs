@@ -157,6 +157,21 @@ public class FormationSpacingTests
     }
 
     [Test]
+    public void EquatorialDeploymentPreservesTheAscendingNodeRotation()
+    {
+        const double a = 7000000;
+        foreach (double e in new[] { 0.0, .05 })
+        foreach (double inclination in new[] { 0.0, 179.99999, 180.0 })
+        {
+            var (r,v) = KeplerUtils.FromElements(a, e, inclination, 90, 0, 0, Mu * 1e12);
+            Assert.AreEqual(0, r.x, 1e-7);
+            Assert.AreEqual(a * (1 - e), r.y, 1e-7);
+            double speed = Math.Sqrt(Mu * 1e12 * (1 + e) / (a * (1 - e)));
+            Assert.AreEqual(inclination == 0 ? -speed : speed, v.x, 1e-7);
+        }
+    }
+
+    [Test]
     public void EquatorialOrbitsUseTheDirectionOfFlight([Values(1, -1)] int direction)
     {
         var samples = new Sample[10];

@@ -4,17 +4,17 @@ using UnityEngine.UI;
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class FleetTimeline : MaskableGraphic
 {
-    private GroundTrackMap.ContactStrip strip;
+    private ContactStrip strip;
     private int offset;
     private float burn,deadline,opportunity;
     private bool uploading;
 
-    internal void Set(GroundTrackMap.ContactStrip data, double time, double burnSeconds,double due=-1,bool active=false,double window=-1)
+    internal void Set(ContactStrip data, double time, double burnSeconds,double due=-1,bool active=false,double window=-1)
     {
-        int start = data == null ? 0 : Mathf.Clamp((int)((time - data.Epoch) / 30), 0, 180);
-        float marker = (float)(burnSeconds / 5400);
-        float end=(float)(due/5400);
-        float pass=(float)(window/5400);
+        int start = data == null ? 0 : Mathf.Clamp((int)((time - data.Epoch) / ContactStrip.Step), 0, ContactStrip.Count);
+        float marker = (float)(burnSeconds / ContactStrip.Horizon);
+        float end=(float)(due/ContactStrip.Horizon);
+        float pass=(float)(window/ContactStrip.Horizon);
         if (strip == data && start == offset && burn == marker && deadline==end && uploading==active && opportunity==pass) return;
         opportunity=pass;
         deadline=end;
@@ -48,7 +48,7 @@ public sealed class FleetTimeline : MaskableGraphic
                 if (!strip.Samples[i]) continue;
                 int first=i;
                 while (i+1<strip.Valid-1 && strip.Samples[i+1]) i++;
-                Bar((first-offset)/180f,(i+1-offset)/180f,8,new Color32(65,222,189,255));
+                Bar((first-offset)/(float)ContactStrip.Count,(i+1-offset)/(float)ContactStrip.Count,8,new Color32(65,222,189,255));
             }
         }
         for (int i=1;i<6;i++) Bar(i/6f,i/6f+.002f,11,new Color32(104,149,172,255));

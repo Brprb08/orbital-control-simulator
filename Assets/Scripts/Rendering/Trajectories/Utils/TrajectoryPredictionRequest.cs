@@ -272,7 +272,7 @@ public static class TrajectoryPredictionPlanner
             return BallisticRefreshSeconds;
 
         float currentAltitudeKm = (float)body.altitude * SimulationUnits.KilometersPerUnit;
-        float periapsisAltitudeKm = (orbitalParameters.perigeeRadius - bodyService.CentralBody.radius) * SimulationUnits.KilometersPerUnit;
+        float periapsisAltitudeKm = (float)OrbitalCalculations.RadialAltitudeKm(orbitalParameters.perigeeRadius, bodyService.CentralBody.radius);
         float representativeAltitudeKm = Mathf.Min(currentAltitudeKm, periapsisAltitudeKm);
 
         if (representativeAltitudeKm <= 300f)
@@ -292,7 +292,7 @@ public static class TrajectoryPredictionPlanner
         if (!(body.EffectiveDrag > 0f))
             return false;
 
-        float periapsisAltitudeKm = (orbitalParameters.perigeeRadius - centralBody.radius) * SimulationUnits.KilometersPerUnit;
+        float periapsisAltitudeKm = (float)OrbitalCalculations.RadialAltitudeKm(orbitalParameters.perigeeRadius, centralBody.radius);
         return periapsisAltitudeKm <= DragPeriapsisThresholdKm;
     }
 

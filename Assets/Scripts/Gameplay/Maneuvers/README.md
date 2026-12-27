@@ -1,10 +1,13 @@
 # Maneuver code map
 
-Maneuvers own manual node scheduling and the execution of validated rendezvous
-plans. Prediction helpers live alongside that gameplay code; world markers and
-preview presentation live in Rendering; input and screen-space controls live in UI.
+Start with `ManeuverNodeManager` for the draft on screen and `NBody.Onboard` for
+what will actually fly. Changing the tracked satellite changes which queue you
+see. It doesn't move the commands or stop a burn.
 
-- `ManeuverNodeManager.cs`: component lifecycle, shared references, queues, completion, and cancellation.
+- `ManeuverNodeManager.cs`: the draft, selected flight plan and its completion callbacks.
+- `../Flight/SpacecraftPlan.cs`: each spacecraft's committed queue, scheduling, cancellation and command history. Committing a draft releases its drag samples.
+- `../Flight/GroundUplinks.cs`: orders waiting for contact or acknowledgement in Ground control.
+- `../../Physics/Integration/BodyPhysicsStepper.cs`: advances the fleet through command boundaries and applies thrust, including on untracked spacecraft.
 - `ManeuverNodeManager.Editing.cs`: manual creation, placement, drag timing, and burn tuning.
 - `ManeuverNodeManager.Snapshots.cs`: trajectory sampling for the current orbit and subsequent queued burns.
 - `ManeuverNodeManager.Rendezvous.cs`: validated plan scheduling, burn advancement, collision outcomes, and flight-clock validation.
@@ -31,5 +34,6 @@ remain as compatibility mirrors. Manual placement rounds up to the base simulati
 step. Net velocity change includes gravity, while propulsive delta-v comes from the
 native integrator and is converted from simulation units to meters per second.
 
-Rendezvous planning remains in `../Rendezvous/`; execution stays on the maneuver
-manager so physics-clock validation and queue/event ordering remain together.
+The planner in `../Rendezvous/` produces a candidate transfer. The manager puts
+the accepted burns on the spacecraft's queue and checks the flight against both
+spacecraft's live states through arrival, including any coast after the last burn.

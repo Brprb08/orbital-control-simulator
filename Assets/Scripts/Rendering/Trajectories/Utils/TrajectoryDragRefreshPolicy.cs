@@ -43,7 +43,7 @@ public sealed class TrajectoryDragRefreshPolicy
             if (orbitalParameters.isValid)
                 DragRefreshOrbitActive =
                     trackedBody.EffectiveDrag > 0f &&
-                    (orbitalParameters.perigeeRadius - bodyService.CentralBody.radius) * SimulationUnits.KilometersPerUnit <=
+                    OrbitalCalculations.RadialAltitudeKm(orbitalParameters.perigeeRadius, bodyService.CentralBody.radius) <=
                     TrajectoryPredictionPlanner.DragPeriapsisThresholdKm;
 
             if (!DragRefreshOrbitActive)
@@ -54,8 +54,7 @@ public sealed class TrajectoryDragRefreshPolicy
             {
                 // A full high-altitude coast fits the native display budget. Keep the
                 // passage policy for deep dips and transfers that would be truncated.
-                double periapsisKm = (orbitalParameters.perigeeRadius - bodyService.CentralBody.radius) *
-                    SimulationUnits.KilometersPerUnit;
+                double periapsisKm = OrbitalCalculations.RadialAltitudeKm(orbitalParameters.perigeeRadius, bodyService.CentralBody.radius);
                 useHighOrbitDrag = periapsisKm >= enterAltitudeKm &&
                     !TrajectoryPredictionPlanner.IsLongDragTransferOrbit(trackedBody, bodyService, orbitalParameters);
                 float currentAltitudeKm = (float)trackedBody.altitude * SimulationUnits.KilometersPerUnit;

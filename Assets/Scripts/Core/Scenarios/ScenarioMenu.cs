@@ -25,9 +25,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private bool Dirty => revision != savedRevision || recovered;
     private bool Plans => ctx.ManeuverNodeManager.HasNode || ctx.ManeuverNodeManager.HasRendezvousPlan ||
         System.Linq.Enumerable.Any(ctx.BodyService.Bodies,b=>b && b.Onboard.Count>0);
-    private bool Burning => ctx.ThrustController.IsThrusting || ctx.ThrustController.IsNodeBurnActive ||
-        ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress ||
-        System.Linq.Enumerable.Any(ctx.BodyService.Bodies,b=>b && b.Onboard.Count>0 && b.isThrusting);
+    private bool Burning => ctx.BodyRuntimeCoordinator.AnySpacecraftThrusting;
     private bool Placing => ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive ||
         ctx.CameraTracker.IsTrackingPlaceholder;
 
@@ -245,12 +243,24 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         });
     }
 
-    private void Guard(string action,Action proceed)
+    // Saving over the selected file would rotate its .bak before Read opens it.
+    // Untitled and recovered sessions also allow the user to pick that same path.
+    internal static bool NeedsSaveCopy(string current,bool recovered,string backupOf) =>
+        backupOf != null && (current == null || recovered ||
+            string.Equals(current,backupOf,StringComparison.OrdinalIgnoreCase));
+
+    private void Guard(string action,Action proceed,string backupOf=null)
     {
         if (startupScreen || !Dirty) { proceed(); return; }
+        bool saveCopy=NeedsSaveCopy(current,recovered,backupOf);
         Page(action,"Save changes before continuing?","Unsaved sandbox changes will be lost." +
+            (saveCopy ? "\nChoose a new name to keep the selected backup intact." : "") +
             (Plans ? "\nScheduled burns are included when you save." : ""), Home);
-        Option("Save changes",()=>Save(proceed));
+        if (saveCopy)
+            Option("Save as a new scenario",()=>NamePage("Save scenario as","",
+                name=>Write(store.NewSavePath(name),false,proceed),Home));
+        else
+            Option("Save changes",()=>Save(proceed));
         Option("Discard and continue",proceed,true);
         Option("Cancel",Home);
     }

@@ -1,11 +1,10 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
-using System.Collections.Generic;
 using UnityEngine.Serialization;
 
 /// <summary>
-/// Owns manual/node burn state, scheduling, and the temporary time-scale limit.
-/// Physics consumes burn commands; audio and particles follow the active burn.
+/// Handles manual thrust and the selected spacecraft's audio, exhaust and warp limit.
+/// The physics stepper runs scheduled commands directly from each spacecraft.
 /// </summary>
 [DefaultExecutionOrder(-100)]
 public class ThrustController : MonoBehaviour
@@ -26,25 +25,16 @@ public class ThrustController : MonoBehaviour
     [Header("Visual Feedback")]
     public ParticleSystem thrustParticles;
 
-    [Header("Thrust Flags")]
-    public bool isForwardThrustActive = false;
-
     [SerializeField, Min(0f)] float backOffset = 0.1f;
 
     [Header("References - Scripts")]
     public CameraController cameraController;
-    public CameraMovement cameraMovement;
     public TrajectoryRenderer trajectoryRenderer;
-    public BodyRuntimeCoordinator bodyRuntimeCoordinator;
     private TutorialController tutorialController;
     private TimeController timeController;
 
-    private const float AttitudeLeadTime = 20f;
-    private bool nodeBurnActive;
-    private BurnType activeBurnType;
-    private bool activeBurnUsesVector;
-    private Vector3 activeBurnVectorWorld;
-    private NBody activeBurnBody;
+    private NBody manualBody;
+    private ManeuverNode displayedBurn;
 
     private Vector3 burnVCache = Vector3.right;
     private Vector3 burnHCache = Vector3.up;
@@ -57,20 +47,13 @@ public class ThrustController : MonoBehaviour
 
     private SimContext ctx;
 
-    /// <summary>
-    /// True if any thrust flag is active.
-    /// </summary>
-    public bool IsThrusting =>
-        isForwardThrustActive;
-
-    public bool IsNodeBurnActive => nodeBurnActive;
+    internal bool IsPresentingThrust => manualBody != null || displayedBurn != null;
+    internal bool IsShowingScheduledBurn => displayedBurn != null;
 
     public void Initialize(SimContext ctx)
     {
         this.ctx = ctx;
-        this.bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         this.cameraController = ctx.CameraController;
-        this.cameraMovement = ctx.CameraMovement;
         this.trajectoryRenderer = ctx.TrajectoryRenderer;
         this.tutorialController = ctx.TutorialController;
         this.timeController = ctx.TimeController;
@@ -100,70 +83,37 @@ public class ThrustController : MonoBehaviour
         thrustParticles.Clear(true);
     }
 
-    private void OnDisable() => StopAllThrust();
+    private void OnDisable() => StopManualThrustAndEffects();
 
-    void FixedUpdate()
+    private void OnEnable()
     {
-        NBody ship = ResolveActiveShip();
-        if (ship == null)
-        {
-            if (isForwardThrustActive || activeBurnBody != null)
-                StopAllThrust();
-            return;
-        }
-
-        if (!nodeBurnActive && isForwardThrustActive && ctx?.CanUplink(ship) == false)
-        {
-            StopForwardThrust();
-            return;
-        }
-
-        if (!ship.HasUsableThrust)
-        {
-            StopThrustForBody(ship);
-            return;
-        }
-
-        if (!nodeBurnActive && isForwardThrustActive)
-            SetActiveBurnBody(ship);
-
-        bool isThrustingNow = false;
-
-        if (isForwardThrustActive)
-        {
-            Vector3 burnDir = ResolveBurnDirection(ship);
-            if (nodeBurnActive)
-            {
-                UpdateThrustParticleSystem(ship, burnDir);
-            }
-            else
-            {
-                ApplyThrust(ship, burnDir);
-            }
-            isThrustingNow = true;
-        }
-
-        if (!isThrustingNow)
-        {
-            StopThrustVisuals();
-        }
+        if (ctx?.ManeuverNodeManager?.TrackedBurnInProgress == true)
+            ShowScheduledBurn(ctx.ManeuverNodeManager.CurrentNode);
     }
 
-    private NBody ResolveActiveShip()
+    private void FixedUpdate()
     {
-        return nodeBurnActive
-            ? activeBurnBody
-            : (cameraController != null ? cameraController.CurrentBody : null);
+        if (displayedBurn != null)
+        {
+            var ship = displayedBurn.targetBody;
+            if (!ship || !ship.IsExecutingScheduledBurn || ship.NextCommand != displayedBurn)
+                ShowScheduledBurn(null);
+            else
+                UpdateThrustParticleSystem(ship, ResolveBurnDirection(ship));
+            return;
+        }
+        if (manualBody == null) return;
+        if (!manualBody.HasUsableThrust || cameraController?.CurrentBody != manualBody ||
+            ctx?.CanUplink(manualBody) == false)
+        {
+            StopManualThrustAndEffects();
+            return;
+        }
+        ApplyThrust(manualBody, manualBody.transform.forward);
     }
 
     private Vector3 ResolveBurnDirection(NBody ship)
     {
-        if (ship == null)
-            return Vector3.forward;
-
-        if (!nodeBurnActive)
-            return ship.transform.forward;
-
         var bodyService = ctx != null ? ctx.BodyService : null;
         var central = bodyService != null ? bodyService.CentralBody : null;
         Vector3 center = central != null ? central.transform.position : Vector3.zero;
@@ -171,10 +121,10 @@ public class ThrustController : MonoBehaviour
         Vector3 pos = ship.state.position.ToVector3();
         Vector3 vel = ship.state.velocity.ToVector3();
 
-        if (activeBurnUsesVector && activeBurnVectorWorld.sqrMagnitude > 1e-8f)
-            return activeBurnVectorWorld.normalized;
+        if (displayedBurn.usesVectorDirection && displayedBurn.vectorDirectionWorld.sqrMagnitude > 1e-8f)
+            return displayedBurn.vectorDirectionWorld.normalized;
         return AttitudeMath.ComputeBurnDirection(
-            activeBurnType,
+            displayedBurn.burnType,
             pos,
             vel,
             center,
@@ -266,94 +216,69 @@ public class ThrustController : MonoBehaviour
         }
     }
 
-    public void StartNodeBurn(ManeuverNode node)
+    // This callback can run twice within one physics tick for very short burns.
+    // Releasing the effects must never clear the scheduled thrust or steering.
+    internal void ShowScheduledBurn(ManeuverNode node)
     {
-        if (ctx?.IsMissionReview == true || node == null || node.targetBody == null || !node.targetBody.HasUsableThrust) return;
-
-        bool changed = !nodeBurnActive || activeBurnBody != node.targetBody ||
-            activeBurnType != node.burnType || activeBurnUsesVector != node.usesVectorDirection ||
-            activeBurnVectorWorld != node.vectorDirectionWorld;
-        EnsureThrustTimeScaleLimit();
-        SetActiveBurnBody(node.targetBody);
-        activeBurnType = node.burnType;
-        activeBurnUsesVector = node.usesVectorDirection;
-        activeBurnVectorWorld = node.vectorDirectionWorld;
-        nodeBurnActive = true;
-        isForwardThrustActive = true;
-        ctx?.RocketThrustAudio?.SetThrustActive(true);
-        if (changed)
-            ctx?.UIRoot?.RefreshFlightUi();
+        if (displayedBurn == node) return;
+        if (node != null && (!isActiveAndEnabled || ctx?.IsMissionReview == true)) return;
+        displayedBurn = node;
+        RefreshEffects();
     }
 
-    public void StopNodeBurn() => StopAllThrust();
-
-    /// <summary>Clears all thrust flags.</summary>
-    public void StopAllThrust()
+    private void RefreshEffects()
     {
-        bool changed = isForwardThrustActive || nodeBurnActive || activeBurnBody != null;
-        isForwardThrustActive = false;
-        nodeBurnActive = false;
-        activeBurnUsesVector = false;
-        activeBurnVectorWorld = Vector3.zero;
-        SetActiveBurnBody(null);
-        ReleaseThrustTimeScaleLimit();
-        StopThrustVisuals();
-        ctx?.RocketThrustAudio?.SetThrustActive(false);
-        if (changed)
-            ctx?.UIRoot?.RefreshFlightUi();
-    }
-
-    private void SetActiveBurnBody(NBody body)
-    {
-        if (activeBurnBody != body && activeBurnBody != null)
-        {
-            activeBurnBody.isThrusting = false;
-            if (activeBurnBody.TryGetComponent(out AttitudeController attitude))
-                attitude.lockNormalParity = false;
-        }
-
-        activeBurnBody = body;
-        if (body != null)
-            body.isThrusting = true;
-    }
-
-    /// <summary>Stops shared thrust resources only when they belong to this body.</summary>
-    public void StopThrustForBody(NBody body)
-    {
-        if (body == null) return;
-        if (activeBurnBody == body || (isForwardThrustActive && ResolveActiveShip() == body))
-            StopAllThrust();
+        bool active = IsPresentingThrust;
+        if (active) EnsureThrustTimeScaleLimit();
         else
-            body.isThrusting = false;
+        {
+            ReleaseThrustTimeScaleLimit();
+            StopThrustVisuals();
+        }
+        ctx?.RocketThrustAudio?.SetThrustActive(active);
+        ctx?.UIRoot?.RefreshFlightUi();
     }
 
-    /// <summary>
-    /// UI Button Handlers
-    /// </summary>
+    internal void StopManualThrustAndEffects()
+    {
+        if (!IsPresentingThrust) return;
+        if (manualBody != null)
+        {
+            var body = manualBody;
+            manualBody = null;
+            body.ThrustChanged -= OnManualThrustChanged;
+            if (ctx != null) ctx.Uplinks.BeforeNextSlice -= RecheckManualContact;
+            body.state.force = Vector3.zero;
+            if (body.isThrusting) body.StopThrust();
+        }
+        displayedBurn = null;
+        RefreshEffects();
+    }
+
+    private void OnManualThrustChanged(NBody body)
+    {
+        if (!body.isThrusting) StopManualThrustAndEffects();
+    }
+
     public void StartForwardThrust()
     {
-        if (!CanStartManualThrust() || ctx?.CanUplink(ResolveActiveShip()) == false)
+        var ship = cameraController?.CurrentBody;
+        if (IsPresentingThrust || ctx?.IsMissionReview == true || !ship || ship.NextCommand != null ||
+            !ship.HasUsableThrust || ctx?.CanUplink(ship) == false)
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;
         }
-
-        NBody ship = ResolveActiveShip();
-        if (ship == null || !ship.HasUsableThrust) return;
-        EnsureThrustTimeScaleLimit();
-        SetActiveBurnBody(ship);
-        isForwardThrustActive = true;
-        ctx?.RocketThrustAudio?.SetThrustActive(true);
+        manualBody = ship;
+        ship.ThrustChanged += OnManualThrustChanged;
+        if (ctx != null) ctx.Uplinks.BeforeNextSlice += RecheckManualContact;
+        ship.isThrusting = true;
+        RefreshEffects();
     }
+
     public void StopForwardThrust()
     {
-        if (nodeBurnActive)
-        {
-            EventSystem.current?.SetSelectedGameObject(null);
-            return;
-        }
-
-        StopAllThrust();
+        if (manualBody != null) StopManualThrustAndEffects();
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
@@ -375,152 +300,9 @@ public class ThrustController : MonoBehaviour
         timeController?.EndTemporaryMaxTimeScale();
     }
 
-    // Called once immediately before integration, after manual force has been queued.
-    internal ScheduledBurn PrepareSimulationStep(
-        IReadOnlyList<NBody> bodies, IReadOnlyList<AttitudeController> attitudes, float stepDt)
+    private void RecheckManualContact()
     {
-        ManeuverNode node = ctx?.ManeuverNodeManager != null ? ctx.ManeuverNodeManager.CurrentNode : null;
-        NBody target = node != null && node.isFinalized ? node.targetBody : null;
-        AttitudeController targetAttitude = null;
-        bool targetRegistered = false;
-
-        for (int i = 0; i < bodies.Count; i++)
-        {
-            NBody body = bodies[i];
-            AttitudeController attitude = i < attitudes.Count ? attitudes[i] : null;
-            if (body != null && body == target)
-            {
-                targetRegistered = true;
-                targetAttitude = attitude;
-                continue;
-            }
-
-            if (attitude != null)
-                attitude.lockNormalParity = false;
-            if (body != null && body != activeBurnBody)
-                body.isThrusting = false;
-        }
-
-        if (nodeBurnActive && (target == null || !targetRegistered || activeBurnBody != target))
-            StopAllThrust();
-
-        if (target == null || !targetRegistered)
-            return default;
-
-        if (!target.isReferenceOrbit)
-            UpdateNodeBurnLifecycle(target, targetAttitude, node, stepDt);
-
-        // Completion can promote another manual or rendezvous burn inside this tick.
-        if (ctx.ManeuverNodeManager.CurrentNode != node)
-            return ctx.ManeuverNodeManager.CurrentNode != null
-                ? PrepareSimulationStep(bodies, attitudes, stepDt) : default;
-
-        return new ScheduledBurn(node, target.EffectiveThrustNewtons);
-    }
-
-    private void UpdateNodeBurnLifecycle(NBody body, AttitudeController attitude, ManeuverNode node, float stepDt)
-    {
-        BodyRuntimeCoordinator runtime = ctx?.BodyRuntimeCoordinator;
-        if (body == null || node == null || runtime == null)
-            return;
-
-        double simTime = runtime.SimulationTimeSeconds;
-        double stepEndTime = simTime + Mathf.Max(0f, stepDt);
-        UpdateNodeBurnAttitude(attitude, node, simTime);
-
-        if (simTime >= ManeuverBurnMath.GetBurnEndTime(node))
-        {
-            StopThrustForBody(body);
-            ctx?.ManeuverNodeManager?.CompleteNode(node);
-        }
-        else if (ManeuverBurnMath.DoesBurnOverlap(node, body, simTime, stepEndTime))
-        {
-            StartNodeBurn(node);
-        }
-        else if (body.isThrusting)
-        {
-            StopThrustForBody(body);
-        }
-    }
-
-    internal static void UpdateNodeBurnAttitude(
-        AttitudeController attitude,
-        ManeuverNode node,
-        double simTime)
-    {
-        if (attitude == null || node == null)
-            return;
-
-        bool inBurnPhase =
-            simTime >= node.burnTime - AttitudeLeadTime &&
-            simTime < ManeuverBurnMath.GetBurnEndTime(node);
-
-        if (inBurnPhase)
-        {
-            if (node.usesVectorDirection)
-            {
-                Vector3 direction = node.vectorDirectionWorld;
-                if (float.IsFinite(direction.x) && float.IsFinite(direction.y) &&
-                    float.IsFinite(direction.z) && direction.sqrMagnitude > 1e-8f)
-                {
-                    attitude.SetInertialDirection(direction);
-                    if (attitude.mode != AttitudeController.PointingMode.Inertial)
-                        attitude.SetMode(AttitudeController.PointingMode.Inertial);
-                }
-                attitude.lockNormalParity = false;
-                return;
-            }
-            AttitudeController.PointingMode desiredMode = MapBurnTypeToAttitude(node.burnType);
-            if (attitude.mode != desiredMode)
-                attitude.SetMode(desiredMode);
-
-            attitude.lockNormalParity = true;
-            return;
-        }
-
-        attitude.lockNormalParity = false;
-    }
-
-    private static AttitudeController.PointingMode MapBurnTypeToAttitude(BurnType burnType)
-    {
-        switch (burnType)
-        {
-            case BurnType.Prograde:
-                return AttitudeController.PointingMode.Velocity;
-
-            case BurnType.Retrograde:
-                return AttitudeController.PointingMode.Retrograde;
-
-            case BurnType.RadialIn:
-                return AttitudeController.PointingMode.Nadir;
-
-            case BurnType.RadialOut:
-                return AttitudeController.PointingMode.Zenith;
-
-            case BurnType.Normal:
-                return AttitudeController.PointingMode.Normal;
-
-            case BurnType.AntiNormal:
-                return AttitudeController.PointingMode.AntiNormal;
-
-            default:
-                return AttitudeController.PointingMode.Velocity;
-        }
-    }
-
-    private bool CanStartManualThrust()
-    {
-        if (nodeBurnActive || ctx?.IsMissionReview == true || ResolveActiveShip()?.NextCommand!=null)
-            return false;
-
-        ManeuverNode node = ctx != null && ctx.ManeuverNodeManager != null
-            ? ctx.ManeuverNodeManager.CurrentNode
-            : null;
-
-        if (node == null || !node.isFinalized)
-            return true;
-
-        NBody activeShip = ResolveActiveShip();
-        return node.targetBody == null || node.targetBody != activeShip;
+        if (manualBody != null && ctx?.CanUplink(manualBody) == false)
+            StopManualThrustAndEffects();
     }
 }

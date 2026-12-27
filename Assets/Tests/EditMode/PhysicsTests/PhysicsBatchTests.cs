@@ -167,7 +167,6 @@ public class PhysicsBatchTests
         var stepper = typeof(BodyService).GetField("physicsStepper", flags).GetValue(rig.BodyService);
         void Call(string method, params object[] args) => stepper.GetType().GetMethod(method, flags).Invoke(stepper, args);
         Call("UpdateGravitationalParameter");
-        object burn = null;
         if (scheduled)
         {
             var first = rig.Satellites[0];
@@ -175,13 +174,12 @@ public class PhysicsBatchTests
             var manager = rig.Ctx.ManeuverNodeManager = rig.Root.AddComponent<ManeuverNodeManager>();
             var node = new ManeuverNode { targetBody = first, isFinalized = true, duration = 2,
                 usesVectorDirection = true, vectorDirectionWorld = Vector3.forward };
-            typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
-            var commandType = stepper.GetType().Assembly.GetType("ScheduledBurn");
-            burn = Activator.CreateInstance(commandType, node, first.EffectiveThrustNewtons);
+            first.ScheduleCommand(node);
+            manager.AttachSchedule(first);
         }
-        Call("PrepareBodyBuffers", 2, burn);
+        Call("PrepareBodyBuffers", 2);
         // At 1.25 s the second body alone cannot close the gap.
-        Call("IntegrateChunk", 2, scheduled ? 1.25f : 2f, burn, scheduled ? 0 : -1, Vector3.zero);
+        Call("IntegrateChunk", 2, scheduled ? 1.25 : 2.0, Vector3.zero);
         Assert.AreEqual(expected, events);
         if (expected > 0) Assert.AreEqual(0.002, Math.Abs(contact.z), 1e-7);
     }

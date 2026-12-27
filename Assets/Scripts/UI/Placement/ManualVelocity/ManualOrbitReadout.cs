@@ -46,9 +46,9 @@ public sealed class ManualOrbitReadout
         }
 
         float centralRadius = (float)centralBody.radius;
-        float perigeeKm = (orbit.perigeeRadius - centralRadius) * kilometersPerUnit;
+        float perigeeKm = (float)OrbitalCalculations.RadialAltitudeKm(orbit.perigeeRadius, centralRadius, kilometersPerUnit);
         float? apogeeKm = orbit.apogeeRadius >= 0f
-            ? (orbit.apogeeRadius - centralRadius) * kilometersPerUnit
+            ? (float)OrbitalCalculations.RadialAltitudeKm(orbit.apogeeRadius, centralRadius, kilometersPerUnit)
             : null;
         float? semiMajorKm = orbit.semiMajorAxis > 0f ? orbit.semiMajorAxis * kilometersPerUnit : null;
         float? periodSeconds = orbit.orbitalPeriod > 0f ? orbit.orbitalPeriod : null;

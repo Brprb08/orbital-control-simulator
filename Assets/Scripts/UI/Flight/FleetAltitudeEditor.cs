@@ -70,7 +70,7 @@ internal sealed partial class GroundTrackMap
             targetPerigee.image.color = apogee ? Idle : Active;
             var orbit = PostBurnOrbit(focusedResult.Node);
             var earth = Ctx.BodyService.CentralBody;
-            double km = ((apogee ? orbit.apogeeRadius : orbit.perigeeRadius) - earth.radius) * SimulationUnits.KilometersPerUnit;
+            double km = OrbitalCalculations.RadialAltitudeKm(apogee ? orbit.apogeeRadius : orbit.perigeeRadius, earth.radius);
             altitudeInput.SetTextWithoutNotify(orbit.isValid && km > 0 ? km.ToString("0.###", CultureInfo.InvariantCulture) : "");
             altitudeStatus.text = "";
         }

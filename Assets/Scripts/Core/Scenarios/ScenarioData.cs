@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Unity.Mathematics;
 
 // Version 2 wire format. Distances are SI, axes are the simulator's inertial X/Y/Z.
 // Never put Unity objects in these records. IO and validation run on a worker.
@@ -83,7 +84,12 @@ public sealed class ScenarioData
         public bool disabled, localMask;
         public float elevation;
         public double offlineFrom, offlineUntil;
-        internal Site Copy() => (Site)MemberwiseClone();
+        internal Site Copy()
+        {
+            var copy = (Site)MemberwiseClone();
+            copy.normal = (float[])normal?.Clone();
+            return copy;
+        }
         internal int Capacity => channels==0 ? 1 : channels;
     }
 
@@ -166,11 +172,15 @@ public sealed class ScenarioData
     private static string Invalid(Craft c)
     {
         if (c == null || !TextOK(c.id,100) || !TextOK(c.name,128)) return "invalid name or identifier";
-        if (!Range(Length(c.positionM), 4.01e8, 6378100)) return "position outside simulation bounds";
+        if (!Range(Length(c.positionM), 4.01e8)) return "position outside simulation bounds";
         if (!Range(Length(c.velocityMps), 1e7)) return "invalid velocity";
         if (!SimulationLimits.ValidMasses(c.dryKg,c.fuelKg) || !Range(c.deltaVMps,1e15)) return "invalid mass, fuel or delta-v";
         if (!Range(c.radiusM,301,1) || !Range(c.dragAreaM2,SimulationLimits.MaxDragAreaM2) || !Range(c.dragCoefficient,1e6) ||
             !Range(c.density,1e16)) return "invalid size or drag";
+        // Use the same Earth-relative axes and physical radii as live collision checks.
+        var offset = new double3(c.positionM[0], c.positionM[1], c.positionM[2]) / SimulationUnits.MetersPerUnit;
+        if (Wgs84.Inside(offset, (float)PhysicsConstants.EarthRadiusUnits, c.radiusM / SimulationUnits.MetersPerUnit))
+            return "position outside simulation bounds";
         if (!Range(c.thrustN,NBody.MaxThrustNewtons) || !Range(c.ispS,SimulationLimits.MaxIspSeconds,SimulationLimits.MinIspSeconds) ||
             !Range(c.throttle,SimulationLimits.MaxThrustScale) || !Range(c.thrustN*c.throttle,NBody.MaxThrustNewtons)) return "invalid engine";
         if (!Vector(c.rotation,4) || !Vector(c.direction,3,false) || !Range(c.pointing,8) ||

@@ -395,10 +395,9 @@ internal sealed partial class GroundTrackMap
             bool closed=o.eccentricity<1 && o.apogeeRadius>0;
             if (!angles)
             {
-                double km=SimulationUnits.KilometersPerUnit;
-                string ap=closed ? $"{(o.apogeeRadius-earth.radius)*km:N1} km" : "Open";
+                string ap=closed ? $"{OrbitalCalculations.RadialAltitudeKm(o.apogeeRadius,earth.radius):N1} km" : "Open";
                 string period=closed ? FleetClock(o.orbitalPeriod) : "-";
-                Metric(2,"Perigee",$"{(o.perigeeRadius-earth.radius)*km:N1} km");
+                Metric(2,"Perigee",$"{OrbitalCalculations.RadialAltitudeKm(o.perigeeRadius,earth.radius):N1} km");
                 Metric(3,"Apogee",ap);
                 Metric(4,"Inclination",$"{o.inclination:F3}°");
                 Metric(5,"Eccentricity",$"{o.eccentricity:F6}");

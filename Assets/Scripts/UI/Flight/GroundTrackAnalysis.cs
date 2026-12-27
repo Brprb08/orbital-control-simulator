@@ -166,7 +166,7 @@ internal sealed partial class GroundTrackMap
         liveSites.rectTransform.sizeDelta = new Vector2(p.Sites.Count > 1 ? 370 : 526, 46);
         liveSites.rectTransform.anchoredPosition = new Vector2(p.Sites.Count > 1 ? -78 : 0, 152);
         liveSites.text = p.ActiveSite < 0 ? "Place a station on the map for contact and outage times." :
-            $"{active}/{p.Sites.Count} online<pos=48%>GS{stationIds[p.ActiveSite]:00}   {focusLinks} links";
+            $"{active}/{p.Sites.Count} online<pos=48%>GS{stations.Id(p.ActiveSite):00}   {focusLinks} links";
     }
 
     private void LaunchForecast(GroundTrackPlot p, double now)
@@ -257,7 +257,7 @@ internal sealed partial class GroundTrackMap
             $"Continuously covered area<pos=80%>{Percent(forecast.Continuous)}\n" +
             $"Mean downtime per location<pos=80%>{Duration(seconds * (1 - forecast.Average))}";
         if (p.ActiveSite < 0) return;
-        stationStats.text = $"{Cyan}GS{stationIds[p.ActiveSite]:00} CONTACT</color>\n" +
+        stationStats.text = $"{Cyan}GS{stations.Id(p.ActiveSite):00} CONTACT</color>\n" +
             $"Uptime<pos=28%>{Percent(1 - (double)forecast.OutageSeconds / seconds)}<pos=52%>Gaps<pos=80%>{forecast.Gaps}\n" +
             $"Total outage<pos=28%>{Duration(forecast.OutageSeconds)}<pos=52%>Longest gap<pos=80%>{Duration(forecast.LongestGap)}\n" +
             $"Any station linked<pos=80%>{Percent((double)forecast.NetworkSeconds / seconds)}";

@@ -271,11 +271,11 @@ public sealed partial class ScenarioMenu
         Option("Load",()=>Guard("Replace simulation",()=>Read(path)));
         if (tab==0)
         {
-            if (File.Exists(path+".bak")) Option("Load previous version",()=>Guard("Restore backup",()=>Read(path,true)));
+            if (File.Exists(path+".bak"))
+                Option("Load previous version",()=>Guard("Restore backup",()=>Read(path,true),backupOf:path));
             Option("Rename",()=>NamePage("Rename scenario",Path.GetFileNameWithoutExtension(path),name=>
             {
-                string target=ScenarioStore.Named(store.Saves,name,".orbit");
-                if (File.Exists(target) || File.Exists(target+".bak")) throw new IOException("Name already in use.");
+                string target=store.NewSavePath(name);
                 File.Move(path,target);
                 try { if (File.Exists(path+".bak")) File.Move(path+".bak",target+".bak"); }
                 catch { File.Move(target,path); throw; }

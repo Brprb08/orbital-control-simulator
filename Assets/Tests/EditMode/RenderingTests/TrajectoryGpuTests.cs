@@ -224,10 +224,19 @@ public class TrajectoryGpuTests
         body.isThrusting = true;
         Assert.IsFalse(TryDisplay());
         body.isThrusting = false;
-        var moon = new GameObject("Moon");
+        var satellite = new GameObject("Moon") { tag = "Satellite" };
+        satellite.transform.SetParent(rig.Root.transform);
+        var namedMoon = satellite.AddComponent<NBody>();
+        rig.BodyService.Register(namedMoon);
+        Assert.IsTrue(TryDisplay());
+        CollectionAssert.AreEqual(new[] { rig.Earth }, rig.BodyService.PredictionSourcesFor(body));
+
+        var moon = new GameObject("Moon") { tag = "Planet" };
         moon.transform.SetParent(rig.Root.transform);
-        rig.BodyService.Register(moon.AddComponent<NBody>());
+        var lunarBody = moon.AddComponent<NBody>();
+        rig.BodyService.Register(lunarBody);
         Assert.IsFalse(TryDisplay());
+        CollectionAssert.AreEqual(new[] { rig.Earth, lunarBody }, rig.BodyService.PredictionSourcesFor(body));
     }
 
     [Test]

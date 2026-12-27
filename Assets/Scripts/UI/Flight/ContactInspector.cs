@@ -103,7 +103,7 @@ internal sealed partial class GroundTrackMap
             inspected = new StationPass(forecast, i);
             graphs.Pass = inspected;
             graphs.SetVerticesDirty();
-            passName.text = $"GS{stationIds[lastFocus]:00}    /    {pathNames[inspected.Member]}";
+            passName.text = $"GS{stations.Id(lastFocus):00}    /    {pathNames[inspected.Member]}";
             string rise = inspected.AlreadyUp ? "Already online at start" : $"Acquired  +{Stamp(inspected.Start)}";
             string loss = inspected.StillUp ? "Online at end" : $"Lost  +{Stamp(inspected.End)}";
             string length = inspected.AlreadyUp || inspected.StillUp ? "Time in window" : "Pass duration";

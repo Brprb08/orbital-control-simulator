@@ -176,7 +176,8 @@ public class NBody_EditModeTests
         var manager = rig.Root.AddComponent<ManeuverNodeManager>();
         rig.Ctx.ManeuverNodeManager = manager;
         var node = new ManeuverNode { targetBody = body, burnType = type, burnTime = 0.005f, duration = 0.047f, isFinalized = true };
-        typeof(ManeuverNodeManager).GetProperty("CurrentNode").SetValue(manager, node);
+        body.ScheduleCommand(node);
+        manager.AttachSchedule(body);
         Assert.IsFalse(body.TryConfigurePropulsion(20000, 300));
         Assert.IsFalse(body.TrySetMassKilograms(1000));
         Assert.IsFalse(body.TrySetFuelMassKilograms(0));

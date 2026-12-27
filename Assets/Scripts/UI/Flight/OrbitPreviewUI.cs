@@ -79,7 +79,7 @@ public class OrbitPreviewUI : MonoBehaviour
         void Altitude(TMP_Text label, string name, float next, float previous, bool compare)
         {
             if (label == null) return;
-            float km = (next - radius) * SimulationUnits.KilometersPerUnit;
+            float km = (float)OrbitalCalculations.RadialAltitudeKm(next, radius);
             float delta = (next - previous) * SimulationUnits.KilometersPerUnit;
             label.text = Row(name, Distance(km), compare ? Change(delta, " km") : "");
         }

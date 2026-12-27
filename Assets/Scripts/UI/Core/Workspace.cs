@@ -94,7 +94,7 @@ public partial class UIRoot
                 HasContact(cameraTracker.CurrentBody) ? "Fleet  [F]    /    Uplink live" : "Fleet  [F]    /    No uplink";
         }
         UIHelpers.SetActive(findMember.gameObject,visible && !flightUI.Rendezvous.IsModeActive &&
-            searchable && !ctx.ThrustController.IsNodeBurnActive);
+            searchable && ctx.ManeuverNodeManager?.TrackedBurnInProgress != true);
         bool tools=visible && !flightUI.Rendezvous.IsModeActive;
         inspector.gameObject.SetActive(tools);
         FlightHud.Disclosure(inspector,"Satellite tools",!folded);

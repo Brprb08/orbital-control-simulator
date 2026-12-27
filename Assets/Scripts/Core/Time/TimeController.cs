@@ -203,7 +203,7 @@ public class TimeController : MonoBehaviour
     public void TogglePause()
     {
         if (planningHold) return;
-        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsNodeBurnInProgress)
+        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsTrackedBurnInProgress)
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;

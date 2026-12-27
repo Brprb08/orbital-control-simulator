@@ -102,7 +102,8 @@ internal sealed partial class GroundTrackMap
         internal FleetOperations(GroundTrackMap owner)
         {
             map = owner;
-            forecast = new FleetForecast(owner);
+            forecast = new FleetForecast(Ctx.BodyService, Ctx.Uplinks.Stations);
+            Ctx.Uplinks.Stations.Changed += forecast.Stop;
             shade = Box(map.root.parent,"Fleet Operations",0,0,0,0);
             shade.anchorMin = Vector2.zero;
             shade.anchorMax = Vector2.one;
@@ -278,6 +279,7 @@ internal sealed partial class GroundTrackMap
             if (corrections != null) EndCorrections();
             else if (holding && Ctx.TimeController) Ctx.TimeController.EndPlanningHold();
             holding = false;
+            Ctx.Uplinks.Stations.Changed -= forecast.Stop;
             forecast.Stop();
             foreach (var orbit in previewOrbits)
                 if (orbit.Line) UnityEngine.Object.Destroy(orbit.Line.gameObject);
@@ -327,8 +329,7 @@ internal sealed partial class GroundTrackMap
         private void Track()
         {
             if (confirmRules) { SetRules(); return; }
-            if (PlanLocked || current == null || !current.Body || Ctx.ThrustController.IsThrusting ||
-                Ctx.BodyRuntimeCoordinator.IsNodeBurnInProgress) return;
+            if (PlanLocked || current == null || !current.Body || Ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
             Close();
             Ctx.CameraController.TrackBodyPreservingCameraMode(current.Body);
         }

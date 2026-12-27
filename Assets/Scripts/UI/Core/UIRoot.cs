@@ -76,7 +76,7 @@ public partial class UIRoot : MonoBehaviour
     private GlobeComms comms;
     internal bool ViewingFleetNodes => groundTrack?.ViewingFleetNodes == true;
     internal bool FleetOpen => groundTrack?.FleetOpen == true;
-    internal bool HasContact(NBody body) => groundTrack?.Contact(body).Site > 0;
+    internal bool HasContact(NBody body) => ctx.Uplinks.Contact(body).Site > 0;
     internal bool FlightPickerOpen => FleetOpen || groundTrack?.FlightPickerOpen == true;
     internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
     internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
@@ -200,7 +200,7 @@ public partial class UIRoot : MonoBehaviour
 
     private void OpenFleet()
     {
-        if (ctx.IsMission || ctx.TimeController.IsPlanningHeld || ctx.ThrustController.IsThrusting ||
+        if (ctx.IsMission || ctx.TimeController.IsPlanningHeld || ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting == true ||
             FlightPickerOpen || GroundTrackOpen || !mapButton || !mapButton.gameObject.activeInHierarchy ||
             ctx.BodyService.SatelliteCount == 0 || ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true) return;
         EnsureMap();
@@ -216,14 +216,18 @@ public partial class UIRoot : MonoBehaviour
         UpdateWorkspace();
     }
 
-    internal ScenarioData.Communications CaptureCommunications() =>
-        groundTrack?.CaptureSettings(comms.DisplayMode) ?? new ScenarioData.Communications();
+    internal void CaptureCommunicationsView(ScenarioData.Communications data)
+    {
+        if (groundTrack == null) return;
+        data.globe = comms.DisplayMode;
+        groundTrack.CaptureView(data);
+    }
 
-    internal void LoadCommunications(ScenarioData.Communications data, System.Collections.Generic.Dictionary<string,NBody> bodies)
+    internal void RestoreCommunicationsView(ScenarioData.Communications data, System.Collections.Generic.Dictionary<string,NBody> bodies)
     {
         EnsureMap();
         comms.DisplayMode = data.globe;
-        groundTrack.LoadSettings(data, bodies);
+        groundTrack.RestoreView(data, bodies);
     }
 
     private void EnsureMap()
@@ -250,7 +254,7 @@ public partial class UIRoot : MonoBehaviour
         targetPicker?.Sync();
         groundTrack?.CheckDropdown();
         groundTrack?.TickTransfer(cameraTracker.IsEarthView && mapButton && mapButton.gameObject.activeInHierarchy &&
-            !ctx.IsMission && !ctx.TimeController.IsPlanningHeld && !ctx.ThrustController.IsThrusting &&
+            !ctx.IsMission && !ctx.TimeController.IsPlanningHeld && ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true &&
             tutorialController?.IsOpen!=true && !flightUI.Rendezvous.IsModeActive,
             flightUI.PanelState!=0 && gameplayVisible);
         UpdateWorkspace();
@@ -365,7 +369,7 @@ public partial class UIRoot : MonoBehaviour
     private Visibility CurrentView() => new Visibility(cameraTracker.Mode,
         ctx.PendingVelocityPlacementController != null && ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive,
         gameplayVisible, flightUI.Rendezvous.IsModeActive,
-        ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive, ctx.IsMissionReview, ctx.ManeuverNodeManager.HasRendezvousPlan);
+        ctx.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true, ctx.IsMissionReview, ctx.ManeuverNodeManager.HasRendezvousPlan);
 
     private void RefreshAll()
     {
@@ -435,7 +439,7 @@ public partial class UIRoot : MonoBehaviour
 
     private void OnFreeCamPressed()
     {
-        if (ctx != null && ctx.ThrustController != null && ctx.ThrustController.IsNodeBurnActive)
+        if (ctx?.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true)
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;

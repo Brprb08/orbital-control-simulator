@@ -112,7 +112,7 @@ public sealed partial class FleetOperationsTests
         Assert.IsTrue(map.FleetOpen);
         var before=ctx.CameraController.CurrentBody;
         for (int i=0;i<10;i++) Click("Next");
-        Assert.AreEqual(craft[10].ScenarioId,map.CaptureSettings(0).fleet.body);
+        Assert.AreEqual(craft[10].ScenarioId,CaptureSettings().fleet.body);
         Click("Previous");
         Assert.AreSame(before,ctx.CameraController.CurrentBody);
         string previous="Overview";
@@ -122,16 +122,16 @@ public sealed partial class FleetOperationsTests
             Click(view);
             previous=view;
         }
-        var saved=map.CaptureSettings(0);
+        var saved=CaptureSettings();
         Assert.AreEqual(6,saved.fleet.tab);
         Assert.AreEqual(craft[9].ScenarioId,saved.fleet.body);
         CollectionAssert.Contains(saved.fleet.expanded,"g:fleet:0");
         Click("Close   [F]");
         Assert.IsFalse(map.FleetOpen);
-        map.LoadSettings(saved,craft.ToDictionary(c=>c.ScenarioId));
+        LoadSettings(saved,craft.ToDictionary(c=>c.ScenarioId));
         map.OpenFleet();
         Click("Next");
-        Assert.AreEqual(craft[10].ScenarioId,map.CaptureSettings(0).fleet.body);
+        Assert.AreEqual(craft[10].ScenarioId,CaptureSettings().fleet.body);
     }
 
     [Test]
@@ -145,11 +145,11 @@ public sealed partial class FleetOperationsTests
         Assert.IsTrue(Shown("1-10 of 50"));
         Click("Select matches");
         Click("Next page");
-        Assert.AreEqual(craft[10].ScenarioId,map.CaptureSettings(0).fleet.body);
+        Assert.AreEqual(craft[10].ScenarioId,CaptureSettings().fleet.body);
         Assert.IsTrue(Shown("11-20 of 50"));
         Assert.IsTrue(Shown("Choose command (50)"));
         Click("Previous page");
-        Assert.AreEqual(craft[0].ScenarioId,map.CaptureSettings(0).fleet.body);
+        Assert.AreEqual(craft[0].ScenarioId,CaptureSettings().fleet.body);
         Circular(craft[0],700);
         Schedule(craft[0],90,1,BurnType.Prograde);
         Click("Clear");
@@ -185,13 +185,13 @@ public sealed partial class FleetOperationsTests
         map.OpenFleet();
         var query=root.GetComponentInChildren<TMP_InputField>();
         query.text="P04-02";
-        var state=map.CaptureSettings(0);
+        var state=CaptureSettings();
         Assert.AreEqual(craft[31].ScenarioId,state.fleet.body);
         Assert.AreEqual("P04-02",state.fleet.search);
         Click("More tools");
         Click("Mode   /   Sandbox");
         Click("Apply preset");
-        Assert.IsTrue(map.CaptureSettings(0).requireUplink);
+        Assert.IsTrue(CaptureSettings().requireUplink);
         Assert.IsFalse(ctx.CanUplink(craft[31]));
         Click("More tools");
         Click("Mode   /   Ground control");
@@ -225,7 +225,7 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(35,craft[31].FuelMassKilograms);
         Assert.AreEqual(100,craft[31].FuelReferenceKg);
         Assert.IsFalse(ctx.RequireUplink);
-        Assert.AreEqual("g:fleet:3",map.CaptureSettings(0).fleet.groupKey);
+        Assert.AreEqual("g:fleet:3",CaptureSettings().fleet.groupKey);
     }
 
     [Test]
@@ -234,7 +234,7 @@ public sealed partial class FleetOperationsTests
         craft[0].GetComponent<ConstellationMember>().Configure("other","Other",0,0,0);
         ctx.CameraController.TrackBody(craft[35]);
         map.OpenFleet();
-        var state=map.CaptureSettings(0).fleet;
+        var state=CaptureSettings().fleet;
         Assert.AreEqual("g:fleet",state.groupKey);
         Assert.AreEqual(craft[35].ScenarioId,state.body);
         Click("Select constellation");
@@ -243,7 +243,7 @@ public sealed partial class FleetOperationsTests
         Click("Close");
         Click("Test");
         Click("All spacecraft");
-        Assert.IsNull(map.CaptureSettings(0).fleet.groupKey);
+        Assert.IsNull(CaptureSettings().fleet.groupKey);
     }
 
     [Test]
@@ -262,7 +262,7 @@ public sealed partial class FleetOperationsTests
         Click("Back to Fleet");
         Assert.IsTrue(map.FleetOpen);
         Assert.IsFalse(map.IsOpen);
-        var state=map.CaptureSettings(0).fleet;
+        var state=CaptureSettings().fleet;
         Assert.AreEqual(5,state.tab);
         Assert.AreEqual(b.ScenarioId,state.body);
         Assert.IsTrue(root.GetComponentsInChildren<TMP_Text>().Any(t=>
@@ -281,7 +281,7 @@ public sealed partial class FleetOperationsTests
         var search=root.GetComponentsInChildren<TMP_InputField>().Single(t=>t.name=="Find spacecraft");
         search.text="P05-09";
         Click("Test P05-09     /     Test   /   P05-09");
-        var view=map.CaptureSettings(0).fleet;
+        var view=CaptureSettings().fleet;
         Assert.AreEqual(craft[48].ScenarioId,view.body);
         CollectionAssert.Contains(view.expanded,"g:fleet:4");
         Assert.AreSame(before,ctx.CameraController.CurrentBody);
@@ -413,7 +413,7 @@ public sealed partial class FleetOperationsTests
         registry.RegisterConstellation("a",layout,craft.Take(2).ToArray());
         registry.RegisterConstellation("b",layout,craft.Skip(2).Take(2).ToArray());
         ctx.CameraController.TrackBody(craft[0]);
-        map.LoadSettings(new ScenarioData.Communications {selectedId=craft[0].ScenarioId,cones=2},
+        LoadSettings(new ScenarioData.Communications {selectedId=craft[0].ScenarioId,cones=2},
             craft.ToDictionary(b=>b.ScenarioId));
         var state=(CameraTrackingState)typeof(CameraController).GetField("_state",
             System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(ctx.CameraController);
@@ -1125,14 +1125,13 @@ public sealed partial class FleetOperationsTests
         var review=cmd.Preview(ctx,b);
         Assert.IsNull(review.Error,review.Error);
         Assert.AreEqual(1,ctx.Uplinks.Journal.Submit(ctx,cmd,new[]{review}));
-        var saved=map.CaptureSettings(0);
+        var saved=CaptureSettings();
         Assert.IsTrue(GroundUplinks.Valid(saved.outbox.Single(),craft.Select(x=>x.ScenarioId).ToHashSet(),0));
-        map.LoadSettings(saved,craft.ToDictionary(x=>x.ScenarioId));
+        LoadSettings(saved,craft.ToDictionary(x=>x.ScenarioId));
         using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
         runner.Step(130);
         Assert.IsNull(b.NextCommand);
-        AddSite();
-        ctx.Uplinks.Stations[0]=b.state.position.ToVector3().normalized;
+        AddSite(b.state.position.ToVector3().normalized);
         runner.Step(7);
         Assert.AreEqual(2,b.Onboard.Count);
         Assert.IsTrue(b.NextCommand.usesVectorDirection);
@@ -1450,7 +1449,7 @@ public sealed partial class FleetOperationsTests
             for(int i=0;i<50;i++) map.TickFleet();
             Click("Confirm for 50 ready spacecraft");
             Assert.AreSame(craft[0],ctx.ManeuverNodeManager.CurrentNode.targetBody);
-            Assert.AreEqual(49,craft.Count(b=>b.NextCommand!=null));
+            Assert.AreEqual(50,craft.Count(b=>b.NextCommand!=null));
             Click("Close   [F]");
             using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
             var overlay=root.AddComponent<ConstellationTrajectoryOverlay>();
@@ -1539,7 +1538,7 @@ public sealed partial class FleetOperationsTests
     }
 
     [Test]
-    public void SwitchingBodiesRestoresOriginalQueueAndCancellationIsLocal()
+    public void SwitchingBodiesKeepsCommandsOnTheirSpacecraftAndCancellationIsLocal()
     {
         var a=craft[0];
         var b=craft[1];
@@ -1551,6 +1550,7 @@ public sealed partial class FleetOperationsTests
         var manager=ctx.ManeuverNodeManager;
         change.Invoke(manager,new object[]{null,a});
         Assert.AreSame(first.Node,manager.CurrentNode);
+        Assert.AreSame(first.Node,a.NextCommand);
         change.Invoke(manager,new object[]{a,b});
         Assert.AreSame(second.Node,manager.CurrentNode);
         Assert.AreSame(first.Node,a.NextCommand);
@@ -1558,7 +1558,8 @@ public sealed partial class FleetOperationsTests
         Assert.IsNull(manager.CurrentNode);
         change.Invoke(manager,new object[]{b,a});
         Assert.AreSame(first.Node,manager.CurrentNode);
-        Assert.Zero(a.Onboard.Count);
+        Assert.AreEqual(1,a.Onboard.Count);
+        Assert.AreSame(first.Node,a.NextCommand);
     }
 
     [Test]
@@ -1573,7 +1574,7 @@ public sealed partial class FleetOperationsTests
         Click("Burn timing   /   Upon receipt");
         Click("Fixed time");
         Click("Queue 1 for upload");
-        Assert.AreEqual(7,map.CaptureSettings(0).fleet.tab);
+        Assert.AreEqual(7,CaptureSettings().fleet.tab);
         Assert.IsNull(b.NextCommand);
         Click("Close   [F]");
         using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
@@ -1581,17 +1582,16 @@ public sealed partial class FleetOperationsTests
         Assert.Zero(ctx.Uplinks.First(b).Data.progress);
         AddSite();
         stepper.Step(3);
-        var settings=map.CaptureSettings(0);
+        var settings=CaptureSettings();
         Assert.AreEqual(3,settings.outbox[0].progress);
         Assert.AreEqual(1,settings.outbox[0].station);
-        map.LoadSettings(settings,craft.ToDictionary(c=>c.ScenarioId));
+        LoadSettings(settings,craft.ToDictionary(c=>c.ScenarioId));
         stepper.Step(3);
         Assert.AreEqual(3,settings.outbox[0].progress);
         Assert.IsNull(ctx.Uplinks.First(b));
         Assert.AreEqual(1,b.Onboard.Count);
         Assert.AreEqual(60,b.NextCommand.burnTime);
-        ctx.Uplinks.Stations.Clear();
-        ctx.Uplinks.StationIds.Clear();
+        ClearSites();
         stepper.Step(61);
         Assert.IsNull(b.NextCommand);
         Assert.AreEqual(1,b.DeliveredDeltaVMetersPerSecond,.001);
@@ -1635,6 +1635,280 @@ public sealed partial class FleetOperationsTests
     }
 
     [Test]
+    public void SingleTickBurnPublishesBothTransitionsWithoutControllerOrEditor()
+    {
+        PrepareNetwork(1);
+        ctx.RequireUplink=false;
+        var b=craft[0];
+        var command=Schedule(b,1,.125,BurnType.Normal).Node;
+        var changes=new List<bool>();
+        b.ThrustChanged+=craftBody=>changes.Add(craftBody.isThrusting);
+        int completions=0;
+        b.CommandCompleted+=finished=>{Assert.AreSame(command,finished); completions++;};
+        ctx.ThrustController=null;
+        ctx.ManeuverNodeManager=null;
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(3);
+        CollectionAssert.AreEqual(new[]{true,false},changes);
+        Assert.AreEqual(1,completions);
+        Assert.AreEqual(command.predictedPropulsiveDeltaVMetersPerSecond,b.DeliveredDeltaVMetersPerSecond,.0001);
+        Assert.Greater(b.DeliveredDeltaVMetersPerSecond,0);
+        Assert.IsNull(b.NextCommand);
+        Assert.False(ctx.BodyRuntimeCoordinator.AnySpacecraftThrusting);
+    }
+
+    [Test]
+    public void UploadAndSaveShareBurnParametersButOnlySaveRestoresExecution()
+    {
+        var b=craft[0];
+        var n=new ManeuverNode {targetBody=b, isFinalized=true, burnTime=21.125, duration=2.75,
+            usesVectorDirection=true, vectorDirectionWorld=Vector3.up, burnType=BurnType.Normal,
+            predictedPropulsiveDeltaVMetersPerSecond=7, pinnedWorldPosition=Vector3.right*700,
+            batch="batch", leg=1, moreInBatch=true, deliveredMps=2};
+        b.ScheduleCommand(n);
+        var upload=ScenarioPlan.ManualNode(b,ScenarioPlan.Command.FromManeuver(n));
+        var saved=ScenarioPlan.ManualNode(b,b.CaptureOnboard().Single());
+        foreach (var restored in new[] {upload,saved})
+        {
+            Assert.AreEqual(n.burnTime,restored.burnTime);
+            Assert.AreEqual(n.duration,restored.duration);
+            Assert.AreEqual(n.burnType,restored.burnType);
+            Assert.True(restored.usesVectorDirection);
+            Assert.AreEqual(n.vectorDirectionWorld,restored.vectorDirectionWorld);
+            Assert.AreEqual(n.predictedPropulsiveDeltaVMetersPerSecond,restored.predictedPropulsiveDeltaVMetersPerSecond);
+            Assert.AreEqual(n.pinnedWorldPosition,restored.pinnedWorldPosition);
+        }
+        Assert.IsNull(upload.batch);
+        Assert.AreEqual(0,upload.leg);
+        Assert.False(upload.moreInBatch);
+        Assert.AreEqual(0,upload.deliveredMps);
+        Assert.AreEqual(n.batch,saved.batch);
+        Assert.AreEqual(n.leg,saved.leg);
+        Assert.True(saved.moreInBatch);
+        Assert.AreEqual(n.deliveredMps,saved.deliveredMps);
+    }
+
+    [Test]
+    public void OnlySelectedBurnDrivesEffectsAndBackgroundBurnStillBlocksSaving()
+    {
+        PrepareNetwork(2);
+        ctx.RequireUplink=false;
+        TrackFirst();
+        var manager=ctx.ManeuverNodeManager;
+        var renderer=manager.trajectoryRenderer;
+        renderer.TrackedBodyChanged+=manager.OnTrackedBodyChanged;
+        var runtime=ctx.BodyRuntimeCoordinator;
+        var thrust=ctx.ThrustController;
+        var a=craft[0];
+        var b=craft[1];
+        Schedule(a,1,4,BurnType.Prograde);
+        Schedule(b,1,2,BurnType.Retrograde);
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(1.5f);
+        Assert.True(a.IsExecutingScheduledBurn && b.IsExecutingScheduledBurn);
+        Assert.True(runtime.IsTrackedBurnInProgress && runtime.AnySpacecraftThrusting);
+        Assert.True(thrust.IsShowingScheduledBurn);
+        thrust.StopManualThrustAndEffects();
+        Assert.False(thrust.IsPresentingThrust);
+        Assert.True(runtime.IsTrackedBurnInProgress && a.isThrusting);
+        renderer.SetTrackedBody(b);
+        Assert.True(thrust.IsShowingScheduledBurn);
+        runner.Step(2);
+        Assert.False(thrust.IsPresentingThrust || runtime.IsTrackedBurnInProgress);
+        Assert.False(b.isThrusting);
+        Assert.True(a.isThrusting && runtime.AnySpacecraftThrusting);
+        Assert.Throws<System.InvalidOperationException>(()=>manager.CapturePlan());
+        renderer.SetTrackedBody(a);
+        Assert.True(thrust.IsShowingScheduledBurn);
+        manager.CancelFor(a);
+        Assert.False(runtime.AnySpacecraftThrusting || thrust.IsPresentingThrust);
+        Assert.IsNull(manager.CapturePlan());
+    }
+
+    [Test]
+    public void SelectionOnlyChangesTheViewOfAnExistingPlan()
+    {
+        PrepareNetwork(2);
+        ctx.RequireUplink=false;
+        TrackFirst();
+        var manager=ctx.ManeuverNodeManager;
+        var renderer=manager.trajectoryRenderer;
+        renderer.TrackedBodyChanged+=manager.OnTrackedBodyChanged;
+        var a=craft[0];
+        var b=craft[1];
+        var first=Schedule(a,10,.4,BurnType.Normal).Node;
+        var last=Schedule(a,20,.2,BurnType.Prograde).Node;
+        var other=Schedule(b,30,1,BurnType.RadialOut).Node;
+        var history=a.CommandHistory.ToArray();
+        for(int i=0;i<25;i++)
+        {
+            renderer.SetTrackedBody(b);
+            Assert.AreSame(other,manager.CurrentNode);
+            renderer.SetTrackedBody(null);
+            Assert.IsFalse(manager.HasNode);
+            renderer.SetTrackedBody(a);
+            Assert.AreSame(first,manager.CurrentNode);
+            Assert.AreEqual(2,manager.CountFor(a));
+            CollectionAssert.AreEqual(new[]{first,last},a.Onboard);
+            Assert.AreSame(other,b.NextCommand);
+        }
+        CollectionAssert.AreEqual(history,a.CommandHistory);
+        Assert.False(a.CanEditFlightConfiguration);
+        manager.CancelFor(b);
+        Assert.AreSame(first,manager.CurrentNode);
+        Assert.IsNull(b.NextCommand);
+        Assert.AreEqual(2,manager.CapturePlan().burns.Length);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void RapidWarpAndTrackingChangesMatchSteadyFlightAndFixedUploads(bool j2)
+    {
+        PrepareNetwork(2);
+        AddSite();
+        TrackFirst();
+        ctx.EnableJ2=j2;
+        var manager=ctx.ManeuverNodeManager;
+        var renderer=manager.trajectoryRenderer;
+        renderer.TrackedBodyChanged+=manager.OnTrackedBodyChanged;
+        var clock=ctx.BodyRuntimeCoordinator;
+        var b=craft[0];
+        Assert.True(b.TryConfigurePropulsion(10000,300));
+        Assert.True(b.TrySetUnlimitedPropellant(false));
+        var start=b.state;
+        var neighbor=craft[1].state;
+        var rates=new[]{1f,4f,30f,100f,2f,2500f,.5f,10f};
+        float scale=Time.timeScale, fixedDt=Time.fixedDeltaTime;
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        (double3 p,double3 v,double fuel,double dv) Fly(bool switching,bool upload)
+        {
+            clock.RestoreClock(0,0);
+            ctx.RequireUplink=upload;
+            b.state=start;
+            craft[1].state=neighbor;
+            b.cumulativeDeltaVUsed=0;
+            Assert.True(b.TrySetFuelMassKilograms(100));
+            renderer.SetTrackedBody(b);
+            Schedule(b,20.113,.731,BurnType.Prograde);
+            Schedule(b,23.897,.235,BurnType.Normal);
+            var last=Schedule(b,31.4,.159,BurnType.RadialIn).Node;
+            int changes=0;
+            void AdvanceTo(double end)
+            {
+                while (clock.SimulationTimeSeconds<end-1e-9)
+                {
+                    if (switching)
+                    {
+                        // Include many slider events between simulation ticks.
+                        for(int i=0;i<13;i++) ctx.TimeController.SetTimeScale(rates[changes++%rates.Length]);
+                    }
+                    else ctx.TimeController.SetTimeScale(1);
+                    runner.Step((float)math.min(ctx.TimeController.SimulationStepSeconds,end-clock.SimulationTimeSeconds));
+                }
+            }
+            AdvanceTo(20.3);
+            Assert.True(b.isThrusting);
+            if (switching)
+            {
+                renderer.SetTrackedBody(craft[1]);
+                Assert.True(b.isThrusting);
+                Assert.False(ctx.ThrustController.IsShowingScheduledBurn);
+            }
+            AdvanceTo(24);
+            if (switching)
+            {
+                renderer.SetTrackedBody(b);
+                Assert.True(ctx.ThrustController.IsShowingScheduledBurn);
+            }
+            AdvanceTo(31.559);
+            Assert.IsEmpty(b.Onboard);
+            Assert.IsEmpty(ctx.Uplinks.Pending);
+            Assert.False(ctx.ThrustController.IsShowingScheduledBurn);
+            Assert.AreEqual(last.predictedPostBurnFuelKg,b.FuelMassKilograms,.00001);
+            Assert.Less(math.distance(last.predictedPostBurnPosition,b.state.position)*SimulationUnits.MetersPerUnit,.1);
+            Assert.Less(math.distance(last.predictedPostBurnVelocity,b.state.velocity)*SimulationUnits.MetersPerUnit,.001);
+            return (b.state.position,b.state.velocity,b.FuelMassKilograms,b.DeliveredDeltaVMetersPerSecond);
+        }
+        try
+        {
+            var reference=Fly(false,false);
+            foreach(bool upload in new[]{false,true})
+            {
+                var actual=Fly(true,upload);
+                Assert.Less(math.distance(reference.p,actual.p)*SimulationUnits.MetersPerUnit,.01);
+                Assert.Less(math.distance(reference.v,actual.v)*SimulationUnits.MetersPerUnit,.0001);
+                Assert.AreEqual(reference.fuel,actual.fuel,.00001);
+                Assert.AreEqual(reference.dv,actual.dv,.00001);
+            }
+        }
+        finally
+        {
+            Time.timeScale=scale;
+            Time.fixedDeltaTime=fixedDt;
+        }
+    }
+
+    [Test]
+    public void TrackedFixedUploadsPredictFromThePreviousCutoff()
+    {
+        PrepareNetwork(1);
+        TrackFirst();
+        var manager=ctx.ManeuverNodeManager;
+        manager.previewController=root.AddComponent<ManeuverPreviewController>();
+        manager.previewController.Initialize(ctx.BodyService,ctx.BodyRuntimeCoordinator,manager.trajectoryRenderer);
+        var b=craft[0];
+        Assert.True(b.TryConfigurePropulsion(10000,300));
+        Assert.True(b.TrySetUnlimitedPropellant(false));
+        Schedule(b,30,10,BurnType.Prograde);
+        Schedule(b,60,10,BurnType.Prograde);
+        Schedule(b,90,2,BurnType.Prograde);
+        AddSite();
+        using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        stepper.Step(18);
+
+        var nodes=manager.OrdersFor(b).ToArray();
+        Assert.AreEqual(3,nodes.Length);
+        Assert.AreSame(nodes[0],manager.CurrentNode);
+        for (int i=1;i<nodes.Length;i++)
+        {
+            Assert.True(nodes[i].hasPredictionSeed);
+            Assert.AreEqual(nodes[i-1].predictedBurnEndTime,nodes[i].predictionSeedTime);
+            Assert.AreEqual(nodes[i-1].predictedPostBurnPosition,nodes[i].predictionSeedPosition);
+            Assert.AreEqual(nodes[i-1].predictedPostBurnVelocity,nodes[i].predictionSeedVelocity);
+            Assert.AreEqual(nodes[i-1].predictedPostBurnFuelKg,nodes[i].predictionSeedFuelKg);
+        }
+        Assert.AreEqual(100-22*b.FuelFlowKilogramsPerSecond,nodes[2].predictedPostBurnFuelKg,.0001);
+        Assert.AreEqual(100,b.FuelMassKilograms);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ManualForceSurvivesAnUploadBoundaryOnlyWhileInContact(bool loseContact)
+    {
+        PrepareNetwork(2);
+        TrackFirst();
+        var b=craft[0];
+        Assert.True(b.TryConfigurePropulsion(10000,300));
+        ctx.CameraController.TrackBody(b);
+        Schedule(craft[1],30,1,BurnType.Prograde);
+        AddSite();
+        if (loseContact)
+            EditSite(0,s=>{s.offlineFrom=6; s.offlineUntil=20;});
+        using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        stepper.Step(5.875f);
+        ctx.ThrustController.StartForwardThrust();
+        Assert.True(ctx.ThrustController.IsPresentingThrust);
+        b.AddForce(Vector3.forward*SimulationUnits.ForceNewtonsToWorld(b.EffectiveThrustNewtons));
+        stepper.Step(.6f);
+        Assert.AreEqual(loseContact ? 1.25 : 6,b.DeliveredDeltaVMetersPerSecond,.00001);
+        Assert.AreEqual(!loseContact,ctx.ThrustController.IsPresentingThrust);
+        Assert.AreEqual(Vector3.zero,b.state.force);
+        ctx.ThrustController.StopManualThrustAndEffects();
+        stepper.Step(.6f);
+        Assert.AreEqual(loseContact ? 1.25 : 6,b.DeliveredDeltaVMetersPerSecond,.00001);
+    }
+
+    [Test]
     public void ConsecutiveBurnUploadsStayOrderedAcrossAcknowledgements()
     {
         PrepareNetwork(1);
@@ -1675,11 +1949,11 @@ public sealed partial class FleetOperationsTests
         Click("Close   [F]");
         using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
         stepper.Step(120);
-        var saved=map.CaptureSettings(0);
+        var saved=CaptureSettings();
         Assert.AreEqual(FleetState.Waiting,saved.operations.Single().results.Single().state);
         Assert.AreEqual((int)FleetTiming.Receipt,saved.outbox.Single().timing);
         Assert.AreEqual(GroundUplinks.Never,saved.outbox[0].deadline);
-        map.LoadSettings(saved,craft.ToDictionary(x=>x.ScenarioId));
+        LoadSettings(saved,craft.ToDictionary(x=>x.ScenarioId));
         AddSite();
         stepper.Step(5);
         Assert.IsNull(b.NextCommand);
@@ -1743,8 +2017,7 @@ public sealed partial class FleetOperationsTests
         foreach (var b in craft.Take(2)) Assert.IsTrue(cmd.Apply(ctx,cmd.Preview(ctx,b)));
         using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
         stepper.Step(6);
-        ctx.Uplinks.Stations.Clear();
-        ctx.Uplinks.StationIds.Clear();
+        ClearSites();
         stepper.Step(30);
         Assert.Greater(craft[0].DeliveredDeltaVMetersPerSecond,0);
         Assert.Zero(craft[1].DeliveredDeltaVMetersPerSecond);
@@ -1822,7 +2095,7 @@ public sealed partial class FleetOperationsTests
         ctx.CameraController.TrackBody(craft[0]);
         var bodies=craft.ToDictionary(b=>b.ScenarioId);
         var stations=GroundNetwork.Preset(4);
-        map.LoadSettings(new ScenarioData.Communications {
+        LoadSettings(new ScenarioData.Communications {
             stations=stations,focus=2,nextId=4,elevationDeg=89
         },bodies);
         if (inFlight) map.ToggleFlightCommunications();
@@ -1835,10 +2108,10 @@ public sealed partial class FleetOperationsTests
         Assert.True(Locked("10"));
         Assert.AreEqual(10,map.FootprintMask.Elevation);
         Control("Beam width").value=20;
-        Assert.AreEqual(20,ctx.Uplinks.Mask.Width);
-        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        Assert.AreEqual(20,ctx.Uplinks.Stations.Mask.Width);
+        Assert.AreEqual(89,ctx.Uplinks.Stations.Mask.Elevation);
         Click("Reset");
-        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        Assert.AreEqual(89,ctx.Uplinks.Stations.Mask.Elevation);
         Assert.AreEqual(10,map.FootprintMask.Elevation);
         string shortcut="Edit in Network    /    "+stations[1].name;
         TMP_InputField Elevation() => root.GetComponentsInChildren<TMP_InputField>()
@@ -1862,14 +2135,14 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(25.5f,map.FootprintMask.Elevation);
         Assert.AreEqual(10,ctx.Uplinks.Rule(0).Mask.Elevation);
         Control("Beam width").value=20;
-        var saved=map.CaptureSettings(0);
+        var saved=CaptureSettings();
         Assert.AreEqual(20,saved.beamDeg);
         Assert.AreEqual(89,saved.elevationDeg);
         Assert.AreEqual(25.5f,saved.stations[1].elevation);
         Click("Done");
-        map.LoadSettings(saved,bodies);
+        LoadSettings(saved,bodies);
         Assert.AreEqual(25.5f,map.FootprintMask.Elevation);
-        Assert.AreEqual(89,ctx.Uplinks.Mask.Elevation);
+        Assert.AreEqual(89,ctx.Uplinks.Stations.Mask.Elevation);
         if (!inFlight) map.Toggle();
     }
 
@@ -1879,7 +2152,7 @@ public sealed partial class FleetOperationsTests
         PrepareNetwork(2);
         var sites=GroundNetwork.Preset(4);
         sites[1].localMask=false;
-        map.LoadSettings(new ScenarioData.Communications {
+        LoadSettings(new ScenarioData.Communications {
             stations=sites,focus=1,nextId=4,elevationDeg=70
         },craft.ToDictionary(b=>b.ScenarioId));
         map.Toggle();
@@ -1904,7 +2177,7 @@ public sealed partial class FleetOperationsTests
         map.Tick();
         Assert.AreEqual(45,Minimum().value);
         Assert.AreEqual(Limit(45),plot.Limits[plot.Selected]);
-        Assert.False(ctx.Uplinks.Settings[1].localMask);
+        Assert.False(ctx.Uplinks.Stations.HasLocalMask(0));
         Assert.AreEqual(10,ctx.Uplinks.Rule(2).Mask.Elevation);
         map.Toggle();
     }
@@ -1946,13 +2219,13 @@ public sealed partial class FleetOperationsTests
         Click("Apply network");
         Assert.AreEqual(3,map.Stations.Count);
         Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
-        var ids=ctx.Uplinks.StationIds.ToArray();
+        var ids=ctx.Uplinks.Stations.Capture().Select(s=>s.id).ToArray();
         Click("Network");
         Click("Presets");
         Click("ESA Estrack near Earth");
         Click("Merge into draft");
         Click("Apply network");
-        CollectionAssert.AreEqual(ids,ctx.Uplinks.StationIds);
+        CollectionAssert.AreEqual(ids,ctx.Uplinks.Stations.Capture().Select(s=>s.id));
         Click("Network");
         Click("Presets");
         Click("Empty network");
@@ -1971,7 +2244,7 @@ public sealed partial class FleetOperationsTests
     {
         PrepareNetwork(3);
         AddSite();
-        var cfg=ctx.Uplinks.Settings[1]=new ScenarioData.Site { id=1,channels=2,offlineFrom=3,offlineUntil=10 };
+        EditSite(0,s=>{s.channels=2; s.offlineFrom=3; s.offlineUntil=10;});
         foreach(var b in craft.Take(3)) Schedule(b,50,1,BurnType.Prograde);
         var plan=new GroundUplinks.Coordination(ctx.Uplinks,System.Array.Empty<NBody>());
         Assert.Zero(plan.Missing);
@@ -1985,11 +2258,9 @@ public sealed partial class FleetOperationsTests
         stepper.Step(7);
         Assert.AreEqual(1,ctx.Uplinks.Pending.Count);
         Assert.AreEqual(2,ctx.Uplinks.Channels);
-        cfg.disabled=true;
+        EditSite(0,s=>s.disabled=true);
         Assert.Zero(map.Contact(craft[0]).Site);
-        cfg.disabled=false;
-        cfg.localMask=true;
-        cfg.elevation=89;
+        EditSite(0,s=>{s.disabled=false; s.localMask=true; s.elevation=89;});
         Assert.Zero(map.Contact(craft[2]).Site);
     }
 
@@ -2003,11 +2274,11 @@ public sealed partial class FleetOperationsTests
         var earth=ctx.BodyService.CentralBody;
         double mu=PhysicsConstants.GDouble*earth.TotalMassKilograms;
         CoastPath[] Paths() => craft.Take(2).Select(b=>new CoastPath(b.state.position,b.state.velocity,b)).ToArray();
-        var stats=NetworkForecast.Compare(Paths(),new[]{site},new[]{more},ctx.Uplinks.Mask,earth.radius,mu,0,default);
+        var stats=NetworkForecast.Compare(Paths(),new[]{site},new[]{more},ctx.Uplinks.Stations.Mask,earth.radius,mu,0,default);
         Assert.AreEqual(12,stats[0].Last);
         Assert.AreEqual(6,stats[1].Last);
         Assert.AreEqual(stats[0].Mean,stats[1].Mean);
-        var overlap=NetworkForecast.Compare(Paths(),new[]{site},new[]{site,more},ctx.Uplinks.Mask,earth.radius,mu,0,default);
+        var overlap=NetworkForecast.Compare(Paths(),new[]{site},new[]{site,more},ctx.Uplinks.Stations.Mask,earth.radius,mu,0,default);
         Assert.AreEqual(overlap[0].Mean,overlap[1].Mean);
         Assert.Greater(overlap[1].Redundant,0);
         Assert.AreEqual(overlap[1].Redundant,overlap[1].Mean);
@@ -2017,7 +2288,7 @@ public sealed partial class FleetOperationsTests
     public void ApplyingNewLayoutPreservesPartialTransferAndEditedChannels()
     {
         PrepareNetwork(2);
-        map.LoadSettings(new ScenarioData.Communications {
+        LoadSettings(new ScenarioData.Communications {
             requireUplink=true,stations=new[]{new ScenarioData.Site {id=8,normal=new float[]{1,0,0}}},focus=8,nextId=9
         },craft.ToDictionary(x=>x.ScenarioId));
         Schedule(craft[0],60,1,BurnType.Prograde);
@@ -2240,7 +2511,7 @@ public sealed partial class FleetOperationsTests
     }
 
     [Test]
-    public void ReloadBetweenBurnsRetainsBothQueueOwnersAndExecutesOnce()
+    public void ReloadBetweenBurnsRetainsBothSpacecraftPlansAndExecutesOnce()
     {
         PrepareNetwork(2);
         ctx.RequireUplink=false;
@@ -2252,14 +2523,17 @@ public sealed partial class FleetOperationsTests
         runner.Step(5);
         var manager=ctx.ManeuverNodeManager;
         var plan=manager.CapturePlan();
-        var onboard=craft[1].CaptureOnboard();
-        var saved=map.CaptureSettings(0);
+        Assert.IsNull(ScenarioSnapshot.CaptureOrders(craft[0],plan));
+        var onboard=ScenarioSnapshot.CaptureOrders(craft[1],plan);
+        var saved=CaptureSettings();
         manager.CancelFor(craft[0]);
         manager.CancelFor(craft[1]);
         var bodies=craft.ToDictionary(b=>b.ScenarioId);
-        map.LoadSettings(saved,bodies);
+        LoadSettings(saved,bodies);
         manager.RestorePlan(plan,bodies);
         craft[1].LoadOnboard(new ScenarioData.Craft {orders=onboard});
+        Assert.AreSame(craft[0].NextCommand,manager.CurrentNode);
+        Assert.AreEqual(1,manager.ManualNodeCount);
         foreach(var review in last)
         {
             var restored=manager.OrdersFor(review.Body).Single();
@@ -2284,13 +2558,13 @@ public sealed partial class FleetOperationsTests
             SubmitBurn(new FleetCommand {Timing=FleetTiming.AfterReceipt,Delay=12,Direction=type,Amount=1},5);
         using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
         runner.Step(2.5f);
-        ctx.Uplinks.Settings[1]=new ScenarioData.Site {id=1,disabled=true,channels=1};
+        EditSite(0,s=>{s.disabled=true; s.channels=1;});
         runner.Step(25);
-        var saved=map.CaptureSettings(0);
+        var saved=CaptureSettings();
         Assert.AreEqual(15,saved.outbox.Length);
         Assert.AreEqual(2.5,saved.outbox.Sum(p=>p.progress),.0001);
-        map.LoadSettings(saved,craft.ToDictionary(b=>b.ScenarioId));
-        ctx.Uplinks.Settings[1].disabled=false;
+        LoadSettings(saved,craft.ToDictionary(b=>b.ScenarioId));
+        EditSite(0,s=>s.disabled=false);
         runner.Step(125);
         Assert.IsFalse(ctx.Uplinks.Active);
         foreach(var b in craft.Take(5))
@@ -2379,10 +2653,123 @@ public sealed partial class FleetOperationsTests
         ctx.RequireUplink=true;
     }
 
-    private void AddSite()
+    [Test]
+    public void RadioStateSurvivesSaveAndRestoreBeforeAnyMapExists()
     {
-        ctx.Uplinks.Stations.Add(Vector3.right);
-        ctx.Uplinks.StationIds.Add(ctx.Uplinks.Stations.Count);
+        PrepareNetwork(1);
+        var b=craft[0];
+        var bodies=new Dictionary<string,NBody> { [b.ScenarioId]=b };
+        var input=new ScenarioData.Communications {
+            requireUplink=true, beamDeg=90, elevationDeg=8, stationBudget=1, nextId=23,
+            stations=new[]{new ScenarioData.Site {id=9,normal=new float[]{1,0,0},channels=2}},
+            lastBatch=System.Guid.NewGuid().ToString("N"), batchSize=3, batchDelivered=2, batchCompleted=1,
+            outbox=new[]{new ScenarioData.Upload {id=System.Guid.NewGuid().ToString("N"),
+                body=b.ScenarioId, kind=(int)FleetCommand.Kind.Point, station=9, progress=2, deadline=60}}
+        };
+        SimContext NewRadio() => new() { BodyService=ctx.BodyService, BodyRuntimeCoordinator=ctx.BodyRuntimeCoordinator };
+        var first=NewRadio();
+        CommunicationsSnapshot.Restore(first,input,bodies);
+        var saved=CommunicationsSnapshot.Capture(first);
+        var next=NewRadio();
+        CommunicationsSnapshot.Restore(next,saved,bodies);
+        var radio=next.Uplinks;
+        saved.stations[0].normal[0]=-1;
+        saved.outbox[0].progress=0;
+        Assert.True(next.GroundControl);
+        Assert.AreEqual(9,radio.Contact(b).Site);
+        Assert.AreEqual(2,radio.Channels);
+        Assert.AreEqual(2,radio.First(b).Data.progress);
+        Assert.AreEqual(9,radio.First(b).Data.station);
+        Assert.AreEqual(input.lastBatch,radio.LastBatch);
+        Assert.AreEqual(2,radio.Delivered);
+        Assert.AreEqual(1,radio.Completed);
+        Assert.AreEqual(90,radio.Stations.Mask.Width);
+        Assert.AreEqual(8,radio.Stations.Mask.Elevation);
+        Assert.False(radio.Stations.TryPlace(Vector3.up));
+        radio.Stations.RemoveAt(0);
+        Assert.Zero(radio.First(b).Data.station);
+        Assert.AreEqual(2,radio.First(b).Data.progress);
+        Assert.True(radio.Stations.TryPlace(Vector3.up));
+        Assert.AreEqual(23,radio.Stations.Id(0));
+        Assert.False(radio.Stations.TryPlace(Vector3.up));
+        Assert.AreEqual(9,first.Uplinks.Contact(b).Site);
+    }
+
+    [Test]
+    public void ContactForecastKeepsTheStationRulesFromItsStartTime()
+    {
+        PrepareNetwork(1);
+        var stations=ctx.Uplinks.Stations;
+        Assert.True(stations.TryPlace(Vector3.right));
+        var earth=ctx.BodyService.CentralBody;
+        var b=craft[0];
+        var path=new CoastPath(b.state.position,b.state.velocity,b);
+        var snapshot=stations.SampleAt(0,earth.radius);
+        stations.RemoveAt(0);
+        var forecast=ContactStrip.Predict(path,PhysicsConstants.GDouble*earth.TotalMassKilograms,0,snapshot,default);
+        Assert.True(forecast.Samples[0]);
+        Assert.AreEqual(0,forecast.NextWindow(0));
+        Assert.Zero(ctx.Uplinks.Contact(b).Site);
+    }
+
+    [Test]
+    public void NetworkEditValidatesBeforeInterruptingLiveUploads()
+    {
+        PrepareNetwork(1);
+        var stations=ctx.Uplinks.Stations;
+        Assert.True(stations.TryPlace(Vector3.right));
+        Assert.True(stations.TryPlace(Vector3.up));
+        Assert.False(stations.TryPlace(Vector3.right));
+        Schedule(craft[0],40,1,BurnType.Prograde);
+        using var runner=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        runner.Step(2);
+        var packet=ctx.Uplinks.First(craft[0]).Data;
+        Assert.AreEqual(1,packet.station);
+        var draft=stations.Capture();
+        draft[0].disabled=true;
+        draft[1].id=1;
+        Assert.Throws<System.IO.InvalidDataException>(()=>stations.Apply(draft,0,3,2));
+        Assert.AreEqual(1,packet.station);
+        Assert.AreEqual(2,ctx.Uplinks.Channels);
+        stations.Apply(stations.Capture().Reverse().ToArray(),0,3,2);
+        Assert.AreEqual(1,packet.station);
+        Assert.AreEqual(1,stations.IndexOf(1));
+        stations.RemoveAt(1);
+        Assert.Zero(packet.station);
+        Assert.AreEqual(2,packet.progress);
+        Assert.AreEqual(1,map.Stations.Count);
+        Assert.AreEqual(Vector3.up,map.Stations[0]);
+    }
+
+    private ScenarioData.Communications CaptureSettings()
+    {
+        var data=CommunicationsSnapshot.Capture(ctx);
+        map.CaptureView(data);
+        return data;
+    }
+
+    private void LoadSettings(ScenarioData.Communications data,Dictionary<string,NBody> bodies)
+    {
+        CommunicationsSnapshot.Restore(ctx,data,bodies);
+        map.RestoreView(data,bodies);
+    }
+
+    private void ClearSites() => ctx.Uplinks.Stations.Restore(System.Array.Empty<ScenarioData.Site>(),0,1);
+
+    // Synthetic fleets can have co-located radios or change visibility mid-upload.
+    private void AddSite(Vector3? direction=null)
+    {
+        var stations=ctx.Uplinks.Stations;
+        var next=new ScenarioData.Site {id=stations.NextId,normal=ScenarioSnapshot.Vec(direction ?? Vector3.right)};
+        stations.Restore(stations.Capture().Append(next).ToArray(),stations.Budget,next.id+1);
+    }
+
+    private void EditSite(int index,System.Action<ScenarioData.Site> edit)
+    {
+        var stations=ctx.Uplinks.Stations;
+        var sites=stations.Capture();
+        edit(sites[index]);
+        stations.Restore(sites,stations.Budget,stations.NextId);
     }
 
     [Test]
@@ -2422,11 +2809,11 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(2,ctx.Uplinks.First(a).Data.progress);
         Assert.IsNull(a.NextCommand);
         ctx.RequireUplink=true;
-        ctx.Uplinks.Stations[0]=Vector3.left;
-        ctx.Uplinks.Stations[1]=Vector3.left;
+        EditSite(0,s=>s.normal=ScenarioSnapshot.Vec(Vector3.left));
+        EditSite(1,s=>s.normal=ScenarioSnapshot.Vec(Vector3.left));
         stepper.Step(3);
         Assert.AreEqual(2,ctx.Uplinks.First(a).Data.progress);
-        ctx.Uplinks.Stations[0]=Vector3.right;
+        EditSite(0,s=>s.normal=ScenarioSnapshot.Vec(Vector3.right));
         ctx.Uplinks.Withdraw(ctx.Uplinks.First(craft[1]));
         stepper.Step(4);
         Assert.IsNotNull(a.NextCommand);
@@ -2442,7 +2829,7 @@ public sealed partial class FleetOperationsTests
     public void NetworkUsesVisibleStationEvenIfAnotherStationIsFocused()
     {
         Assert.Zero(map.Contact(craft[0]).Site);
-        map.LoadSettings(new ScenarioData.Communications {
+        LoadSettings(new ScenarioData.Communications {
             stations=new[]{
                 new ScenarioData.Site { id=1, normal=new float[]{-1,0,0} },
                 new ScenarioData.Site { id=2, normal=new float[]{1,0,0} }
