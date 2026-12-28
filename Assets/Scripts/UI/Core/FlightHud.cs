@@ -11,6 +11,6 @@ internal static class FlightHud
         if (label && label.text!=title) label.text=title;
         var caret=button.transform.Find("Disclosure");
         if (caret) caret.localScale=new Vector3(1,open ? -1 : 1,1);
-        if (button.image) button.image.color=open ? new Color32(14,109,118,142) : new Color32(19,49,63,104);
+        if (button.image) button.image.color=open ? FlightTheme.Active : FlightTheme.Control;
     }
 }

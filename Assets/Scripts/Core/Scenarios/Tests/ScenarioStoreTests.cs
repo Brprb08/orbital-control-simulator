@@ -68,6 +68,28 @@ public class ScenarioStoreTests
     }
 
     [Test]
+    public void OnlyValidGroundReportsRoundTripWithoutRecreatingOrders()
+    {
+        var data = Fixture();
+        string body = data.satellites[0].id;
+        var report = new ScenarioData.GroundReport {
+            body = body, command = "Attitude", state = FleetState.Expired,
+            reason = "No station in range at expiry.", ended = data.simulationSeconds
+        };
+        var future = report.Snapshot();
+        future.ended++;
+        data.communications.lastReports = new[] { null, future, report, report.Snapshot() };
+        ScenarioStore.Write(data, path);
+        var saved = ScenarioStore.Read(path);
+        Assert.IsEmpty(saved.Issues);
+        var last = saved.Data.communications.lastReports.Single();
+        Assert.AreEqual(body, last.body);
+        Assert.True(last.Missed);
+        Assert.AreEqual(report.reason, last.reason);
+        Assert.IsFalse(saved.Data.communications.outbox?.Any() == true);
+    }
+
+    [Test]
     public void MaintenanceArrivalRoundTripsWithoutInventingLegacyMeasurements()
     {
         var data = Fixture();

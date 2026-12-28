@@ -1,138 +1,157 @@
 # How the simulator runs
 
-A satellite can have three positions at once. There's the one the solver just computed, the one Unity is drawing between physics ticks and the one the maneuver planner thinks it'll reach after a burn. Saving the wrong one would move the spacecraft when you reload.
+[README](../README.md) · [Gallery](Gallery.md) · [User guide](User-Guide.md)
 
-## Where the state lives
+[State](#simulation-state) · [Physics](#inside-a-physics-tick) · [Maneuvers](#maneuver-planning) · [Ground control](#ground-control) · [Station keeping](#station-keeping-previews) · [Saves](#saving-and-loading) · [Validation](#validation)
 
-`SimulationBootstrap` builds a `SimContext` for the scene. That's where the systems get hold of one another and pick up settings like J2, drag and whether a command needs a radio link.
+## Simulation state
 
-One thing that used to get confusing was what happened to a maneuver when you stopped tracking the satellite. Say I schedule a burn on A, switch to B and sit there watching B do absolutely nothing for an hour. A still has to fire on time.
+Switching cameras halfway through a flight changes which plan the editor shows. The burns stay with the spacecraft. Each [`NBody`](../Assets/Scripts/Physics/Bodies/NBody.cs) holds its own position, velocity, mass and fuel. Unity interpolates between physics samples for display. Maneuver previews work from copies of the flight state.
 
-| What I'm looking for | Where it lives |
+[`SimulationBootstrap`](../Assets/Scripts/Core/Bootstrap/SimulationBootstrap.cs) builds the scene's `SimContext`. These are the main places to look when following a command through the sim.
+
+| State | Where it lives |
 | --- | --- |
-| Which bodies are in the simulation, including Earth | `BodyService` |
-| Position, velocity, mass, fuel and the samples used to draw a body between ticks | `NBody` |
-| The node I'm dragging around the orbit | `ManeuverNodeManager` |
-| An order that's still going up over the radio | `GroundUplinks` |
-| The burns the spacecraft is committed to flying | `NBody.Onboard` in `Assets/Scripts/Gameplay/Flight/SpacecraftPlan.cs` |
+| Earth and the active spacecraft | `BodyService` |
 | Simulation time, step count and pending impacts | `BodyRuntimeCoordinator` |
-| Requested warp, speed limits, pause and the hold while editing | `TimeController` |
-
-A draft can have thousands of trajectory samples attached to it so you can drag the marker around. Once the burn is committed the spacecraft needs the ignition time, direction and duration. The editor can let go of the samples. Switching the camera changes which plan the editor shows.
+| Warp, pause and the temporary hold while planning | [`TimeController`](../Assets/Scripts/Core/Time/TimeController.cs) |
+| Draft maneuver and the samples used to drag it along an orbit | [`ManeuverNodeManager`](../Assets/Scripts/Gameplay/Maneuvers/ManeuverNodeManager.cs) |
+| Commands still on the ground and the latest upload result per spacecraft | [`GroundUplinks`](../Assets/Scripts/Gameplay/Flight/GroundUplinks.cs) |
+| Committed maneuvers, in flight order | [`NBody.Onboard`](../Assets/Scripts/Gameplay/Flight/SpacecraftPlan.cs) |
+| Results for each recipient of a fleet command | [`FleetJournal`](../Assets/Scripts/Gameplay/Flight/FleetJournal.cs) |
 
 ## Inside a physics tick
 
-The base step is 0.02 seconds. Unity's time scale tops out at 100× in the controller. The flight loop uses the requested warp, so at 2,500× we get **50 seconds of flight in one tick**. Above 100, 250 and 500 satellites the warp ceiling drops to 2,000×, 1,000× and 500× respectively.
+The base step is 0.02 seconds. At 2,500× warp that's **50 seconds of flight in one tick**. An order can finish uploading, the engine can fire and the burn can end before Unity draws another frame.
 
-Say the engine's supposed to come on 12 seconds into that tick and run for five seconds. `BodyPhysicsStepper` has to fit in 12 seconds of coasting, five under thrust and another 33 coasting. An upload finishing partway through can put a brand new burn in the same tick. Changing warp changes how much time we have to get through. An ignition scheduled for T+12 seconds stays at T+12 seconds.
+For a five-second burn starting 12 seconds into that tick, [`BodyPhysicsStepper`](../Assets/Scripts/Physics/Integration/BodyPhysicsStepper.cs) splits the flight into 12 seconds of coasting, five under thrust and 33 coasting. C# handles the timing, including new orders acknowledged during the tick.
 
-C# packs the bodies into reusable arrays. Position, velocity, engine settings and fuel for a given satellite all use the same index. `NativePhysics` hands those arrays to `Assets/Plugins/Source/Dopri54Physics.cpp`.
+[`NativePhysics`](../Assets/Scripts/Physics/Integration/NativePhysics.cs) passes reusable arrays of positions, velocities, masses, fuel and engine settings to [the C++ solver](../Assets/Plugins/Source/Dopri54Physics.cpp). A spacecraft keeps the same index across those arrays. The solver uses double precision and adaptive Dormand–Prince 5(4) integration. Two spacecraft can take different numbers of steps over the same interval.
 
-The C++ solver takes adaptive Dormand–Prince 5(4) steps in double precision. Two spacecraft covering the same 12 seconds can take different numbers of steps. During a prograde burn the direction of travel changes, so the solver works it out again at each Runge–Kutta stage. With finite fuel the mass drops as the engine runs. A rejected step leaves the starting state and fuel intact. Running out of fuel cuts the engine off.
+For a prograde burn the solver recalculates thrust direction from velocity at each Runge–Kutta stage. With finite fuel, mass drops during the burn. Rejecting a trial step leaves both the flight state and fuel unchanged. Thrust stops when the fuel runs out.
 
-A collision can happen with the spacecraft clear of each other at **both** ends of a step. First I check how far each body could get under acceleration. For the pairs that could meet, the code reconstructs their relative motion from the endpoint positions and velocities using cubic Hermite interpolation.
+Two spacecraft can collide between samples even when the endpoints are clear. The stepper first bounds how far each body could travel under acceleration. For pairs that could meet, it reconstructs relative motion from the endpoint positions and velocities using cubic Hermite interpolation.
 
-<details>
-<summary>Rebuilding the native plugin</summary>
+### Forces and coordinates
 
-The build command is in `Assets/Plugins/Source/SourceAndBuildInfo.md`. Close Unity before replacing `Assets/Plugins/x86_64/PhysicsPlugin.dll` and reopen it to load the new binary. Refreshing the project leaves the old DLL loaded.
+Earth is the only source of gravity in the default simulation. Spacecraft can collide with each other. Mutual gravity, lunar and solar gravity, higher harmonics beyond J2 and solar radiation pressure are omitted. J2 and atmospheric drag can be enabled independently.
 
-</details>
+One Unity distance unit is 10 km. North is +Y. For TLE and GP imports, SGP4 calculates a starting state at the simulation's UTC time. The native flight model takes over at placement.
 
-## Forces and coordinates
+Drag uses velocity relative to the rotating atmosphere. The solver interpolates log density between samples spaced 5 km apart up to 1,000 km, then tapers density to zero at 1,100 km. Drag acceleration is capped at 100 m/s². There is no space weather input.
 
-Earth is the only gravity source in the default simulation. Satellites can hit one another, but they don't pull on one another. J2 and atmospheric drag can be switched on independently. The model leaves out the Moon, the Sun's gravity, higher gravity harmonics and solar radiation pressure.
+### Why altitude changes on a circular orbit
 
-One Unity distance unit is 10 km. North is +Y. For TLE and GP imports, SGP4 brings all the records to the same UTC instant. Once placed, those satellites fly under the same C++ model as one you put there by hand.
+With J2 and drag off, a circular polar orbit stays the same distance from Earth's center. The HUD still shows about 21 km more altitude over the poles than over the equator.
 
-### Why the altitude changes on a circular orbit
+- Current altitude and atmospheric density use height above the WGS84 ellipsoid. Surface contact and save validation also account for the spacecraft's radius.
+- A station's horizon uses the local surface normal. The circular footprint on Ground Track is approximate.
+- Perigee and apogee use a fixed reference. For semi-major axis `a` and eccentricity `e`, the sim subtracts Earth's equatorial radius from `a(1 − e)` and `a(1 + e)`. Mission targets use the same reference.
 
-Put a satellite in a circular polar orbit with J2 and drag off. Its distance from Earth's center stays the same. Over the poles there's about 21 km more room underneath it than there is over the equator.
+## Maneuver planning
 
-The HUD and the atmosphere use height above the WGS84 ellipsoid. Station horizons use the local surface normal. The ground track's circular footprint is an approximation, so check the station itself for a marginal pass. Live contact with Earth and the save validator both account for the flattened poles and the spacecraft's radius.
+The line drawn for an orbit depends on the calculation.
 
-For an ellipse with semi-major axis `a` and eccentricity `e`, the distances from Earth's center at perigee and apogee are `a(1 − e)` and `a(1 + e)`. To display those two as altitudes I subtract the same equatorial radius every time. Mission altitude targets use that reference too. Otherwise you'd be chasing a moving target trying to circularize a perfectly good orbit.
+- `TrajectoryRenderer` can draw a bound two-body orbit directly from its elements.
+- A numerical gravity preview can use RK4 on the GPU, including J2.
+- For drag-sensitive coasts and finite burns, [`TrajectoryMatchedPredictor`](../Assets/Scripts/Rendering/Trajectories/Utils/TrajectoryMatchedPredictor.cs) and [`ManeuverBurnPredictor`](../Assets/Scripts/Gameplay/Maneuvers/Prediction/ManeuverBurnPredictor.cs) use the native flight solver.
 
-Drag uses velocity relative to the rotating atmosphere. The solver interpolates log density between 5 km samples through 1,000 km and tapers it to zero at 1,100 km. The acceleration cap is 100 m/s². There's no space weather input.
+The next node starts from the position, velocity, mass and remaining fuel predicted at the previous cutoff. Once a node is committed, the editor can release the samples used to position it. The onboard queue holds up to four burns.
 
-## Prediction and planning
+[`FleetCommand`](../Assets/Scripts/Gameplay/Flight/FleetCommand.cs) works through the existing schedule for each recipient. **Target altitude** solves for the inspected spacecraft and applies that delta-v to the selection. Differences in starting orbit, mass or thrust can give different burn durations and final altitudes.
 
-A line on the screen can come from a few places.
+### Rendezvous
 
-- For a bound two-body orbit, `TrajectoryRenderer` can draw the conic directly.
-- A numerical gravity preview can run RK4 on the GPU, including J2.
-- For drag-sensitive coasts and finite burns, `TrajectoryMatchedPredictor` and `ManeuverBurnPredictor` call the native flight solver.
+[`RendezvousPlanner`](../Assets/Scripts/Gameplay/Rendezvous/Planning/RendezvousPlanner.cs) starts with analytical transfers for near-circular cases and Lambert arcs for inclined or eccentric transfers. It then corrects for finite burn duration. For a matched arrival, a 1 m/s velocity error carries the same weight as 300 m of position error. **Save fuel** ranks the candidates found during the search. A cheaper transfer may exist outside that set.
 
-The maneuver editor starts each new leg with the position, velocity, mass and fuel predicted at the previous cutoff. `FleetCommand` also works through whatever each recipient already has queued. **Target altitude** solves for the spacecraft you're inspecting and copies the resulting delta-v to the selection. The others can end up at different altitudes. Even the burn durations can be different.
+During flight the maneuver manager checks both spacecraft against the plan on the physics clock, including the coast after the last burn. Excessive deviation cancels the remaining burns. The arrival check uses the actual separation and relative velocity at the scheduled time. The [closest pass](Gallery.md#rendezvous) can happen later.
 
-The rendezvous planner starts with analytical transfers for near-circular cases and Lambert arcs for inclined or eccentric transfers. It corrects those estimates for finite burns. For a matched arrival, a 1 m/s velocity error gets the weight of 300 m of position error, the distance you'd drift in five minutes at that speed. **Save fuel** ranks the candidates the search found. There's no guarantee of a global minimum.
+## Ground control
 
-Once you start a rendezvous, the maneuver manager checks both spacecraft against the plan on the physics clock, including the coast after the last burn. If the flight diverges too far it cancels the remaining burns. At arrival it checks the actual state against the goal.
+In Sandbox, confirmed maneuvers go straight onto the spacecraft's schedule. In Ground control, each spacecraft can have four uploads queued on the ground. Only one can transfer at a time.
 
-## Fleet command execution
+### From submission to ignition
 
-In Sandbox a confirmed burn goes straight onto the spacecraft's schedule. In Ground control you can have four uploads pending per spacecraft, with one coming in at a time.
+1. **Assign a channel.** Each station has 1–16 channels. Ongoing transfers get first claim. The scheduler assigns free channels by earliest deadline, breaking ties by submission order.
+2. **Transfer the order.** An upload takes five seconds for data and one for acknowledgement. The scheduler checks contact at both ends of intervals up to one second long. If the link drops, the order keeps its progress and releases the channel.
+3. **Schedule the burn.** Fixed-time orders need acknowledgement before ignition. For **Ascending node**, the spacecraft calculates the next eligible crossing at receipt. Flexible orders can wait indefinitely unless given an expiry. Onboard burns can run out of range.
 
-`GroundStations` keeps each site's location, channel count and radio settings together under a stable ID. The map can show you a pass or compare two proposed networks while `GroundUplinks` keeps running the current one. The forecasts take a snapshot of the station rules at a common simulation time.
+**Ground log** keeps the latest upload result per spacecraft, including the reason for a miss and the last station involved, if any. A new pass can't revive an [expired order](Gallery.md#ground-control). **Activity** tracks execution separately, so an acknowledged order can still show a failed burn.
 
-Each station has 1 to 16 channels. Ongoing transfers get first claim. The scheduler then takes eligible orders by earliest deadline, keeping submission order for ties. It checks contact at both ends of transmission slices up to a second long. Five seconds of data and one of acknowledgement complete the upload. Lose the link four seconds in and you keep those four seconds. Somebody else can use the channel.
+### Contact and upload forecasts
 
-For **Ascending node** the spacecraft works out the next eligible crossing from its state when the order is acknowledged. A fixed ignition time can expire while the order is still on the ground.
+All of these estimates assume the spacecraft coast. None reserve radio channels.
 
-The delivery forecast looks 90 minutes ahead. Planning a simultaneous burn extends that to 24 hours. Both assume coasting paths and neither reserves a channel. The radio model assumes live telemetry and leaves out antenna pointing, propagation delay and signal strength.
+| View | Calculation |
+| --- | --- |
+| Fleet contact strip | [`ContactStrip`](../Assets/Scripts/Gameplay/Flight/ContactStrip.cs) samples 90 minutes at 30-second intervals. Selecting an out-of-range pending upload adds a search for first contact over 24 hours at six-second intervals. |
+| Network setup | [`NetworkForecast`](../Assets/Scripts/Gameplay/Flight/NetworkForecast.cs) compares live and draft station layouts from the same starting state. It samples 24 hours every six seconds. Overlapping passes count once toward each spacecraft's contact time. Very short passes can fall between samples. |
+| Test uploads | The test starts with an empty queue and one order per selected spacecraft. It looks for a free channel with a full six-second window ending before the chosen deadline. Live uploads can resume after an interruption. |
+| Fleet command review | Flexible burns use a 90-minute delivery estimate. **Simultaneous** looks up to 24 hours ahead for delivery to all recipients, then adds the chosen margin to the last predicted delivery. |
 
-### Station keeping previews
+The radio model assumes live telemetry and leaves out antenna pointing, propagation delay and signal strength.
 
-Ten satellites evenly spaced on a circle should be 36° apart. Move all ten ahead by a degree and there's nothing to fix. Move five ahead by a degree and now I've got two groups of five, both of which look perfectly reasonable on their own.
+## Station keeping previews
 
-`FormationSpacing` measures progress around an ellipse in orbital time. It subtracts each satellite's assigned phase and looks for a majority that agree on the offset. That common shift cancels out. A split plane goes to review.
+[`FormationSpacing`](../Assets/Scripts/Gameplay/Constellations/FormationSpacing.cs) uses orbital time to measure phase along an ellipse. It subtracts each satellite's assigned phase and finds the narrowest arc containing a strict majority of the offsets. If that arc exceeds the drift threshold, the plane goes to review. Otherwise the median offset serves as the reference, so a common shift across the plane cancels out.
 
-Drift has to persist in the same direction for 300 simulated seconds. The threshold is the smaller of 0.5° and a quarter of the nominal slot interval. Once confirmed, a same-direction error has to drop to half the threshold to clear.
+The threshold is the smaller of 0.5° and a quarter of the slot interval. An error at or above it must persist in one direction for 300 simulated seconds to count as drift. Once flagged, a same-direction error has to fall to half the threshold to clear.
 
-**Restore slots** uses a reference orbit and the layout's relative plane and phase offsets. `FormationTransfer` searches a 48-hour window and refines two burns per moving spacecraft. At the second cutoff the predicted position error must be under 100 m and the velocity error under 0.05 m/s. Planning each transfer independently can still leave a close approach on the way there.
+**Restore slots** takes a reference orbit and preserves the layout's relative plane and phase offsets. [`FormationTransfer`](../Assets/Scripts/Gameplay/Flight/FormationTransfer.cs) searches a 48-hour window and refines two burns per moving spacecraft. At the second cutoff the predicted position error must be under 100 m and velocity error under 0.05 m/s. Independent transfers can still pass close to each other in flight.
 
-For station keeping, `FormationCorrections` checks whether a correction beats coasting at the second cutoff and again one orbit later. It has to help both times. The planner also screens the paths for clearance. In Ground control the upload carries the correction objective. `OnboardMaintenance` can finish planning after contact ends and checks the flight state again before committing.
+For station keeping, [`FormationCorrections`](../Assets/Scripts/Gameplay/Flight/FormationCorrections.cs) compares each correction with coasting at the second cutoff and again one orbit later. It must improve the spacing both times. The planner also screens the paths for clearance. In Ground control the upload carries the correction objective. [`OnboardMaintenance`](../Assets/Scripts/Gameplay/Flight/OnboardMaintenance.cs) can finish planning after contact ends and rechecks the flight state before committing.
 
-I keep three readings separate in the activity view. Did the engine deliver the requested delta-v? Did the satellite arrive where it was supposed to? How's the spacing **now**? `FleetJournal` checks each burn against a 1% tolerance clamped to 0.001–0.02 m/s and records the arrival error at cutoff. Later drift doesn't rewrite that result.
-
-## Performance
-
-One of the bigger slowdowns I ran into was a fleet of 50 satellites burning at different times. When one engine fired, the other 49 spacecraft could end up taking the same tiny steps.
-
-When the collision checks rule out contact for the interval, the stepper can put the firing spacecraft in a smaller batch. The others coast across it once. Possible contacts, held impacts and active rendezvous plans keep the shared stepping path.
-
-In a local Unity Editor benchmark, 50 spacecraft each fired anti-normal for 10.123 seconds at their own ascending node. Warp was 2,500× with J2 and drag enabled. I took the slowest physics step during the tracked burn in each of five runs per version. The median of those peaks fell from **24.4 ms to 0.86 ms**. Rendering and UI were outside the timer.
-
-## Validation
-
-These are sample results from a Windows Unity 6000.0.28f1 Edit Mode run. They aren't error bounds for other orbits.
-
-| Flight | Compared with | Result |
-| --- | --- | --- |
-| Circular orbit, 7,000 km radius, 100 laps | Independent two-body solution, drag and J2 off | 5.48 mm position difference at the end |
-| Eccentricity 0.7, 7,000 km perigee radius, 30 laps | Same two-body solution | 7.61 mm at the end |
-| GPU coast preview, one-second samples, drag off | Live native flight after 600 s | 5.19 m apart with J2 off, 2.46 m with J2 on |
-| 50 staggered anti-normal burns, 2,500×, J2 and drag on | Each predicted cutoff coasted to 6,000 s | All 50 passed the 0.1 m and 0.0001 m/s tolerances |
-
-To run those checks, open **Window → General → Test Runner → EditMode** in Unity. Search for `Accuracy_CircularLEO`, `Accuracy_HighEccentricity`, `GPU_preview_tracks_live_coast` and `StaggeredAntiNormalBurnsMatchEachAscendingNodePreview`. The last one checks agreement with the plan. The timing above came from a separate benchmark. For the same four-burn flight at different warp settings, run `Warp_matches_one_speed_four_burn_flight`.
-
-The long-flight tests solve Kepler's equation by bisection independently of the production propagator. The fleet test compares two paths through the same force model. Neither tells you how closely the sim follows a real satellite.
+**Activity** keeps three measurements separate. **Burns verified** checks each burn's delivered delta-v against a 1% tolerance clamped to 0.001–0.02 m/s. **Arrival on target** checks position and velocity at the second cutoff. **Now** shows current spacing. Later drift leaves the arrival result intact.
 
 ## Saving and loading
 
-`ScenarioSnapshot` stores live positions and velocities relative to Earth in meters and meters per second. The constellation design is saved separately. A satellite halfway through a transfer has to come back halfway through the transfer, even if its assigned slot is on a completely different orbit.
+[`ScenarioSnapshot`](../Assets/Scripts/Core/Scenarios/ScenarioSnapshot.cs) stores live position and velocity relative to Earth in meters and meters per second. The constellation layout is saved separately. Reloading halfway through a transfer restores the spacecraft on its transfer orbit, even if its assigned slot is somewhere else.
 
-It also saves attitude, fuel, flight plans, the station network, pending uploads, operation history and workspace settings. On restore the loader builds the bodies and an ID lookup before reconnecting orders to recipients. Even the contact time earned on an interrupted upload comes back. Saves are blocked during thrust and pending removal after an impact.
+The snapshot includes attitude, starting and remaining fuel, flight plans and workspace settings. [`CommunicationsSnapshot`](../Assets/Scripts/Core/Scenarios/CommunicationsSnapshot.cs) captures station settings, upload progress, ground reports, operation history and maintenance jobs. Restore builds the spacecraft ID lookup before reconnecting orders to recipients. Saving is blocked during thrust and while an impacted spacecraft awaits removal.
 
-`ScenarioStore` writes gzip-compressed JSON to a temporary file, flushes it to disk, reads it back, validates the records and checks the spacecraft count before replacing the destination. Manual overwrites keep the last good copy as a `.bak`. If the original is unreadable, an existing backup stays put.
+[`ScenarioStore`](../Assets/Scripts/Core/Scenarios/ScenarioStore.cs) writes gzip-compressed JSON to a temporary file, flushes it, reads it back and validates the records and spacecraft count before replacing the destination. Manual overwrites keep the last good copy as a `.bak`. If the original is unreadable, an existing backup stays in place.
 
-`ScenarioTransition` disables the current scene's roots and loads another copy additively. The original stays in memory until the replacement restores successfully. On failure it reactivates the original, restores the fixed timestep and leaves the clock stopped. Missions keep the sandbox in memory the whole time you're flying them.
+[`ScenarioTransition`](../Assets/Scripts/Core/Scenarios/ScenarioTransition.cs) disables the current scene's roots and loads another copy additively. If restoration fails, it reactivates the original scene, restores the fixed timestep and leaves the clock paused. Missions keep the sandbox in memory for the duration of the flight.
 
 <details>
 <summary>File compatibility and damaged saves</summary>
 
-The current format is version 2. The reader accepts version 1, rejects unknown versions and can discard invalid orders while keeping independent records. The file and its decompressed contents each have a 16 MiB limit. The reader checks the gzip trailer's checksum and length explicitly because a truncated stream can look like a successful read on Mono. `ScenarioStoreTests` covers damaged files, old saves and interrupted uploads.
+The current format is version 2. The reader accepts version 1, rejects unknown versions and can discard invalid orders while keeping independent records. The file and its decompressed contents each have a 16 MiB limit. The reader checks the gzip trailer's checksum and length because a truncated stream can look like a successful read on Mono. [`ScenarioStoreTests`](../Assets/Scripts/Core/Scenarios/Tests/ScenarioStoreTests.cs) covers damaged files, old saves and interrupted uploads.
 
 </details>
 
-[Back to the README](../README.md)
+## Performance
+
+`TimeController` caps Unity's own time scale at 100× and passes the requested warp into the physics step. The maximum warp depends on fleet size.
+
+| Satellites | Maximum warp |
+| --- | --- |
+| 1–100 | 2,500× |
+| 101–250 | 2,000× |
+| 251–500 | 1,000× |
+| 501 or more | 500× |
+
+When the collision checks rule out contact for an interval, the stepper can put firing spacecraft in a smaller batch. The rest coast across that interval once. Possible contacts, held impacts and active rendezvous plans keep the shared stepping path.
+
+In a local Unity Editor benchmark, 50 spacecraft each fired anti-normal for 10.123 seconds at their own ascending node. Warp was 2,500× with J2 and drag enabled. The benchmark recorded the slowest physics step during the tracked burn in each of five runs per version. With separate batching, the median of those peaks fell from **24.4 ms to 0.86 ms**. The timer excluded rendering and UI.
+
+## Validation
+
+The long-flight tests turn J2 and drag off and compare the native solver with an independent solution to Kepler's equation by bisection. The difference measures integration error for a two-body orbit. Real satellite tracking also depends on the initial state and the forces included in the model.
+
+These results came from a Windows Edit Mode run in Unity 6000.0.28f1.
+
+| Test | Comparison | Result |
+| --- | --- | --- |
+| `Accuracy_CircularLEO` | 7,000 km radius, 100 laps against the independent solution | **5.48 mm** final position difference |
+| `Accuracy_HighEccentricity` | Eccentricity 0.7, 7,000 km perigee radius, 30 laps against the same solution | 7.61 mm final position difference |
+| `GPU_preview_tracks_live_coast` | GPU preview at one-second intervals against native flight after 600 s, drag off | 5.19 m apart with J2 off, 2.46 m with J2 on |
+| Staggered burns | 50 anti-normal burns at 2,500× with J2 and drag on, each predicted cutoff coasted to 6,000 s | All 50 met the 0.1 m and 0.0001 m/s tolerances |
+
+Open **Window → General → Test Runner → EditMode** to run the checks. [Flight accuracy tests](../Assets/Tests/EditMode/GameplayTests/FlightExecution_Accuracy.cs) also include `Warp_matches_one_speed_four_burn_flight`, which compares a four-burn flight at different warp settings. The [fleet test](../Assets/Scripts/Core/Scenarios/Tests/FleetOperationsTests.cs), `StaggeredAntiNormalBurnsMatchEachAscendingNodePreview`, checks agreement between the plan and the flown trajectory using the same force model.
+
+## Building on Windows
+
+For a standalone player, open **File → Build Profiles**, choose Windows x86-64, include `Assets/Scenes/OrbitSimulation.unity` and select **Build And Run**. Keep the data folder and libraries beside the executable.
+
+To rebuild the native plugin, follow the [C++ build instructions](../Assets/Plugins/Source/SourceAndBuildInfo.md). Close Unity before replacing `Assets/Plugins/x86_64/PhysicsPlugin.dll`. Reopen it to load the new binary.

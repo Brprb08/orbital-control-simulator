@@ -26,7 +26,9 @@ internal sealed partial class GroundTrackMap
         private SimContext Ctx => map.ctx;
         private readonly FleetForecast forecast;
         private readonly RectTransform shade, board, axis;
-        private readonly TMP_Text summary, counter, hint, title, subtitle, details, pause, viewLabel, filterLabel;
+        private readonly TMP_Text summary, counter, hint, title, subtitle, details, speedLabel, viewLabel, filterLabel;
+        private readonly Button pause,groundLog;
+        private readonly Slider speed;
         private readonly TMP_InputField query;
         private readonly Button previous, next, back, forward, track, locate, toolsButton;
         private readonly TMP_Text scopeLabel;
@@ -35,9 +37,9 @@ internal sealed partial class GroundTrackMap
         private readonly Button[] headerButtons = new Button[5];
         private readonly Row[] rows = new Row[10];
         private static readonly string[] Views = { "Overview", "Propulsion", "Communications", "Orbit", "Attitude", "Maneuvers", "Timeline", "Uplinks" };
-        private static readonly string[] Filters = { "All statuses", "In contact", "Out of contact", "Finite fuel", "Scheduled", "Pending uploads" };
-        private static readonly Color32 Accent = new(107,223,248,255), Muted = new(152,184,204,255),
-            Active = new(13,107,134,255), Idle = new(17,53,76,255), Green = new(107,241,195,255);
+        private static readonly string[] Filters = { "All statuses", "In contact", "Out of contact", "Finite fuel", "Scheduled", "Pending uploads", "Missed uploads" };
+        private static readonly Color32 Accent = FlightTheme.Accent, Muted = FlightTheme.Muted,
+            Active = FlightTheme.Primary, Idle = FlightTheme.Control, Green = new(107,241,195,255);
         private static readonly int[] Widths = { 335, 164, 165, 174, 194 };
         private const int Left = -792;
         private const TextAlignmentOptions Align = TextAlignmentOptions.MidlineLeft;
@@ -66,7 +68,7 @@ internal sealed partial class GroundTrackMap
             var b = t.GetComponentInParent<Button>();
             ((RectTransform)b.transform).sizeDelta = new Vector2(width,height);
             b.navigation = new Navigation { mode = Navigation.Mode.None };
-            b.image.color=new Color32(31,86,114,255);
+            b.image.color=FlightTheme.Control;
             return b;
         }
 
@@ -83,10 +85,10 @@ internal sealed partial class GroundTrackMap
         private Button Arrow(string name,int direction,float left,float y,Action action)
         {
             var b=ActionButton(name,left,y,46,action);
-            b.image.color=new Color32(25,64,88,255);
+            b.image.color=FlightTheme.Control;
             Caption(b).gameObject.SetActive(false);
             for(int sign=-1;sign<=1;sign+=2)
-                Strip(b.transform,0,sign*4,13,2,new Color32(183,216,233,255)).transform.localRotation=
+                Strip(b.transform,0,sign*4,13,2,FlightTheme.Muted).transform.localRotation=
                     Quaternion.Euler(0,0,-direction*sign*45);
             return b;
         }
@@ -94,9 +96,50 @@ internal sealed partial class GroundTrackMap
         private Button Toolbar(string name,float left,float width,Action action)
         {
             var button=ActionButton(name,left,344,width,action,52);
-            button.image.color=new Color32(24,63,87,255);
+            button.image.color=FlightTheme.Control;
             MarkDropdown(Caption(button));
             return button;
+        }
+
+        private Slider BuildSpeedSlider()
+        {
+            // One hit area spans the caption, value and rail. Keep the slider's
+            // travel the same width as the drawn rail, with padding at both ends.
+            var track=Box(board,"Fleet time scale",282,442,284,68);
+            track.gameObject.AddComponent<Image>().color=Color.clear;
+            var rail=Strip(track,0,-13,260,4,FlightTheme.Line);
+            var fill=Strip(rail.transform,0,0,0,0,Accent);
+            var travel=Box(track,"Travel",0,-13,260,22);
+            var thumb=Strip(travel,0,0,11,0,Accent);
+            var slider=track.gameObject.AddComponent<Slider>();
+            slider.navigation=new Navigation { mode=Navigation.Mode.None };
+            slider.targetGraphic=thumb;
+            slider.fillRect=fill.rectTransform;
+            slider.handleRect=thumb.rectTransform;
+            slider.wholeNumbers=true;
+            slider.minValue=1;
+            slider.onValueChanged.AddListener(value=>{
+                var clock=Ctx.TimeController;
+                if (clock.IsPlanningHeld || clock.Paused) return;
+                clock.OnTimeScaleChanged(TimeUI.WarpAt(value));
+                RefreshClock();
+            });
+            return slider;
+        }
+
+        private void RefreshClock()
+        {
+            var clock=Ctx.TimeController;
+            Caption(pause).text=clock.Paused ? "Resume" : "Pause";
+            pause.interactable=!clock.IsPlanningHeld;
+            speed.interactable=!clock.Paused && !clock.IsPlanningHeld;
+            // Lower the value without triggering a warp request when the thrust limit changes.
+            float ceiling=Mathf.Ceil(TimeUI.SliderPosition(clock.EffectiveMaxTimeScale));
+            if (speed.value>ceiling) speed.SetValueWithoutNotify(ceiling);
+            speed.maxValue=ceiling;
+            speed.SetValueWithoutNotify(TimeUI.SliderPosition(clock.RequestedScale));
+            speedLabel.text=clock.IsPlanningHeld ? "Clock held" : $"{clock.RequestedScale:0.#}x";
+            speedLabel.color=speed.interactable ? Accent : Muted;
         }
 
         internal FleetOperations(GroundTrackMap owner)
@@ -108,16 +151,19 @@ internal sealed partial class GroundTrackMap
             shade = Box(map.root.parent,"Fleet Operations",0,0,0,0);
             shade.anchorMin = Vector2.zero;
             shade.anchorMax = Vector2.one;
-            shade.gameObject.AddComponent<Image>().color = new Color32(3,12,23,255);
+            shade.gameObject.AddComponent<Image>().color = FlightTheme.Canvas;
             board = Box(shade,"Operations console",0,0,1640,1040);
-            Label("Fleet operations",Left,442,335,36);
-            summary=Label("",-464,442,656,20);
+            Label("Fleet operations",Left,442,290,34);
+            summary=Label("",-491,442,267,19);
             summary.color=Muted;
-            activityButton=ActionButton("Activity",239,442,188,ToggleActivity,48);
-            activityButton.image.color=new Color32(22,86,109,255);
-            pause=Caption(ActionButton("",445,442,172,()=>{ Ctx.TimeController.TogglePause(); Refresh(); },48));
-            pause.GetComponentInParent<Button>().image.color=new Color32(23,58,83,255);
-            ActionButton("Close   [F]",635,442,157,Close,48).image.color=new Color32(23,58,83,255);
+            groundLog=ActionButton("Ground log",-208,442,158,GroundLog,48);
+            activityButton=ActionButton("Activity",-36,442,155,ToggleActivity,48);
+            activityButton.image.color=FlightTheme.Active;
+            Label("Time scale",152,456,126,18).color=Muted;
+            speedLabel=Label("",278,456,134,19);
+            speedLabel.alignment=TextAlignmentOptions.MidlineRight;
+            pause=ActionButton("Pause",445,442,172,()=>{ Ctx.TimeController.TogglePause(); Refresh(); },48);
+            ActionButton("Close   [F]",635,442,157,Close,48).image.color=FlightTheme.Control;
             scopeLabel=Caption(Toolbar("Fleet scope",Left,340,ChooseScope));
             var field=Box(board,"Search fleet",-226,344,410,52);
             var bg=field.gameObject.AddComponent<Image>();
@@ -174,7 +220,7 @@ internal sealed partial class GroundTrackMap
                     row.Cells[j]=Label("",x+8+pad,0,Widths[j]-16-pad,20,row.Button.transform);
                     x+=Widths[j];
                 }
-                row.FuelBar=Strip(row.Button.transform,111,0,90,6,new Color32(49,76,94,255));
+                row.FuelBar=Strip(row.Button.transform,111,0,90,6,FlightTheme.Line);
                 row.FuelLevel=Strip(row.FuelBar.transform,0,0,90,6,Accent);
                 row.FuelLevel.rectTransform.pivot=new Vector2(0,.5f);
                 row.FuelLevel.rectTransform.anchoredPosition=new Vector2(-45,0);
@@ -189,23 +235,24 @@ internal sealed partial class GroundTrackMap
             hint=Label("",Left,-465,1584,19);
             hint.color=Muted;
 
-            Box(board,"Inspector",534,-65,516,716).gameObject.AddComponent<Image>().color=new Color32(9,29,45,255);
+            Box(board,"Inspector",534,-65,516,716).gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             title=Label("",310,234,320,27);
             subtitle=Label("",310,190,448,19);
             subtitle.color=Muted;
             previous=Arrow("Previous",-1,655,229,()=>Step(-1));
             next=Arrow("Next",1,714,229,()=>Step(1));
-            Strip(board,534,142,448,1,new Color32(39,65,82,255));
+            Strip(board,534,142,448,1,FlightTheme.Line);
             details=Label("",310,-73,448,21);
             details.rectTransform.sizeDelta=new Vector2(448,370);
             details.alignment=TextAlignmentOptions.TopLeft;
             details.richText=true;
             track=ActionButton("Track satellite",310,-357,215,Track,50);
             locate=ActionButton("Ground Track",543,-357,215,Locate,50);
-            track.image.color=locate.image.color=new Color32(26,78,103,255);
+            track.image.color=locate.image.color=FlightTheme.Active;
             spacingStatus=Label("",310,-214,300,20);
             reviewSpacing=ActionButton("Review",618,-214,140,ReviewSpacing);
             reviewSpacing.image.color=Active;
+            speed=BuildSpeedSlider();
             BuildCommands();
             BuildMenu();
             Restore(map.savedFleet);
@@ -317,6 +364,7 @@ internal sealed partial class GroundTrackMap
                 if (Input.GetKeyDown(KeyCode.Escape)) CloseMenu();
                 else if (Ctx.BodyService.SatelliteCount==0 || !Ctx.BodyService.CentralBody) Close();
                 else if (correctionWork!=null) TickCorrections();
+                else if (viewingGroundLog && Time.unscaledTime>=refresh) UpdateGroundLog();
                 return;
             }
             if (activity.gameObject.activeSelf && Ctx.BodyService.SatelliteCount>0 && Ctx.BodyService.CentralBody && !fleetKey)

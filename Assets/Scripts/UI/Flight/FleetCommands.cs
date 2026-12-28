@@ -58,7 +58,7 @@ internal sealed partial class GroundTrackMap
             for(int i=0;i<reviewNames.Length;i++)
             {
                 var line=Box(card,"Review row",0,63-i*42,1328,40);
-                line.gameObject.AddComponent<Image>().color=i%2==0 ? new Color32(14,39,57,255) : new Color32(10,32,49,255);
+                line.gameObject.AddComponent<Image>().color=i%2==0 ? FlightTheme.Shelf : FlightTheme.Surface;
                 int row=i;
                 var button=reviewRows[i]=line.gameObject.AddComponent<Button>();
                 button.targetGraphic=line.GetComponent<Image>();
@@ -155,7 +155,7 @@ internal sealed partial class GroundTrackMap
                 foreach (var e in entries) chosen.Add(e.Body);
                 Refresh();
             },50);
-            matchSelection.image.color=new Color32(25,69,91,255);
+            matchSelection.image.color=FlightTheme.Active;
             clearSelection=ActionButton("Clear",-424,-385,110,()=>{ chosen.Clear(); Refresh(); },50);
             selectedCount=Label("",Left,-457,1032,19);
             selectedCount.color=Accent;
@@ -163,13 +163,13 @@ internal sealed partial class GroundTrackMap
             commandButton.image.color=Active;
             ordersButton=ActionButton("Flight plan",310,-289,215,()=>ShowLog(false),48);
             historyButton=ActionButton("History",543,-289,215,()=>ShowLog(true),48);
-            ordersButton.image.color=historyButton.image.color=new Color32(24,60,81,255);
+            ordersButton.image.color=historyButton.image.color=FlightTheme.Control;
 
             BuildActivity();
             commandPanel=Box(board,"Command review",0,0,6000,4000);
             commandPanel.gameObject.AddComponent<Image>().color=new Color32(1,9,19,233);
             var card=Box(commandPanel,"Review",0,0,1430,870);
-            card.gameObject.AddComponent<Image>().color=new Color32(7,27,43,255);
+            card.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             commandTitle=Label("",-664,375,1110,28,card);
             commandTitle.color=Accent;
             commandInfo=Label("",-664,319,1328,19,card);
@@ -177,7 +177,7 @@ internal sealed partial class GroundTrackMap
             {
                 var b=map.Button(label,x,y,width,()=>click(),card).GetComponentInParent<Button>();
                 b.navigation=new Navigation {mode=Navigation.Mode.None};
-                b.image.color=new Color32(31,86,114,255);
+                b.image.color=FlightTheme.Control;
                 return b;
             }
             priority=Control("",-170,211,388,()=>
@@ -228,7 +228,7 @@ internal sealed partial class GroundTrackMap
                     field.gameObject.SetActive(false);
                 }
                 var bg=field.gameObject.AddComponent<Image>();
-                bg.color=new Color32(20,60,82,255);
+                bg.color=FlightTheme.Field;
                 var area=Box(field,"Viewport",0,0,width-12,48);
                 area.gameObject.AddComponent<RectMask2D>();
                 var input=Text(area,"",0,0,width-12,21);
@@ -256,7 +256,7 @@ internal sealed partial class GroundTrackMap
             backToSpacing=Control("Back to preview",-536,210,256,BackToSpacing);
             BuildNodeView();
             commandSummary=Label("",-664,148,1328,19,card);
-            Strip(card,0,126,1328,1,new Color32(36,66,85,255));
+            Strip(card,0,126,1328,1,FlightTheme.Line);
             BuildReviewTable(card);
             earlier=Control("Previous page",-563,-363,202,()=>{reviewPage--;DrawReview();});
             later=Control("Next page",-154,-363,182,()=>{reviewPage++;DrawReview();});
@@ -299,7 +299,7 @@ internal sealed partial class GroundTrackMap
             int count=item.Craft!=null ? chosen.Contains(item.Craft.Body) ? 1 : 0 :
                 Members(item).Count(e=>chosen.Contains(e.Body));
             row.Tick.gameObject.SetActive(count>0 && count>=item.Total);
-            row.Mark.color=count==0 ? new Color32(9,29,45,255) : count<item.Total ? Muted : Active;
+            row.Mark.color=count==0 ? FlightTheme.Surface : count<item.Total ? Muted : Active;
         }
 
         private void UpdateSelection()
@@ -345,7 +345,7 @@ internal sealed partial class GroundTrackMap
             else if (Ctx.ManeuverNodeManager)
                 foreach (var n in Ctx.ManeuverNodeManager.OrdersFor(b))
                     options.Add(($"{(n.usesVectorDirection ? "Vector" : n.burnType.ToDisplayName())}   /   T+{n.burnTime:F2}s   /   {n.duration:F3} s",()=>{}));
-            string note=history ? "Latest 32 events, newest first" : $"Simulation time   T+{now:F2}s";
+            string note=history ? "Last 32 events. Uplink entries are ground station records. Only an acknowledgement confirms receipt." : $"Simulation time   T+{now:F2}s";
             OpenMenu(b.name,options.Count==0 ? history ? "No command history" : "No scheduled burns" : note);
         }
 
@@ -936,7 +936,7 @@ internal sealed partial class GroundTrackMap
             symbol.color=new Color32(255,185,64,255);
             nodeBar=Box(nodeLayer,"Preview controls",0,0,1320,336);
             nodeBar.anchorMin=nodeBar.anchorMax=new Vector2(.5f,0);
-            nodeBar.gameObject.AddComponent<Image>().color=new Color32(7,25,41,255);
+            nodeBar.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             BuildNodeEditor();
             nodeLayer.gameObject.SetActive(false);
         }
@@ -1034,7 +1034,7 @@ internal sealed partial class GroundTrackMap
             if (index>=0) reviewPage=index/reviewNames.Length;
             nodeLayer.gameObject.SetActive(false);
             RestoreFlightHud();
-            shade.GetComponent<Image>().color=new Color32(3,12,23,255);
+            shade.GetComponent<Image>().color=FlightTheme.Canvas;
             board.gameObject.SetActive(true);
             proposedNodes.Clear();
             DrawReview();
@@ -1059,7 +1059,7 @@ internal sealed partial class GroundTrackMap
             if (Ctx.GroundControl && sent>0)
             {
                 if (proposal.Action==FleetCommand.Kind.Burn) Ctx.Uplinks.StartBatch(proposal.Batch,sent);
-                notice=$"{sent} queued for upload. Open Activity to follow delivery and execution.";
+                notice=$"{sent} queued for upload. Check Ground log for delivery and Activity for execution.";
                 if (!proposal.MaintainSpacing) tab=7;
             }
             noticeUntil=Time.unscaledTime+6;

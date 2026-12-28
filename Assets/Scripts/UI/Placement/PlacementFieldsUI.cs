@@ -72,66 +72,19 @@ public class PlacementFieldsUI
         UseLiteralName(refs.constellationNamePrefixInputField);
         if (refs.placeConstellationPanel && refs.constellationWalkerPhaseInputField &&
             refs.constellationPlanesInputField && refs.constellationSatellitesPerPlaneInputField)
-            BuildConstellationCard();
+            BindConstellationCard();
     }
 
-    private void BuildConstellationCard()
+    private void BindConstellationCard()
     {
         var panel = refs.placeConstellationPanel.transform;
-        var card = new GameObject("Constellation layout", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        card.transform.SetParent(panel, false);
-        card.transform.SetAsFirstSibling();
-        var rect = (RectTransform)card.transform;
-        rect.anchoredPosition = new Vector2(0, 42);
-        rect.sizeDelta = new Vector2(958, 612);
-        card.GetComponent<UnityEngine.UI.Image>().color = new Color32(8, 23, 38, 249);
-
-        TMP_Text Label(string title, int x, int y, int width, int size, Color32 color)
+        layoutCount = refs.layoutCount;
+        layoutHint = refs.layoutHint;
+        if (!layoutCount || !layoutHint) return;
+        var axis = refs.axisCaption;
+        var button = refs.axisUnits;
+        if (axis && button && button.targetGraphic is TMP_Text units)
         {
-            var text = new GameObject(title, typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TMP_Text>();
-            text.transform.SetParent(rect, false);
-            text.rectTransform.anchoredPosition = new Vector2(x, y);
-            text.rectTransform.sizeDelta = new Vector2(width, 68);
-            text.text = title;
-            text.fontSize = size;
-            text.alignment = TextAlignmentOptions.MidlineLeft;
-            text.color = color;
-            text.richText = text.raycastTarget = false;
-            return text;
-        }
-
-        var accent = new Color32(94, 226, 236, 255);
-        Label("Walker constellation", -242, 265, 412, 30, accent);
-        layoutCount = Label("Fleet size", 212, 265, 466, 22, accent);
-        layoutCount.alignment = TextAlignmentOptions.MidlineRight;
-        layoutHint = Label("Phase help", -110, -255, 674, 19, Color.white);
-        layoutHint.enableAutoSizing = true;
-        layoutHint.fontSizeMin = 15;
-        layoutHint.fontSizeMax = 19;
-        void Rename(string id, string value)
-        {
-            var label = panel.Find(id)?.GetComponent<TMP_Text>();
-            if (label) label.text = value;
-        }
-        Rename("Txt_ConstName", "Name prefix");
-        Rename("Txt_ConstMass", "Dry mass (kg)");
-        Rename("Txt_FuelMass", "Fuel per craft (kg)");
-        Rename("Txt_NumSatellites", "Satellites per plane");
-        Rename("Txt_NumPlanes", "Orbital planes");
-        Rename("Txt_WalkerPhase", "Phase (integer)");
-        Rename("Txt_TrueAnomalyOffset", "Anomaly offset (°)");
-        if (ConstellationWalkerPhaseInputField.placeholder is TMP_Text hint) hint.text = "1 (default)";
-        if (ConstellationNamePrefixInputField.placeholder is TMP_Text name) name.text = "e.g. Aurora";
-        var axis = panel.Find("Txt_ConstSemiMajor")?.GetComponent<TMP_Text>();
-        if (axis)
-        {
-            axis.text = "Semi-major axis (m)";
-            var units = Label("Switch to km", 80, 207, 166, 18, accent);
-            units.alignment = TextAlignmentOptions.MidlineRight;
-            units.rectTransform.sizeDelta = new Vector2(166, 32);
-            units.raycastTarget = true;
-            var button = units.gameObject.AddComponent<UnityEngine.UI.Button>();
-            button.targetGraphic = units;
             button.onClick.AddListener(() =>
             {
                 var field = ConstellationSemiMajorAxisInputField;
@@ -159,7 +112,7 @@ public class PlacementFieldsUI
         var preview = PreviewConstellation();
         if (preview.text == null) return;
         layoutHint.text = preview.text;
-        layoutHint.color = preview.warning ? new Color32(255, 188, 116, 255) : new Color32(94, 226, 236, 255);
+        layoutHint.color = preview.warning ? new Color32(255, 188, 116, 255) : FlightTheme.Accent;
     }
 
     private void RefreshLayout(string _)

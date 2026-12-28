@@ -48,14 +48,14 @@ internal sealed partial class GroundTrackMap
             dismiss.image.color=new Color32(1,8,16,174);
             dismiss.onClick.AddListener(CloseMenu);
             menuCard=Box(menuRoot,"Choices",0,0,664,684);
-            menuCard.gameObject.AddComponent<Image>().color=new Color32(8,31,49,255);
+            menuCard.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             menuTitle=Label("",-306,0,480,24,menuCard);
             menuTitle.color=Accent;
 
             Button Make(string name,float x,float width,Action action)
             {
                 var b=map.Button(name,x,0,width,()=>action(),menuCard).GetComponentInParent<Button>();
-                b.image.color=new Color32(30,80,106,255);
+                b.image.color=FlightTheme.Control;
                 b.navigation=new Navigation {mode=Navigation.Mode.None};
                 ((RectTransform)b.transform).sizeDelta=new Vector2(width,44);
                 return b;
@@ -110,6 +110,7 @@ internal sealed partial class GroundTrackMap
 
         private void ClearMenu()
         {
+            viewingGroundLog=false;
             menuRoot.gameObject.SetActive(false);
             if (menuRoot.parent!=board) menuRoot.SetParent(board,false);
             dropdownAnchor=null;
@@ -193,7 +194,7 @@ internal sealed partial class GroundTrackMap
                 b.interactable=option.action!=null;
                 ((RectTransform)b.transform).sizeDelta=new Vector2(width-(compact ? 18 : 52),44);
                 b.image.color=corrections!=null && option.action==null ? Color.clear :
-                    compact && option.name==activeChoice ? Active : compact ? Idle : new Color32(30,80,106,255);
+                    compact && option.name==activeChoice ? Active : compact ? Idle : FlightTheme.Control;
                 var caption=Caption(b);
                 caption.rectTransform.sizeDelta=new Vector2(width-(compact ? 46 : 88),42);
                 caption.text=option.name;
@@ -232,7 +233,7 @@ internal sealed partial class GroundTrackMap
             for(int i=0;i<Filters.Length;i++)
             {
                 int index=i;
-                options.Add((Filters[i],()=>{filter=index;pageIndex=0;Changed();}));
+                options.Add((Filters[i],()=>{filter=index; if (index==6) tab=7; pageIndex=0;Changed();}));
             }
             OpenDropdown(filterLabel.GetComponentInParent<Button>(),Filters[filter]);
         }

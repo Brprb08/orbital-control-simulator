@@ -25,7 +25,7 @@ internal sealed partial class GroundTrackMap
         private int metric, issue;
         private static readonly string[] Metrics={"Outcome","Fuel","Contact","Engine","Altitude (km)","Next burn"};
         private static readonly string[] Issues={"All recipients","Needs attention","Waiting for upload","Onboard or firing","Verified or applied","Missed uploads","Partial burns","Canceled or withdrawn"};
-        private static readonly Color32 Amber=new(255,203,121,255), Coral=new(255,159,139,255);
+        private static readonly Color32 Amber=FlightTheme.Amber, Coral=FlightTheme.Coral;
 
         private sealed class MatrixRow
         {
@@ -48,12 +48,12 @@ internal sealed partial class GroundTrackMap
         private void BuildActivity()
         {
             var layer=Box(board,"Activity",0,-55,1640,930);
-            layer.gameObject.AddComponent<Image>().color=new Color32(3,12,23,255);
+            layer.gameObject.AddComponent<Image>().color=FlightTheme.Canvas;
             activity=Box(layer,"Fleet matrix",0,55,1640,1040);
             Button Make(string name,float x,float y,float w,Action onClick)
             {
                 var button=map.Button(name,x+w/2,y,w,()=>onClick(),activity).GetComponentInParent<Button>();
-                button.image.color=new Color32(31,86,114,255);
+                button.image.color=FlightTheme.Control;
                 button.navigation=new Navigation { mode=Navigation.Mode.None };
                 return button;
             }
@@ -74,7 +74,7 @@ internal sealed partial class GroundTrackMap
             MarkDropdown(Caption(issueButton));
             attention=Make("Needs attention",-13,249,267,()=>
             {
-                issue=issue==0 ? 1 : 0;
+                issue=issue!=0 ? 0 : operation.results.Any(r=>r.Issue) ? 1 : 2;
                 focusId=null;
                 Refresh();
             });
@@ -124,7 +124,7 @@ internal sealed partial class GroundTrackMap
                 focusId=next?.Id;
                 DrawActivity();
             });
-            Box(activity,"Spacecraft details",534,-42,516,854).gameObject.AddComponent<Image>().color=new Color32(9,32,49,255);
+            Box(activity,"Spacecraft details",534,-42,516,854).gameObject.AddComponent<Image>().color=FlightTheme.Shelf;
             cellName=Label("",312,325,448,28,activity);
             cellLocation=Label("",312,279,448,19,activity);
             cellLocation.color=Muted;
@@ -180,17 +180,22 @@ internal sealed partial class GroundTrackMap
             operation=op;
             metric=op==null ? 1 : 0;
             issue=0;
-            focusId=op?.results.FirstOrDefault(r=>r.Issue)?.body ?? selectedId;
+            focusId=op?.results.FirstOrDefault(r=>r.Issue)?.body ?? op?.results.FirstOrDefault(r=>r.Pending)?.body ?? selectedId;
         }
 
         private void ChooseOperation()
         {
-            options.Add(("Live fleet",()=>{ ShowOperation(null); Refresh(); }));
+            options.Add(("Live fleet",()=>{ OpenActivity(null); Refresh(); }));
             foreach(var op in Ctx.Uplinks.Journal.Records)
             {
                 int problems=op.results.Count(r=>r.Issue);
-                options.Add(($"{op.title}   /   T+{op.created:N1}s   /   {op.results.Length} craft"+(problems>0 ? $"   /   {problems} issues" : ""),
-                    ()=>{ ShowOperation(op); Refresh(); }));
+                int pending=op.results.Count(r=>r.Pending);
+                int missed=op.ground ? op.results.Count(r=>Matches(r,5)) : 0;
+                string status=(pending>0 ? $"   /   {pending} pending" : "")+
+                    (missed>0 ? $"   /   {missed} missed" : "")+
+                    (problems>missed ? $"   /   {problems-missed} issues" : "");
+                options.Add(($"{op.title}   /   T+{op.created:N1}s   /   {op.results.Length} craft"+status,
+                    ()=>{ OpenActivity(op); Refresh(); }));
             }
             OpenMenu("Recent operations","Operations include all recipients. Live fleet follows your fleet filters.");
         }
@@ -352,8 +357,10 @@ internal sealed partial class GroundTrackMap
                     _=>TimingLabel((FleetTiming)operation.timing)
                 };
                 activityName.text=operation.title+(timingText.Length>0 ? "   /   "+timingText : "")+$"   /   T+{operation.created:N1}s";
-                attention.gameObject.SetActive(problems>0 || issue!=0);
-                Caption(attention).text=issue==0 ? $"Review {problems} issue"+(problems==1 ? "" : "s") : $"Show all {r.Length}";
+                attention.gameObject.SetActive(problems>0 || issue!=0 || waiting>0);
+                Caption(attention).text=issue!=0 ? $"Show all {r.Length}" : problems>0 ?
+                    $"Review {problems} issue"+(problems==1 ? "" : "s") : $"Review {waiting} pending";
+                attention.image.color=issue!=0 ? Idle : problems>0 ? new Color32(126,64,52,255) : Active;
                 var counts=new[]{done,active-waiting,waiting,problems,canceled};
                 float left=Left;
                 for(int i=0;i<counts.Length;i++)
@@ -392,9 +399,15 @@ internal sealed partial class GroundTrackMap
             }
             activityHint.text=focus==null ? "No matches. Change the filter to see other spacecraft." :
                 metric==0 ? "Select a slot for details. Use the arrow keys to move between matches." :
-                metric==1 ? "Amber means below 25% fuel. Red means below 10%." :
+                metric==1 ? "Fuel left as a share of starting fuel. Amber below 25%, red below 10%." :
                 metric==5 ? "Time until the next onboard burn, rounded up to the nearest minute." :
                 "Select a slot to inspect the spacecraft. Use the arrow keys to move between matches.";
+            if (operation?.ground==true && metric==0 && focus!=null)
+            {
+                var rows=operation.results;
+                activityHint.text=$"Ground stations     /     {rows.Count(r=>r.acknowledged>0)} acknowledged     {rows.Count(r=>r.Pending)} pending     "+
+                    $"{rows.Count(r=>Matches(r,5))} missed     {rows.Count(r=>r.state is FleetState.Blocked or FleetState.Withdrawn)} skipped or withdrawn";
+            }
             nextMatch.interactable=matches.Count>1;
             Caption(nextMatch).text=$"Next   ({matches.IndexOf(focus)+1} of {matches.Count})";
             int available=matches.Count(c=>c.Live!=null);
@@ -434,11 +447,7 @@ internal sealed partial class GroundTrackMap
             cellState.text=r.Pending && !Ctx.GroundControl ? "Held in Sandbox" : r.state.ToString();
             cellState.color=r.Issue ? Coral : r.Pending ? Amber : r.Active ? Accent : Matches(r,4) ? Green : Muted;
             cellNote.text=r.state switch {
-                FleetState.Waiting or FleetState.Interrupted when !Ctx.GroundControl=>"Ground control is off. This order will wait until you switch it back on.",
-                FleetState.Waiting=>map.Stations.Count==0 ? "Add a ground station in Ground Track to deliver this order." :
-                    "Waiting for contact, a free channel and any earlier uploads.",
-                FleetState.Interrupted=>"Contact or channel access changed. Upload will resume when a link is available.",
-                FleetState.Uploading=>$"GS{r.station:00} is sending the order. Execution requires acknowledgement.",
+                FleetState.Waiting or FleetState.Interrupted or FleetState.Uploading=>"Awaiting ground confirmation.",
                 FleetState.Planning=>"Checking timing and clearance onboard. No further contact is needed.",
                 FleetState.Deferred=>"Will retry onboard. "+r.reason,
                 FleetState.Onboard=>r.completed>0 ? "The first burn ended. The second is scheduled onboard." :
@@ -446,7 +455,7 @@ internal sealed partial class GroundTrackMap
                 FleetState.Executing=>"The engine is firing. Delivered impulse is checked when the burn ends.",
                 FleetState.Verified=>"Delivered delta-v matched the plan. Check the Orbit tab for the resulting orbit.",
                 FleetState.Applied=>r.reason ?? "The spacecraft applied the command.",
-                FleetState.Expired=>"The upload missed its deadline. The spacecraft never received this order.",
+                FleetState.Expired=>MissReason(r.reason),
                 FleetState.Withdrawn=>"This order was withdrawn before acknowledgement.",
                 FleetState.Canceled=>"The onboard schedule was canceled.",
                 _=>r.reason ?? "Review this spacecraft before sending another order."
@@ -473,12 +482,27 @@ internal sealed partial class GroundTrackMap
             }
             if (r.Pending)
             {
-                var p=Ctx.Uplinks.Pending.FirstOrDefault(t=>t.Data.batch==operation.id && t.Data.body==r.body)?.Data;
-                if (p!=null && p.progress>0) cellNumbers.text+=$"\nUpload     {p.progress:F1} of {GroundUplinks.Seconds:0} s";
-                if (p!=null) cellExtra.text=p.deadline>=GroundUplinks.Never ? "No upload deadline." : $"Upload deadline     T+{p.deadline:N1}s";
+                var ticket=Ctx.Uplinks.Pending.FirstOrDefault(t=>t.Data.batch==operation.id && t.Data.body==r.body);
+                if (ticket!=null && e!=null)
+                {
+                    if (e.Link.Site==0) forecast.Update(new[]{e.Body},now,e.Body.ScenarioId);
+                    var p=ticket.Data;
+                    cellState.text="Ground   /   "+UploadState(e,ticket);
+                    cellNote.text=UploadExplanation(e,ticket);
+                    if (cellNumbers.text.Length>0) cellNumbers.text+="\n";
+                    cellNumbers.text+=$"Upload     {p.progress:F1} of {GroundUplinks.Seconds:0} s";
+                    cellExtra.text="No acknowledgement yet.\n"+(p.deadline>=GroundUplinks.Never ?
+                        "No upload deadline." : $"Time left     {FleetClock(p.deadline-now)}");
+                }
             }
             else
             {
+                if (operation.ground && Matches(r,5))
+                {
+                    cellState.text=r.state==FleetState.Expired ? "Ground   /   Expired" : "Ground   /   Failed";
+                    cellExtra.text="No acknowledgement recorded.\n";
+                    if (r.station>0) cellExtra.text+=$"Last station     GS{r.station:00}\n";
+                }
                 if (operation.ground && r.acknowledged>0) cellExtra.text=$"Acknowledged     T+{r.acknowledged:N1}s   GS{r.station:00}\n";
                 if (r.ended>0) cellExtra.text+=$"Ended     T+{r.ended:N1}s";
                 else if (r.scheduled>0) cellExtra.text+=$"First ignition     T+{r.scheduled:N1}s";

@@ -13,10 +13,6 @@ public class ToggleButton : MonoBehaviour
     [SerializeField] private LineVisibilityController controller; // Assigned in Inspector when possible
     private Button button;
 
-    [Header("Button Colors")]
-    [SerializeField] private string activeColorHex = "#2A4E6C";
-    [SerializeField] private string inactiveColorHex = "#1B2735";
-
     [Header("Line Type")]
     public LineVisibilityController.LineType lineType;
 
@@ -101,16 +97,11 @@ public class ToggleButton : MonoBehaviour
         ApplyOverlayTint(button, isOn);
     }
 
-    internal void ApplyOverlayTint(Button target, bool useDefaultTint)
+    internal void ApplyOverlayTint(Button target, bool visible)
     {
         if (!target) return;
         // Vectors can initialize before the collapsed overlay buttons have run Awake.
-        if (!ColorUtility.TryParseHtmlString(useDefaultTint ? activeColorHex : inactiveColorHex, out var tint))
-            tint = useDefaultTint ? Color.gray : Color.white;
-        var colors = target.colors;
-        colors.normalColor = tint;
-        colors.highlightedColor = colors.normalColor;
-        colors.selectedColor = colors.normalColor;
-        target.colors = colors;
+        if (target.image) target.image.color = visible ? FlightTheme.Active : FlightTheme.Control;
+        FlightTheme.Feedback(target);
     }
 }

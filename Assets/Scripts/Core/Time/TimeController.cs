@@ -97,7 +97,7 @@ public class TimeController : MonoBehaviour
         timeUI?.SetMaxTimeScale(allowedMax);
     }
 
-    private float EffectiveMaxTimeScale => temporaryMaxTimeScaleActive
+    internal float EffectiveMaxTimeScale => temporaryMaxTimeScaleActive
         ? Mathf.Min(satelliteMaxTimeScale, temporaryMaxTimeScale)
         : satelliteMaxTimeScale;
 

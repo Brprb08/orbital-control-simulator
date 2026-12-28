@@ -5,13 +5,11 @@ using UnityEngine.UI;
 // The flight panels share the same left edge, 24 px inset and control colours.
 internal static class FlightPanelStyle
 {
-    private static readonly Color32 Surface = new(4, 21, 34, 246);
-    internal static readonly Color32 Ink = new(211, 231, 245, 255);
-    private static readonly Color32 Accent = new(107, 223, 248, 255);
-    private static readonly Color32 Field = new(20, 60, 82, 255);
-
-    internal static readonly Color32 Primary = new(8, 103, 128, 255);
-    internal static readonly Color32 Secondary = new(22, 57, 78, 255);
+    private static readonly Color32 Surface = FlightTheme.Surface;
+    internal static readonly Color32 Ink = FlightTheme.Ink;
+    private static readonly Color32 Accent = FlightTheme.Accent;
+    internal static readonly Color32 Primary = FlightTheme.Primary;
+    internal static readonly Color32 Secondary = FlightTheme.Control;
 
     internal static void Place(Component control, float x, float y, float width, float height)
     {
@@ -70,16 +68,16 @@ internal static class FlightPanelStyle
         if (!button) return;
         Place(button, x, y, width, 40);
         var colors = ColorBlock.defaultColorBlock;
-        colors.normalColor = destructive ? new Color32(103, 47, 55, 255) : primary ? Primary : Secondary;
+        colors.normalColor = destructive ? FlightTheme.Danger : primary ? Primary : Secondary;
         colors.highlightedColor = colors.selectedColor = destructive
-            ? new Color32(139, 57, 64, 255) : new Color32(31, 92, 118, 255);
+            ? new Color32(140, 55, 65, 255) : primary ? new Color32(25, 131, 163, 255) : FlightTheme.Line;
         colors.pressedColor = destructive ? new Color32(88, 41, 49, 255) : new Color32(10, 122, 146, 255);
-        colors.disabledColor = new Color32(16, 40, 56, 255);
+        colors.disabledColor = FlightTheme.Shelf;
+        colors.fadeDuration = .08f;
         button.colors = colors;
         if (button.image)
         {
-            button.image.sprite = null;
-            button.image.color = Color.white;
+            FlightTheme.Flat(button.image, Color.white);
         }
         var edge = button.transform.Find("Edge");
         if (edge) edge.gameObject.SetActive(false);
@@ -96,19 +94,8 @@ internal static class FlightPanelStyle
     internal static void MarkDirection(Button button, bool selected)
     {
         var colors = button.colors;
-        colors.disabledColor = selected ? new Color32(8, 110, 133, 255) : new Color32(12, 37, 51, 255);
+        colors.disabledColor = selected ? Primary : FlightTheme.Shelf;
         button.colors = colors;
-    }
-
-    internal static void Thrust(GameObject root)
-    {
-        if (!root || !(root.transform is RectTransform rect)) return;
-        // The thrust/attitude canvas sits 19 px below the engine canvas.
-        Panel(rect, -390, 64);
-        var thrust = root.GetComponentInChildren<Button>(true);
-        StyleButton(thrust, 0, 4, 440, primary: true);
-        if (thrust && thrust.GetComponentInChildren<TMP_Text>(true) is TMP_Text label)
-            label.text = "Use Thrust  \u2191";
     }
 
     internal static TMP_Text Attitude(AttitudeUIController ui)
@@ -172,19 +159,27 @@ internal static class FlightPanelStyle
             slider.handleRect.sizeDelta = new Vector2(14, 6);
         }
         if (slider.fillRect && slider.fillRect.TryGetComponent<Image>(out var fill))
-            fill.color = new Color32(42, 139, 168, 255);
+            fill.color = FlightTheme.Accent;
         var rail = slider.transform.Find("Background")?.GetComponent<Image>();
-        if (rail) rail.color = new Color32(29, 71, 93, 255);
+        if (rail) rail.color = FlightTheme.Line;
     }
 
     internal static void Dropdown(TMP_Dropdown dropdown, TMP_FontAsset font = null)
     {
         if (!dropdown) return;
-        dropdown.colors = ColorBlock.defaultColorBlock;
-        if (dropdown.image)
+        FlightTheme.Feedback(dropdown);
+        FlightTheme.Flat(dropdown.image, FlightTheme.Control);
+        if (dropdown.template)
         {
-            dropdown.image.sprite = null;
-            dropdown.image.color = Field;
+            FlightTheme.Flat(dropdown.template.GetComponent<Image>(), FlightTheme.Shelf);
+            var item = dropdown.template.GetComponentInChildren<Toggle>(true);
+            if (item)
+            {
+                FlightTheme.Flat(item.image, FlightTheme.Control);
+                FlightTheme.Feedback(item);
+                if (item.graphic && item.graphic != item.targetGraphic) item.graphic.color = Accent;
+            }
+            if (dropdown.itemText) dropdown.itemText.color = Ink;
         }
         var label = dropdown.captionText;
         if (!label) return;
@@ -196,49 +191,6 @@ internal static class FlightPanelStyle
         label.alignment = TextAlignmentOptions.MidlineLeft;
         label.textWrappingMode = TextWrappingModes.NoWrap;
         label.overflowMode = TextOverflowModes.Ellipsis;
-    }
-
-    internal static void Engine(UIReferences.Engine ui)
-    {
-        if (!ui.enginePanel || !(ui.enginePanel.transform is RectTransform rect)) return;
-        Panel(rect, -154, 574);
-        if (ui.engineTargetText)
-        {
-            ui.engineTargetText.fontSize = 20;
-            ui.engineTargetText.textWrappingMode = TextWrappingModes.NoWrap;
-            ui.engineTargetText.overflowMode = TextOverflowModes.Ellipsis;
-            ui.engineTargetText.color = Ink;
-        }
-        if (ui.engineReadoutText)
-        {
-            Place(ui.engineReadoutText, 244, -406, 440, 206);
-            ui.engineReadoutText.fontSize = 18;
-        }
-        var presets = ui.enginePresetDropdown;
-        Dropdown(presets);
-        if (presets && presets.template && presets.template.TryGetComponent<ScrollRect>(out var list) && list.content)
-        {
-            // The template already includes one row for Custom and the menu padding.
-            const float rowHeight = 40;
-            var item = list.content.GetComponentInChildren<Toggle>(true);
-            if (item)
-            {
-                ((RectTransform)item.transform).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, rowHeight);
-                presets.template.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
-                    list.content.rect.height + rowHeight * EnginePresets.Choices.Length);
-            }
-        }
-        ToggleStyle(ui.engineUnlimitedFuelToggle);
-        var fuel = rect.Find("Txt_FuelLimit")?.GetComponent<TMP_Text>();
-        if (fuel)
-        {
-            fuel.color = Ink;
-            fuel.fontSize = 18;
-        }
-        Input(ui.engineThrustInputField);
-        Input(ui.engineIspInputField);
-        Input(ui.engineMassInputField);
-        Input(ui.engineFuelMassInputField);
     }
 
     internal static void NumberField(TMP_InputField input, TMP_FontAsset font, string hint)
@@ -273,15 +225,23 @@ internal static class FlightPanelStyle
     private static void Input(TMP_InputField input)
     {
         if (!input) return;
-        if (input.image)
-        {
-            input.image.sprite = null;
-            input.image.color = Field;
-        }
+        FlightTheme.Flat(input.image, Color.white);
+        var colors = ColorBlock.defaultColorBlock;
+        colors.normalColor = FlightTheme.Field;
+        colors.selectedColor = FlightTheme.Active;
+        colors.highlightedColor = FlightTheme.Control;
+        colors.pressedColor = FlightTheme.Shelf;
+        colors.disabledColor = FlightTheme.Surface;
+        input.colors = colors;
         input.customCaretColor = true;
         input.caretColor = Accent;
         input.selectionColor = new Color32(67, 163, 187, 150);
-        if (input.placeholder) input.placeholder.color = new Color32(156, 184, 200, 255);
+        if (input.placeholder is TMP_Text hint)
+        {
+            hint.color = FlightTheme.Muted;
+            hint.fontStyle = FontStyles.Normal;
+            hint.fontSize = 18;
+        }
         if (!input.textComponent) return;
         input.textComponent.color = Ink;
         input.textComponent.fontStyle = FontStyles.Normal;

@@ -52,7 +52,7 @@ internal sealed class FleetForecast
         retry = 0;
     }
 
-    internal void Update(IEnumerable<NBody> visible, double now)
+    internal void Update(IEnumerable<NBody> visible, double now, string findFirst = null)
     {
         if (stations.Count == 0) return;
         if (job != null)
@@ -81,7 +81,8 @@ internal sealed class FleetForecast
         {
             if (!b || paths.ContainsKey(b.ScenarioId)) continue;
             var old = Get(b);
-            dirty |= old == null || now - old.Epoch >= ContactStrip.Step || now < old.Epoch;
+            dirty |= old == null || now - old.Epoch >= ContactStrip.Step || now < old.Epoch ||
+                (findFirst == b.ScenarioId && (!old.FirstAt.HasValue || old.FirstAt <= now));
             paths.Add(b.ScenarioId, new CoastPath(
                 (local * (b.state.position - central.state.position).ToVector3()).ToDouble3(),
                 (local * (b.state.velocity - central.state.velocity).ToVector3()).ToDouble3(), b));
@@ -95,7 +96,7 @@ internal sealed class FleetForecast
         {
             var result = new Dictionary<string, ContactStrip>();
             foreach (var pair in paths)
-                result.Add(pair.Key, ContactStrip.Predict(pair.Value, mu, now, sites, token));
+                result.Add(pair.Key, ContactStrip.Predict(pair.Value, mu, now, sites, token, pair.Key == findFirst));
             return result;
         }, token);
     }

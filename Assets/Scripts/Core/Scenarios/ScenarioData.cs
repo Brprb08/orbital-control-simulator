@@ -109,7 +109,7 @@ public sealed class ScenarioData
     public sealed class Upload
     {
         public string id, body;
-        public int kind, pointing, station;
+        public int kind, pointing, station, lastStation;
         public double created, deadline, progress;
         // Missing timing in legacy saves means a fixed ignition.
         public int timing;
@@ -127,8 +127,18 @@ public sealed class ScenarioData
         public double replacesArrival;
         public double[] departure;
 
-        // Burn arrays are immutable once queued. Only station and progress change.
+        // Burn arrays are immutable once queued. Only radio state changes.
         internal Upload Snapshot() => (Upload)MemberwiseClone();
+    }
+
+    public sealed class GroundReport
+    {
+        public string body, command, reason;
+        public FleetState state;
+        public int station;
+        public double ended;
+        internal bool Missed => state is FleetState.Expired or FleetState.Failed;
+        internal GroundReport Snapshot() => (GroundReport)MemberwiseClone();
     }
 
     public sealed class Communications
@@ -138,6 +148,7 @@ public sealed class ScenarioData
         public bool beamOutline, requireUplink;
         public int stationBudget;
         public Upload[] outbox;
+        public GroundReport[] lastReports;
         public Maintenance[] maintenance;
         public FleetOperation[] operations;
         public string lastBatch;
@@ -257,8 +268,17 @@ public sealed class ScenarioData
                 if (!GroundUplinks.Valid(p,ids,simulationSeconds) || !packets.Add(p.id))
                 { issues.Add("Invalid or duplicate uplink skipped."); return false; }
                 if (!sites.Contains(p.station)) p.station=0;
+                if (p.lastStation is <0 or >=100000000) p.lastStation=0;
                 return true;
             }).ToArray();
+        }
+        if (comm.lastReports!=null)
+        {
+            var reported=new HashSet<string>();
+            comm.lastReports=comm.lastReports.Where(r=>r!=null && ids.Contains(r.body) &&
+                r.ended>=0 && r.ended<=simulationSeconds && r.station is >=0 and <100000000 &&
+                r.state is FleetState.Onboard or FleetState.Expired or FleetState.Failed or FleetState.Withdrawn &&
+                TextOK(r.command,128) && !(r.reason?.Length>512) && reported.Add(r.body)).ToArray();
         }
         if (plan != null && !plan.Valid(ids,simulationSeconds))
         {

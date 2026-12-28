@@ -240,6 +240,8 @@ public partial class NBody : MonoBehaviour
     {
         _ctx = ctx;
 
+        // Scene bodies bypass the mass setter. Preserve any existing starting load on re-registration.
+        RestoreFuelReference(FuelReferenceKg);
         _bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         _tcc = ctx.TrajectoryComputeController;
         _bodyService = ctx.BodyService;

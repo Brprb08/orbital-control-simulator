@@ -34,7 +34,7 @@ internal sealed partial class GroundTrackMap
         nowTag.fontStyle = FontStyles.Bold;
         timeLine = CursorLine(strip.transform, 35, new Color32(255, 208, 71, 255));
         passCard = Box(analysis, "Pass details", 0, 50, 566, 482);
-        passCard.gameObject.AddComponent<Image>().color = new Color32(4, 20, 35, 255);
+        passCard.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
         TMP_Text Label(float y, float size) =>
             Text(passCard, "", 0, y, 524, size, TextAlignmentOptions.MidlineLeft);
         passName = Text(passCard, "", -80, 208, 364, 22, TextAlignmentOptions.MidlineLeft);

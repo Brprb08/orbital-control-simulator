@@ -61,7 +61,7 @@ public sealed class UIReferences : MonoBehaviour
     [System.Serializable]
     public sealed class Placement
     {
-        public Button placementModeButton;
+        public TMP_Dropdown placementModeDropdown;
         public Button randomSatelliteButton;
         public GameObject placementSelectPanel;
         public GameObject randomPlacementPanel;
@@ -74,6 +74,10 @@ public sealed class UIReferences : MonoBehaviour
         public Button placeTleObjectButton;
         public GameObject placeConstellationPanel;
         public Button placeConstellationObjectButton;
+        public TMP_Dropdown orbitPresets;
+        public Button pasteElements, clearElements;
+        public Button axisUnits;
+        public TMP_Text axisCaption, layoutCount, layoutHint;
 
         [Header("Manual")]
         public TMP_InputField nameInputField;
@@ -134,6 +138,9 @@ public sealed class UIReferences : MonoBehaviour
         public TextMeshProUGUI inclinationText;
         public TextMeshProUGUI raanText;
         public TextMeshProUGUI meanAnomalyText;
+        public TextMeshProUGUI argumentOfPerigeeText;
+        public TextMeshProUGUI trueAnomalyText;
+        public TextMeshProUGUI radialSpeedText;
         public TextMeshProUGUI deltaVText;
         public TextMeshProUGUI timeToPerigeeText;
         public TextMeshProUGUI timeToApogeeText;
@@ -189,6 +196,7 @@ public sealed class UIReferences : MonoBehaviour
         public Slider timeSlider;
         public TextMeshProUGUI timeScaleTitle;
         public TextMeshProUGUI timeScaleText;
+        public TMP_Text utcLabel;
         public Button pauseButton;
         public TextMeshProUGUI pauseButtonText;
     }

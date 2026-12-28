@@ -1,5 +1,6 @@
 using System;
 using TMPro;
+using Unity.Mathematics;
 
 public class TrajectoryUI
 {
@@ -53,6 +54,28 @@ public class TrajectoryUI
             refs.deltaVText.text = "";
     }
 
+    // These values live directly in the Detailed strip and use the same state sample as the apsides.
+    internal void UpdateDetailedTelemetry(in OrbitalParameters orbit, double3 position, double3 velocity)
+    {
+        if (refs.argumentOfPerigeeText)
+            refs.argumentOfPerigeeText.text = Angle(OrbitalCalculations.ArgumentOfPerigeeDegrees(orbit, position, velocity));
+        if (refs.trueAnomalyText)
+            refs.trueAnomalyText.text = orbit.isCircular ? "N/A" : Angle(orbit.trueAnomaly * (180.0 / Math.PI));
+        if (refs.radialSpeedText)
+        {
+            double radial = math.dot(math.normalizesafe(position), velocity) * SimulationUnits.MetersPerUnit;
+            refs.radialSpeedText.text = $"{radial:+0.0;-0.0;0.0} m/s";
+        }
+    }
+
+    private static string Angle(double degrees) =>
+        double.IsFinite(degrees) ? $"{Math.Round(degrees, 1) % 360:F1}°" : "N/A";
+
+    private static void SetAngle(TextMeshProUGUI field, string label, double degrees)
+    {
+        if (field) field.text = $"{label}:<pos=49%><color=#F1F8FF>{Angle(degrees)}</color>";
+    }
+
     public void UpdateOrbitUI(
         float apogee,
         float perigee,
@@ -72,9 +95,9 @@ public class TrajectoryUI
         else SetText(refs.apogeeText, "Apogee <size=75%>(eq. ref.)</size>", apogee, signed: true);
         SetText(refs.perigeeText, "Perigee <size=75%>(eq. ref.)</size>", perigee, signed: true);
         SetText(refs.eccentricityText, "Eccentricity", eccentricity, "", eccentricity < .01f ? "F5" : "F3");
-        SetText(refs.inclinationText, "Inclination", inclination, "°", "F1");
+        SetAngle(refs.inclinationText, "Inclination", inclination);
         if (!OrbitalCalculations.HasAscendingNode(inclination)) SetUnavailable(refs.raanText, "RAAN");
-        else SetText(refs.raanText, "RAAN", raan, "°", "F1");
+        else SetAngle(refs.raanText, "RAAN", raan);
         if (escape)
         {
             SetUnavailable(refs.semiMajorAxisText, "Semi-Major Axis");
@@ -91,7 +114,7 @@ public class TrajectoryUI
             SetUnavailable(refs.meanAnomalyText, "Mean Anomaly");
             showApsisTimes = false;
         }
-        else SetText(refs.meanAnomalyText, "Mean Anomaly", meanAnomaly, "rad", "F2");
+        else SetAngle(refs.meanAnomalyText, "Mean Anomaly", meanAnomaly * (180.0 / Math.PI));
 
         if (!showApsisTimes)
         {
@@ -125,6 +148,9 @@ public class TrajectoryUI
         SetUnavailable(refs.orbitalPeriodText,"Orbital Period");
         SetUnavailable(refs.raanText,"RAAN");
         SetUnavailable(refs.meanAnomalyText,"Mean Anomaly");
+        if (refs.argumentOfPerigeeText) refs.argumentOfPerigeeText.text = "N/A";
+        if (refs.trueAnomalyText) refs.trueAnomalyText.text = "N/A";
+        if (refs.radialSpeedText) refs.radialSpeedText.text = "N/A";
     }
 
     private static void SetUnavailable(TextMeshProUGUI field, string label)

@@ -28,7 +28,7 @@ internal sealed partial class GroundTrackMap
         private readonly TMP_Text[] counts=new TMP_Text[4];
         private float nextRefresh, hideAfter;
         private bool folded, besideTools;
-        private static readonly Color32 Cyan=new(107,223,248,255), Green=new(107,241,195,255), Amber=new(255,190,130,255);
+        private static readonly Color32 Cyan=FlightTheme.Accent, Green=new(107,241,195,255), Amber=FlightTheme.Amber;
         private const float Width=330;
 
         internal TransferPanel(GroundTrackMap map) => this.map=map;
@@ -41,7 +41,7 @@ internal sealed partial class GroundTrackMap
         {
             card=Box(map.root.parent,"Constellation transfer",0,0,Width,310);
             card.anchorMin=card.anchorMax=card.pivot=new Vector2(0,1);
-            card.gameObject.AddComponent<Image>().color=new Color32(4,21,34,246);
+            card.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             content=Box(card,"Transfer details",0,0,Width,310);
             content.anchorMin=content.anchorMax=content.pivot=new Vector2(.5f,1);
 
@@ -61,7 +61,7 @@ internal sealed partial class GroundTrackMap
                 rect.sizeDelta=new Vector2(w,h);
                 rect.anchorMin=rect.anchorMax=new Vector2(.5f,1);
                 button.navigation=new Navigation {mode=Navigation.Mode.None};
-                button.image.color=new Color32(26,91,117,255);
+                button.image.color=FlightTheme.Active;
                 text.fontSizeMax=18;
                 return text;
             }
@@ -70,7 +70,7 @@ internal sealed partial class GroundTrackMap
             toggle=Control(card,"Hide",250,25,65,32,()=>{ folded=!folded; Draw(); });
             var track=Box(card,"Slot progress",0,-52,298,5);
             track.anchorMin=track.anchorMax=new Vector2(.5f,1);
-            track.gameObject.AddComponent<Image>().color=new Color32(40,69,86,255);
+            track.gameObject.AddComponent<Image>().color=FlightTheme.Line;
             fill=Box(track,"In position",0,0,0,5);
             fill.anchorMin=fill.anchorMax=fill.pivot=new Vector2(0,.5f);
             fill.gameObject.AddComponent<Image>().color=Green;

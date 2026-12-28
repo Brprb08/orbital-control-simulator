@@ -45,12 +45,12 @@ internal sealed partial class GroundTrackMap
         close.image.color = new Color(0, 0, 0, .18f);
         close.onClick.AddListener(ClosePicker);
         picker = Box(pickerBlock, "Map choices", 0, 0, 464, 700);
-        picker.gameObject.AddComponent<Image>().color = new Color32(4, 22, 37, 255);
+        picker.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
         pickerHeader = Text(picker, "", -44, 0, 342, 20, TextAlignmentOptions.MidlineLeft);
         Button("Done", 172, 0, 86, ClosePicker, picker);
         var field = Box(picker, "Satellite search", 0, 0, 430, 46);
         var bg = field.gameObject.AddComponent<Image>();
-        bg.color = new Color32(26, 60, 79, 255);
+        bg.color = FlightTheme.Control;
         var area = Box(field, "Viewport", 0, 0, 406, 44);
         area.gameObject.AddComponent<RectMask2D>();
         var label = Text(area, "", 0, 0, 406, 21, TextAlignmentOptions.MidlineLeft);

@@ -6,7 +6,7 @@ using UnityEngine.UI;
 public class RandomConstellation_EditModeTests
 {
     [Test]
-    public void Random_button_follows_placement_mode_and_wraps_back()
+    public void Random_button_follows_the_selected_placement_mode()
     {
         var root = new GameObject("Random", typeof(RectTransform), typeof(Button));
         try
@@ -14,14 +14,22 @@ public class RandomConstellation_EditModeTests
             var label = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TMP_Text>();
             label.transform.SetParent(root.transform, false);
             root.SetActive(false);
-            var refs = new UIReferences.Placement { randomSatelliteButton = root.GetComponent<Button>() };
-            var ui = new PlacementUIController(refs, null);
-            ui.Initialize();
-            for (int i = 0; i <= 4; i++)
+            var dropdown = new GameObject("Mode", typeof(RectTransform), typeof(TMP_Dropdown)).GetComponent<TMP_Dropdown>();
+            dropdown.transform.SetParent(root.transform, false);
+            dropdown.AddOptions(new System.Collections.Generic.List<string> { "Cartesian", "TLE / GP", "Kepler", "Constellation" });
+            var refs = new UIReferences.Placement
             {
+                placementModeDropdown = dropdown,
+                randomSatelliteButton = root.GetComponent<Button>()
+            };
+            var ui = new PlacementUIController(refs, null);
+            var view = new UIRoot.Visibility(CameraMode.Free, false, true, false, false);
+            foreach (int i in new[] { 0, 1, 2, 3, 0 })
+            {
+                dropdown.value = i;
+                ui.Apply(view);
                 Assert.AreEqual(i == 3, ui.IsConstellation);
                 Assert.AreEqual(i == 3 ? "Place Random Constellation" : "Place Random Satellite", label.text);
-                ui.CyclePlacementMode();
             }
         }
         finally { Object.DestroyImmediate(root); }

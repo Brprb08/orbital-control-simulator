@@ -88,6 +88,10 @@ internal sealed partial class GroundTrackMap
         internal Action OnReturn;
         private readonly NetworkSatellites sky;
         private readonly TMP_Text scopeButton;
+        private readonly Button resultsButton;
+        private bool changedLayout;
+        private bool Comparing => changedLayout && original.Length>0;
+        private string LayoutName => changedLayout ? "Draft network" : "Live network";
         private Scope view;
         private readonly double epoch;
         private int focus,page,budget,next;
@@ -99,15 +103,14 @@ internal sealed partial class GroundTrackMap
             if (pendingEdit==null) return true;
             if (!pendingEdit()) return false;
             pendingEdit=null;
-            Changed("Updated station settings in the draft.");
             return true;
         }
         private Task<NetworkForecast.Result[]> job;
         private CancellationTokenSource cancel;
         private NetworkForecast.Result[] report;
         private string error;
-        private static readonly Color32 Aqua=new(91,221,243,255),Muted=new(155,186,206,255),
-            Active=new(0,112,136,255),Idle=new(28,68,92,255),Warn=new(255,186,113,255);
+        private static readonly Color32 Aqua=FlightTheme.Accent,Muted=FlightTheme.Muted,
+            Active=FlightTheme.Primary,Idle=FlightTheme.Control,Warn=FlightTheme.Amber;
         private static string Name(Site s) => string.IsNullOrEmpty(s.name) ? $"GS{s.id:00}" : s.name;
         private static string Coords(Site s) => GroundTrackPlot.Coordinates(ScenarioSnapshot.Vec(s.normal));
         private static string TimeText(int seconds) => seconds<0 ? "None" : $"{seconds/3600:00}:{seconds/60%60:00}:{seconds%60:00}";
@@ -137,7 +140,7 @@ internal sealed partial class GroundTrackMap
             Label(pane,name,x-w/2,y+37,w,16).color=Muted;
             var field=Box(pane,name,x,y,w,44);
             var bg=field.gameObject.AddComponent<Image>();
-            bg.color=new Color32(19,59,80,255);
+            bg.color=FlightTheme.Field;
             var view=Box(field,"Viewport",0,0,w-20,42);
             view.gameObject.AddComponent<RectMask2D>();
             var label=Label(view,"",10-w/2,0,w-20);
@@ -162,13 +165,13 @@ internal sealed partial class GroundTrackMap
             budget=map.stations.Budget;
             next=map.stations.NextId;
             board=Box(map.frame,"Network planner",0,12,1720,1100);
-            board.gameObject.AddComponent<Image>().color=new Color32(3,15,25,255);
+            board.gameObject.AddComponent<Image>().color=FlightTheme.Canvas;
             Label(board,"GROUND NETWORK",-792,482,363,28).color=Aqua;
             scopeButton=Btn(board,"Scope",-333,482,286,SelectScope);
             meta=Label(board,"",-172,482,286,17);
             Btn(board,"Presets",205,482,152,()=>{if (FlushEdit()) Library(0);},true);
             Btn(board,"Save network",386,482,185,Save);
-            Btn(board,"Compare",572,482,162,Compare);
+            resultsButton=Btn(board,"Results",572,482,162,ShowResults).GetComponentInParent<Button>();
             Btn(board,"Back",730,482,126,Back);
             world=Box(board,"Propose station",-320,196,944,472);
             var image=world.gameObject.AddComponent<RawImage>();
@@ -222,17 +225,22 @@ internal sealed partial class GroundTrackMap
         private void Show(string title)
         {
             Drop(pane);
+            resultsButton.interactable=true;
+            resultsButton.image.color=Idle;
             pendingEdit=null;
             redraw=null;
             pane=Box(board,"Station details",486,5,614,854);
-            pane.gameObject.AddComponent<Image>().color=new Color32(12,35,51,255);
+            pane.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
             Label(pane,title,-277,382,554,24).color=Aqua;
         }
 
         private void Draw()
         {
-            scopeButton.text=(view==Scope.All ? "All spacecraft" : view==Scope.Single ? "Selected spacecraft" : "Constellation")+$"   /   {members.Length}   >";
-            meta.text=$"{draft.Count} sites   /   {draft.Where(s=>new StationRule(s,map.Mask,epoch).Online()).Sum(s=>s.Capacity)} channels   /   Clock held";
+            string group=view==Scope.All ? $"All ({members.Length})" :
+                view==Scope.Single ? members[0].name : $"Group ({members.Length})";
+            scopeButton.text=$"Test group   /   {group}    >";
+            string countText=budget>0 ? $"{draft.Count}/{budget}" : draft.Count.ToString();
+            meta.text=$"{countText} sites   /   {draft.Where(s=>new StationRule(s,map.Mask,epoch).Online()).Sum(s=>s.Capacity)} channels   /   Clock held";
             range.text=$"Page {page+1} of {Math.Max(1,(draft.Count+4)/5)}";
             for(int i=0;i<dots.Length;i++)
             {
@@ -268,24 +276,31 @@ internal sealed partial class GroundTrackMap
         private void SelectScope()
         {
             if (!FlushEdit()) return;
-            Show("Comparison scope");
+            Show("Spacecraft in forecast");
+            Label(pane,"Choose which spacecraft to show on the map and test.",-277,326,554,18);
             void Select(Scope chosen,NBody[] targets)
             {
                 view=chosen;
                 members=targets;
                 Forecast();
                 Draw();
-                Compare();
+                SelectScope();
             }
-            Btn(pane,$"All spacecraft   /   {map.fleet.Count}",0,287,554,()=>Select(Scope.All,map.fleet.ToArray()));
-            Btn(pane,"Selected   /   "+map.selected.name,0,220,554,()=>Select(Scope.Single,new[]{map.selected}));
+            Btn(pane,$"All spacecraft   /   {map.fleet.Count}",0,253,554,
+                ()=>Select(Scope.All,map.fleet.ToArray()),view==Scope.All);
+            Btn(pane,"Selected   /   "+map.selected.name,0,186,554,
+                ()=>Select(Scope.Single,new[]{map.selected}),view==Scope.Single);
             var group=map.GroupOf(map.selected);
             if (group!=null)
             {
                 var targets=map.fleet.Where(b=>map.GroupOf(b)==group).ToArray();
-                Btn(pane,$"{group.Name}   /   {targets.Length} spacecraft",0,153,554,()=>Select(Scope.Constellation,targets));
+                Btn(pane,$"{group.Name}   /   {targets.Length} spacecraft",0,119,554,
+                    ()=>Select(Scope.Constellation,targets),view==Scope.Constellation);
             }
-            Label(pane,"This changes the planner only. Stations serve the entire fleet.",-277,60,554,18);
+            Label(pane,"Live stations still serve the entire fleet.",-277,39,554,18).color=Muted;
+            Label(pane,"Open Results to see which spacecraft have contact in the next 24 h.",-277,-8,554,18).color=Muted;
+            Btn(pane,"View results",0,-90,554,ShowResults,true);
+            Btn(pane,draft.Count==0 ? "Choose a preset" : "View stations",0,-157,554,Edit);
         }
 
         private void Choose(int index)
@@ -311,13 +326,13 @@ internal sealed partial class GroundTrackMap
         {
             if (!FlushEdit()) return;
             if (draft.Count>=64 || budget>0 && draft.Count>=budget || next>=100000000)
-            { Tell("Station limit reached. Adjust the budget in Compare or remove a site.",true); return; }
+            { Tell("Station limit reached. Change the limit in Results or remove a station.",true); return; }
             if (draft.Any(s=>(ScenarioSnapshot.Vec(s.normal)-p).sqrMagnitude<1e-10f))
             { Tell("A station already occupies this location.",true); return; }
             draft.Add(new Site { id=next++,normal=ScenarioSnapshot.Vec(p),channels=1 });
             focus=draft.Count-1;
             Changed("Site added to draft. Select its marker to edit or remove it.");
-            Compare();
+            ShowResults();
         }
 
         private void Back()
@@ -387,11 +402,11 @@ internal sealed partial class GroundTrackMap
                     draft.Any(other=>other!=s && string.Equals(Name(other),cfg.name,StringComparison.OrdinalIgnoreCase)))
                 { Tell("Use a unique name, 1-16 channels and a minimum elevation from 0 to 89 degrees.",true); return false; }
                 draft[focus]=cfg;
+                Changed("Station saved in draft. Open Results to check coverage or apply the network.");
                 return true;
             }
             Btn(pane,"Update station",0,-361,554,()=>{
-                if (!UpdateSettings()) return;
-                Changed("Station saved in draft. Compare or apply when ready."); Edit();
+                if (UpdateSettings()) Edit();
             },true);
             void MarkChanged(string ignored)
             {
@@ -468,7 +483,7 @@ internal sealed partial class GroundTrackMap
                 result.Add(s);
             }
             if (result.Count>64 || budget>0 && result.Count>budget)
-            { Tell("Layout exceeds the station limit. Adjust the budget under Compare.",true); return; }
+            { Tell("Layout exceeds the station limit. Change the limit in Results.",true); return; }
             try { GroundNetwork.Validate(result.ToArray()); }
             catch(Exception e) { Tell(e.Message,true); return; }
             next=id;
@@ -476,7 +491,7 @@ internal sealed partial class GroundTrackMap
             draft.AddRange(result);
             focus=0;
             Changed("Preview only. Apply network to change live stations. Pending orders retain progress.");
-            Compare();
+            ShowResults();
         }
 
         private void Save()
@@ -498,72 +513,192 @@ internal sealed partial class GroundTrackMap
             },true);
         }
 
-        private void Compare()
+        private void ShowResults()
         {
             if (!FlushEdit()) return;
-            Show("Network comparison   /   24 hours");
-            Label(pane,"Same spacecraft and epoch. Coast forecast excludes burns.",-277,332,554,17).color=Muted;
-            Label(pane,"Metric",-277,272,240).color=Aqua;
-            Label(pane,"Current",17,272,116).color=Aqua;
-            Label(pane,"Draft",157,272,120).color=Aqua;
-            string[] labels={"Average contact","Multiple sites in view","Longest blackout","Contact windows","Delivered before 30 min","Missed deadline","Channel waits (6 s slots)"};
+            Show(Comparing ? "Live network vs draft" : LayoutName);
+            resultsButton.interactable=false;
+            resultsButton.image.color=Active;
+            string explanation=Comparing ? "Live is in use now. Apply network replaces it with your draft." :
+                changedLayout ? "No stations are live yet. Apply network to use this draft." :
+                original.Length==0 ? "Add a station or choose a preset to forecast contact." :
+                "These stations are in use now. Edit a station to compare changes.";
+            Label(pane,explanation,-277,335,554,17).color=Muted;
+            Label(pane,"Contact over the next 24 h",-277,282,287).color=Aqua;
+            int firstColumn=Comparing ? 0 : 1;
+            if (Comparing) Label(pane,"Live",17,282,120).color=Aqua;
+            Label(pane,changedLayout ? "Draft" : "Live",157,282,120).color=Aqua;
+            string[] labels={"Spacecraft reached","Time to reach everyone","Average wait for first link","Average time in contact",
+                "Multiple stations in view","Longest blackout","Contact windows"};
             var values=new TMP_Text[labels.Length,2];
             for(int i=0;i<labels.Length;i++)
             {
-                Label(pane,labels[i],-277,223-43*i,285,18);
-                for(int j=0;j<2;j++) values[i,j]=Label(pane,"-",17+j*140,223-43*i,125,18);
+                float y=237-38*i;
+                Label(pane,labels[i],-277,y,285,18);
+                for(int j=firstColumn;j<2;j++) values[i,j]=Label(pane,"-",17+j*140,y,120,18);
             }
-            Label(pane,"Test batch of one order per satellite, empty queue, 6 s per upload.",-277,-90,554,16).color=Muted;
-            var goal=Label(pane,"",-277,-136,554,18);
-            Btn(pane,"By spacecraft",-146,-197,262,()=>Breakdown(0));
-            Btn(pane,"View stations",146,-197,262,Edit);
-            var limit=Field("Site budget (0 = unlimited)",budget.ToString(),-146,-299,262);
-            Btn(pane,"Set budget",146,-299,262,()=>{
+            Label(pane,"Average wait includes only spacecraft with contact.",-277,-35,554,16).color=Muted;
+            var summary=new TMP_Text[2];
+            for(int j=firstColumn;j<2;j++)
+                summary[j]=Label(pane,"",-277,Comparing ? -79-j*38 : -95,554,18);
+            Btn(pane,"By spacecraft",-189,-184,176,()=>{ if (FlushEdit()) Breakdown(0,1); },true);
+            Btn(pane,"Test uploads",0,-184,174,()=>{ if (FlushEdit()) UploadTest(0,1,0); });
+            Btn(pane,draft.Count==0 ? "Choose preset" : "View stations",189,-184,176,()=>{ if (FlushEdit()) Edit(); });
+            var limit=Field("Station limit (0 = 64)",budget.ToString(),-146,-294,262);
+            bool UpdateLimit()
+            {
                 if (!int.TryParse(limit.text,out int value) || value<0 || value>64 || value>0 && value<draft.Count)
-                { Tell("Choose 0 or a limit between the draft size and 64 stations.",true); return; }
-                budget=value; dirty=true; Tell("Budget updated in draft."); Compare();
-            });
-            Label(pane,"Goal   /   Reach the entire fleet within 30 minutes under budget.",-277,-370,554,17).color=Muted;
+                { Tell("Choose 0 or a limit between the draft size and 64 stations.",true); return false; }
+                dirty|=budget!=value;
+                budget=value;
+                Draw();
+                Tell("Station limit updated in draft. Apply network to keep it.");
+                return true;
+            }
+            limit.onValueChanged.AddListener(_=>pendingEdit=UpdateLimit);
+            Btn(pane,"Set limit",146,-294,262,()=>{ if (UpdateLimit()) pendingEdit=null; });
+            Label(pane,"Caps the number of stations, including disabled ones.",-277,-357,554,17).color=Muted;
             redraw=()=>{
-                goal.text=error ?? "Calculating 24-hour forecast...";
+                summary[1].text=error ?? "Calculating forecast...";
                 if (report==null) return;
-                for(int j=0;j<2;j++)
+                for(int j=firstColumn;j<2;j++)
                 {
                     var r=report[j];
-                    string[] col={r.Mean.ToString("P1"),r.Redundant.ToString("P1"),TimeText(r.Gap),r.Passes.ToString(),
-                        $"{r.Delivered} / {members.Length}",(members.Length-r.Delivered).ToString(),r.Contended.ToString()};
+                    string[] col={$"{r.Reached} / {members.Length}",WaitTime(r.AllReachedAt),WaitTime(r.AverageFirstAt),
+                        r.Mean.ToString("P1"),r.Redundant.ToString("P1"),TimeText(r.Gap),r.Passes.ToString()};
                     for(int i=0;i<labels.Length;i++) values[i,j].text=col[i];
+                    string prefix=Comparing ? (j==0 ? "Live   /   " : "Draft   /   ") : "";
+                    summary[j].text=prefix+CoverageSummary(r);
+                    summary[j].color=r.Reached==members.Length ? Aqua : Warn;
                 }
-                goal.text=report[1].Delivered==members.Length ? "Goal met. All orders delivered before the test burn." :
-                    $"{members.Length-report[1].Delivered} missed. Try a different location or more channels.";
-                goal.color=report[1].Delivered==members.Length ? Aqua : Warn;
             };
             redraw();
         }
 
-        private void Breakdown(int first)
+        private static string WaitTime(int seconds) => seconds<0 ? "Unavailable" : seconds==0 ? "Now" : TimeText(seconds);
+
+        private string CoverageSummary(NetworkForecast.Result result)
         {
-            Show("Contact time   /   24 hours");
-            Label(pane,"Spacecraft                                              Current          Draft",-277,314,554,18).color=Aqua;
-            var lines=new List<TMP_Text>();
-            for(int i=first;i<Math.Min(first+12,members.Length);i++)
-            {
-                float y=262-43*(i-first);
-                Label(pane,members[i].name,-277,y,260,17);
-                lines.Add(Label(pane,"...",0,y,277,18));
-            }
-            redraw=()=>{
-                if (report==null) return;
-                for(int i=0;i<lines.Count;i++)
-                    lines[i].text=TimeText(report[0].Contact[first+i])+"        "+TimeText(report[1].Contact[first+i]);
-            };
-            redraw();
-            if (first>0) Btn(pane,"Previous page",-146,-286,262,()=>Breakdown(first-12));
-            if (first+12<members.Length) Btn(pane,"Next page",146,-286,262,()=>Breakdown(first+12));
-            Btn(pane,"Back to comparison",0,-364,554,Compare);
+            int missing=members.Length-result.Reached;
+            if (missing==0)
+                return result.AllReachedAt==0 ? "All spacecraft have contact now." :
+                    $"Last to connect   /   {members[result.LastReached].name} in {TimeText(result.AllReachedAt)}";
+            var names=members.Where((body,i)=>result.FirstAt[i]<0).Take(3).Select(body=>body.name);
+            return "No contact in 24 h   /   "+string.Join(", ",names)+(missing>3 ? $"   (+{missing-3} more)" : "");
         }
 
-        private void Forecast()
+        private static string MissReason(NetworkForecast.Result result,int index)
+        {
+            var upload=result.Uploads[index];
+            if (result.Current.Length==0) return "No stations";
+            if (upload.Station!=null)
+            {
+                string site=$"GS{upload.Station.id:00}";
+                return upload.Busy ? $"{site} channels busy" : $"{site} link too short";
+            }
+            return result.AnyOnline ? "No link in time" : "Stations offline";
+        }
+
+        private void Breakdown(int first,int column)
+        {
+            const int pageSize=6;
+            string layout=column==0 ? "Live network" : LayoutName;
+            Show($"{layout}   /   By spacecraft");
+            Btn(pane,"Back to results",Comparing ? -146 : 0,-364,Comparing ? 262 : 554,ShowResults);
+            if (Comparing)
+                Btn(pane,column==1 ? "Show live network" : "Show draft",146,-364,262,()=>Breakdown(0,1-column));
+            if (report==null)
+            {
+                var status=Label(pane,error ?? "Calculating forecast...",-277,314,554);
+                redraw=()=>{ if (report!=null) Breakdown(first,column); else status.text=error; };
+                return;
+            }
+            var result=report[column];
+            // Unreachable craft come first, then the longest waits for a first link.
+            var order=Enumerable.Range(0,members.Length)
+                .OrderByDescending(i=>result.FirstAt[i]<0 ? int.MaxValue : result.FirstAt[i]).ToArray();
+            var summary=Label(pane,CoverageSummary(result),-277,331,554,18);
+            summary.color=result.Reached==members.Length ? Aqua : Warn;
+            Label(pane,"First link is the wait from now. Coverage is the share of the next 24 h.",-277,296,554,17).color=Muted;
+            Label(pane,"Spacecraft",-277,240,143,18).color=Aqua;
+            Label(pane,"First link",-126,240,119,18).color=Aqua;
+            Label(pane,"Coverage",3,240,120,18).color=Aqua;
+            Label(pane,"Longest gap",136,240,141,18).color=Aqua;
+            int end=Math.Min(first+pageSize,members.Length);
+            for(int row=first;row<end;row++)
+            {
+                int i=order[row];
+                float y=194-72*(row-first);
+                var station=result.FirstStation[i];
+                Label(pane,members[i].name,-277,y,140,18).color=station==null ? Warn : FlightTheme.Ink;
+                if (station==null)
+                    Label(pane,"No contact",-126,y,119,18).color=Warn;
+                else
+                {
+                    Label(pane,WaitTime(result.FirstAt[i]),-126,y,119,18);
+                    Label(pane,$"GS{station.id:00}",-126,y-26,119,16).color=Muted;
+                }
+                Label(pane,$"{100d*result.Contact[i]/NetworkForecast.HorizonSeconds:0.#}%",3,y,120,18);
+                Label(pane,TimeText(result.Contact[i]),3,y-26,120,16).color=Muted;
+                Label(pane,TimeText(result.Longest[i]),136,y,141,18);
+            }
+            Label(pane,$"Coast forecast sampled every {NetworkForecast.SampleSeconds} s. Future burns excluded.",-277,-240,554,16).color=Muted;
+            if (first>0) Btn(pane,"Previous page",-146,-299,262,()=>Breakdown(first-pageSize,column));
+            if (end<members.Length) Btn(pane,"Next page",146,-299,262,()=>Breakdown(end,column));
+        }
+
+        private void UploadTest(int first,int column,int minutes)
+        {
+            const int pageSize=5;
+            const int maxMinutes=NetworkForecast.HorizonSeconds/60;
+            Show($"{(column==0 ? "Live network" : LayoutName)}   /   Upload test");
+            Label(pane,$"One simulated {NetworkForecast.UploadSeconds} s order per craft, starting with an empty queue.",-277,333,554,17).color=Muted;
+            Label(pane,"Uploads must finish before your deadline. No live orders are sent.",-277,299,554,17).color=Muted;
+            var limit=Field($"Minutes from now (1–{maxMinutes})",minutes==0 ? "" : minutes.ToString(),-146,205,262);
+            var status=Label(pane,"Enter a deadline to test this group.",-277,140,554,18);
+            Btn(pane,"Run test",146,205,262,()=>{
+                if (!int.TryParse(limit.text,out int value) || value<1 || value>maxMinutes)
+                {
+                    status.text=$"Enter a whole number from 1 to {maxMinutes} minutes.";
+                    status.color=Warn;
+                    return;
+                }
+                Forecast(value*60);
+                UploadTest(0,column,value);
+            },true);
+            Btn(pane,"Back to results",Comparing ? -146 : 0,-364,Comparing ? 262 : 554,ShowResults);
+            if (Comparing)
+                Btn(pane,column==1 ? "Show live network" : "Show draft",146,-364,262,()=>UploadTest(0,1-column,minutes));
+            if (minutes==0) return;
+            if (report==null)
+            {
+                status.text=error ?? "Testing uploads...";
+                redraw=()=>{ if (report!=null) UploadTest(first,column,minutes); else status.text=error; };
+                return;
+            }
+            var result=report[column];
+            status.text=$"{result.Delivered} of {members.Length} uploaded before +{TimeText(minutes*60)}   /   {result.Contended} channel waits";
+            status.color=result.Delivered==members.Length ? Aqua : Warn;
+            var order=Enumerable.Range(0,members.Length).OrderBy(i=>result.Uploads[i].DeliveredAt>0).ToArray();
+            Label(pane,"Spacecraft",-277,85,210,18).color=Aqua;
+            Label(pane,"Result",-52,85,125,18).color=Aqua;
+            Label(pane,"Station or reason",85,85,192,18).color=Aqua;
+            int end=Math.Min(first+pageSize,members.Length);
+            for(int row=first;row<end;row++)
+            {
+                int i=order[row];
+                float y=34-57*(row-first);
+                var upload=result.Uploads[i];
+                bool sent=upload.DeliveredAt>0;
+                Label(pane,members[i].name,-277,y,210,18);
+                Label(pane,sent ? "+"+TimeText(upload.DeliveredAt) : "Missed",-52,y,125,18).color=sent ? Aqua : Warn;
+                Label(pane,sent ? $"GS{upload.Station.id:00}" : MissReason(result,i),85,y,192,17);
+            }
+            if (first>0) Btn(pane,"Previous page",-146,-299,262,()=>UploadTest(first-pageSize,column,minutes));
+            if (end<members.Length) Btn(pane,"Next page",146,-299,262,()=>UploadTest(end,column,minutes));
+        }
+
+        private void Forecast(int deadlineSeconds=0)
         {
             cancel?.Cancel(); cancel?.Dispose();
             cancel=new CancellationTokenSource();
@@ -575,7 +710,8 @@ internal sealed partial class GroundTrackMap
             var mask=map.Mask;
             float radius=central.radius;
             double mu=PhysicsConstants.GDouble*central.TotalMassKilograms;
-            var proposed=draft.Select(s=>s.Copy()).ToArray();
+            changedLayout=!NetworkForecast.SameLayout(original,draft);
+            var proposed=changedLayout ? draft.Select(s=>s.Copy()).ToArray() : original;
             sky.Points=new Vector2[members.Length];
             sky.Connected=new bool[members.Length];
             var rules=proposed.Select(s=>new StationRule(s,mask,epoch)).ToArray();
@@ -589,7 +725,7 @@ internal sealed partial class GroundTrackMap
             }
             sky.SetVerticesDirty();
             report=null; error=null;
-            job=Task.Run(()=>NetworkForecast.Compare(paths,original,proposed,mask,radius,mu,epoch,token),token);
+            job=Task.Run(()=>NetworkForecast.Compare(paths,original,proposed,mask,radius,mu,epoch,token,deadlineSeconds),token);
         }
 
         internal void Tick()

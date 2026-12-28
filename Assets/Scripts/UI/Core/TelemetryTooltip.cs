@@ -1,9 +1,8 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.UI;
 
-// The two strips share the source order in UIRoot.BindWorkspace.
+// The prefab stores the metric index on each label and value.
 public sealed class TelemetryTooltip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
 {
     private static readonly string[] Help =
@@ -19,57 +18,22 @@ public sealed class TelemetryTooltip : MonoBehaviour, IPointerEnterHandler, IPoi
         "Half the long axis of the orbital ellipse. For a circular orbit this is the radius measured from Earth's center.",
         "How far the orbit departs from a circle. Zero is circular, and values between zero and one describe ellipses.",
         "Right ascension of the ascending node. The angle along the equator from the inertial reference direction to the northbound crossing.",
-        "Orbital phase measured from perigee using a uniform angular rate. It reaches 180° at apogee."
+        "Orbital phase measured from perigee at a uniform rate. Compare it with true anomaly to see how the spacecraft speeds up near perigee.",
+        "Argument of perigee. The angle from the ascending node to perigee, measured along the orbit. Undefined for circular or equatorial orbits.",
+        "The angle from perigee to the spacecraft, measured in the direction of travel. Undefined for a circular orbit.",
+        "Rate of change of distance from Earth's center. Positive means moving away from Earth. Negative means moving toward it."
     };
 
-    private TextMeshProUGUI popup;
-    private RectTransform anchor;
+    [SerializeField] private TextMeshProUGUI popup;
+    [SerializeField] private RectTransform anchor;
+    [SerializeField] private TMP_Text caption;
+    [SerializeField] private int metric;
     private string message;
-
-    internal static void Bind(GameObject strip, TMP_Text[] values)
-    {
-        var panel = new GameObject("Telemetry help", typeof(RectTransform), typeof(Image));
-        var rect = (RectTransform)panel.transform;
-        rect.SetParent(strip.transform, false);
-        rect.anchorMin = rect.anchorMax = new Vector2(.5f, 1);
-        rect.pivot = new Vector2(.5f, 0);
-        var background = panel.GetComponent<Image>();
-        background.color = new Color32(5, 20, 34, 249);
-        background.raycastTarget = false;
-        var text = new GameObject("Definition", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
-        text.transform.SetParent(rect, false);
-        text.rectTransform.anchorMin = Vector2.zero;
-        text.rectTransform.anchorMax = Vector2.one;
-        text.rectTransform.offsetMin = new Vector2(16, 12);
-        text.rectTransform.offsetMax = new Vector2(-16, -12);
-        text.fontSize = 17;
-        text.color = new Color32(225, 237, 246, 255);
-        text.raycastTarget = false;
-        panel.SetActive(false);
-
-        for (int i = 0; i < values.Length && i < Help.Length; i++)
-        {
-            var value = values[i];
-            if (!value) continue;
-            var label = strip.transform.Find(value.name.Replace(" value", " label"))?.GetComponent<TMP_Text>();
-            if (!label) continue;
-            string copy = $"<color=#78DDF4><b>{label.text}</b></color>\n{Help[i]}";
-            Attach(label);
-            Attach(value);
-
-            void Attach(TMP_Text target)
-            {
-                target.raycastTarget = true;
-                var hover = target.gameObject.AddComponent<TelemetryTooltip>();
-                hover.popup = text;
-                hover.anchor = value.rectTransform;
-                hover.message = copy;
-            }
-        }
-    }
 
     public void OnPointerEnter(PointerEventData eventData)
     {
+        if (!popup || !anchor || !caption || (uint)metric >= Help.Length) return;
+        message = $"<color=#78DDF4><b>{caption.text}</b></color>\n{Help[metric]}";
         var rect = (RectTransform)popup.transform.parent;
         var strip = (RectTransform)rect.parent;
         float width = Mathf.Min(360, strip.rect.width);

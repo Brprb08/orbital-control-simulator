@@ -7,7 +7,10 @@ public partial class UIRoot
     private RectTransform hud;
     [SerializeField] private Button inspector, dataMode;
     private TMP_Text modeLabel;
-    private Button fitOrbit;
+    [SerializeField] private Button fitOrbit;
+    [SerializeField] private RectTransform toolSurface;
+    [SerializeField] private GameObject missionInstruments;
+    private Vector2 pausePosition;
     private int inspectorLayout=-1;
     private bool pauseOnMap;
     private TMP_Text fleetLabel;
@@ -24,9 +27,6 @@ public partial class UIRoot
     private readonly string[] previousValues=new string[12];
     private static readonly string[] modes={"Data   /   Hidden","Data   /   Compact","Data   /   Detailed"};
 
-    private Vector2 pausePosition;
-    private readonly System.Collections.Generic.Dictionary<Button,Vector2> inspectorOffsets=new();
-
     private static void Reveal(CanvasGroup g,bool visible)
     {
         if (!g || g.alpha==(visible ? 1 : 0)) return;
@@ -36,12 +36,20 @@ public partial class UIRoot
 
     private void BindWorkspace()
     {
-        hud=(RectTransform)mapButton.GetComponentInParent<Canvas>().rootCanvas.transform;
-        modeLabel=dataMode.GetComponentInChildren<TMP_Text>(true);
+        hud=(RectTransform)mapButton.GetComponentInParent<Canvas>(true).rootCanvas.transform;
         pausePosition=((RectTransform)refs.timeControls.pauseButton.transform).anchoredPosition;
+        if (missionInstruments) missionInstruments.SetActive(ctx.IsMission);
+        if (refs.timeControls.utcLabel) refs.timeControls.utcLabel.gameObject.SetActive(!ctx.IsMission);
+        if (fitOrbit) fitOrbit.gameObject.SetActive(!ctx.IsMission);
+        modeLabel=dataMode.GetComponentInChildren<TMP_Text>(true);
         simulationButton.gameObject.SetActive(!ctx.IsMission);
         if (ctx.IsMission)
         {
+            if (toolSurface) toolSurface.gameObject.SetActive(false);
+            if (refs.tutorial.instructionsButton)
+                ((RectTransform)refs.tutorial.instructionsButton.transform).anchoredPosition=
+                    ((RectTransform)simulationButton.transform).anchoredPosition;
+            if (findMember) findMember.gameObject.SetActive(false);
             inspector.gameObject.SetActive(false);
             dataMode.gameObject.SetActive(false);
             strip.SetActive(false);
@@ -49,47 +57,26 @@ public partial class UIRoot
             foreach (var g in detailed) Reveal(g,true);
             return;
         }
-        fitOrbit=Instantiate(dataMode,dataMode.transform.parent);
-        fitOrbit.name="Fit selected orbit";
-        var fitRect=(RectTransform)fitOrbit.transform;
-        fitRect.anchoredPosition+=Vector2.right*(fitRect.rect.width+10);
-        fitOrbit.GetComponentInChildren<TMP_Text>(true).text="Fit orbit";
         buttons.Bind(fitOrbit,()=>ctx.CameraMovement.FitSelectedOrbit());
         buttons.Bind(inspector,()=>{folded=!folded; ctx.Scenarios?.Modified();UpdateWorkspace();});
         buttons.Bind(dataMode,()=>{telemetry=(telemetry+1)%3;ctx.Scenarios?.Modified();UpdateWorkspace();});
-        TelemetryTooltip.Bind(strip, compactValues);
-        TelemetryTooltip.Bind(fullStrip, fullValues);
         var orbit=refs.trajectory;
         sources=new TMP_Text[]{ctx.CameraInfoUIController.Height,ctx.CameraInfoUIController.Speed,
             orbit.perigeeText,orbit.apogeeText,orbit.inclinationText,orbit.orbitalPeriodText,
             orbit.timeToPerigeeText,orbit.timeToApogeeText,orbit.semiMajorAxisText,orbit.eccentricityText,
             orbit.raanText,orbit.meanAnomalyText};
-
-        // Preserve each authored row's horizontal position and offset when other rows appear.
-        void Remember(Button b,float y)
-        {
-            if (b) inspectorOffsets[b]=(Vector2)hud.InverseTransformPoint(b.transform.position)-new Vector2(0,y);
-        }
-        Remember(findMember,240);
-        Remember(refs.navigation.earthView,275);
-        Remember(editOrbitButton,226);
-        Remember(commsButton,177);
-        Remember(displayButton,128);
-        Remember(refs.navigation.removeSatellite,70);
-        for (int i=0;i<overlayRows.Length;i++) Remember(overlayRows[i],-66-i*47);
     }
 
     private void UpdateWorkspace()
     {
-        if (!dataMode || ctx.IsMission) return;
+        if (!dataMode || !hud) return;
         if (pauseOnMap!=GroundTrackOpen)
         {
             pauseOnMap=GroundTrackOpen;
-            var pause=(RectTransform)refs.timeControls.pauseButton.transform;
-            // Center Pause below the UTC readout, above the map's top edge.
-            if (pauseOnMap) pause.position=hud.TransformPoint(new Vector3(760,380,0));
-            else pause.anchoredPosition=pausePosition;
+            ((RectTransform)refs.timeControls.pauseButton.transform).anchoredPosition=
+                pauseOnMap ? new Vector2(744,-138) : pausePosition;
         }
+        if (ctx.IsMission) return;
         bool tracking=cameraTracker.Mode!=CameraMode.Free &&
             ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive!=true;
         bool visible=tracking && !GroundTrackOpen;
@@ -105,6 +92,7 @@ public partial class UIRoot
             searchable && ctx.ManeuverNodeManager?.TrackedBurnInProgress != true);
         bool tools=visible && !flightUI.Rendezvous.IsModeActive;
         inspector.gameObject.SetActive(tools);
+        if (toolSurface) UIHelpers.SetActive(toolSurface.gameObject,tools && !folded);
         if (fitOrbit) fitOrbit.gameObject.SetActive(tools && cameraTracker.CurrentBody && !FlightPickerOpen);
         FlightHud.Disclosure(inspector,"Satellite tools",!folded);
         bool encounter=flightUI.Rendezvous.IsModeActive;
@@ -148,7 +136,9 @@ public partial class UIRoot
         {
             if (!b || !b.gameObject.activeSelf) return;
             var rect=(RectTransform)b.transform;
-            rect.position=hud.TransformPoint(inspectorOffsets[b]+Vector2.up*y);
+            var center=hud.InverseTransformPoint(rect.position);
+            center.y=y;
+            rect.position=hud.TransformPoint(center);
             y-=49;
         }
         Row(findMember);
@@ -159,6 +149,7 @@ public partial class UIRoot
         if (displayExpanded) foreach (var b in overlayRows) Row(b);
         y-=9;
         Row(refs.navigation.removeSatellite);
+        if (toolSurface) toolSurface.sizeDelta=new Vector2(270,427-y-15);
     }
 
     internal ScenarioData.Workspace CaptureWorkspace() => new() {

@@ -1044,7 +1044,10 @@ public class TrajectoryRenderer : MonoBehaviour
         if (orbitalParameters.isValid)
             ShowApogeePerigeeLines(orbitalParameters);
         else
+        {
             lines?.ClearApsides();
+            ui?.ClearOrbitalElements();
+        }
 
         uiNextTick = Time.unscaledTime + UiIntervalSeconds;
     }
@@ -1223,7 +1226,10 @@ public class TrajectoryRenderer : MonoBehaviour
             float apogeeKm = (float)OrbitalCalculations.RadialAltitudeKm(high, radius);
             float perigeeKm = (float)OrbitalCalculations.RadialAltitudeKm(low, radius);
 
-            ui?.UpdateOrbitUI(
+            var earth = bodyService.CentralBody;
+            ui.UpdateDetailedTelemetry(orbitalParameters, trackedBody.state.position - earth.state.position,
+                trackedBody.state.velocity - earth.state.velocity);
+            ui.UpdateOrbitUI(
                 apogeeKm,
                 perigeeKm,
                 orbitalParameters.semiMajorAxis,

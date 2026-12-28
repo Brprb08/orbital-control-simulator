@@ -20,7 +20,7 @@ internal sealed partial class GroundTrackMap
             altitudeCard = Box(nodeBar, "Altitude target", 0, 0, 6000, 4000);
             altitudeCard.gameObject.AddComponent<Image>().color = new Color32(1, 8, 16, 184);
             var card = Box(altitudeCard, "Target", 0, 196, 730, 316);
-            card.gameObject.AddComponent<Image>().color = new Color32(7, 27, 43, 255);
+            card.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
             altitudeTitle = Label("", -334, 114, 668, 24, card);
             altitudeTitle.color = Accent;
             altitudeNote = Label("", -334, 72, 668, 18, card);

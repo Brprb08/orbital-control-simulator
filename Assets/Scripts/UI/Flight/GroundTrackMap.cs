@@ -55,13 +55,13 @@ internal sealed partial class GroundTrackMap
         root = Box(canvas.transform, "Ground Track", 0, 0, 0, 0);
         root.anchorMin = Vector2.zero;
         root.anchorMax = Vector2.one;
-        root.gameObject.AddComponent<Image>().color = new Color32(3, 11, 22, 255);
+        root.gameObject.AddComponent<Image>().color = FlightTheme.Canvas;
         frame = Box(root, "Map frame", 0, 0, 1720, 1040);
         Text(frame, "GROUND TRACK", -663, 531, 210, 25, TextAlignmentOptions.MidlineLeft);
         clock = Text(frame, "", -462, 531, 178, 17, TextAlignmentOptions.MidlineLeft);
         Button("Analysis", -286, 531, 150, ToggleAnalysis);
         Button("Edit Orbit", -123, 531, 154, () => OpenEditor(selected));
-        Button("Network", 272, 531, 184, OpenNetwork).GetComponentInParent<Button>().image.color=new Color32(0,109,133,255);
+        Button("Network setup", 56, 531, 180, OpenNetwork);
         mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
         bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
@@ -141,7 +141,7 @@ internal sealed partial class GroundTrackMap
         TextAlignmentOptions alignment = TextAlignmentOptions.Center)
     {
         var label = Box(parent, "Label", x, y, width, size * 2.7f).gameObject.AddComponent<TextMeshProUGUI>();
-        label.color = new Color32(211, 231, 245, 255);
+        label.color = FlightTheme.Ink;
         label.alignment = alignment;
         label.raycastTarget = false;
         label.enableAutoSizing = true;
@@ -157,17 +157,11 @@ internal sealed partial class GroundTrackMap
     {
         var rect = Box(parent ?? frame, caption.Length > 0 ? caption : "Coverage", x, y, width, 52);
         var image = rect.gameObject.AddComponent<Image>();
-        image.color = new Color32(14, 54, 78, 255);
+        image.color = FlightTheme.Control;
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         // Tint on top of the current fill so active filters keep their own colors.
-        var colors=button.colors;
-        colors.normalColor=new Color(.72f,.72f,.72f,1);
-        colors.highlightedColor=Color.white;
-        colors.pressedColor=new Color(.52f,.58f,.64f,1);
-        colors.selectedColor=colors.normalColor;
-        colors.fadeDuration=.075f;
-        button.colors=colors;
+        FlightTheme.Feedback(button);
         button.onClick.AddListener(click);
         return Text(rect, caption, 0, 0, width - 12, 20);
     }
@@ -443,7 +437,7 @@ internal sealed partial class GroundTrackMap
             station.text = $"<color=#79FFD2>{stations.Name(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
         }
         else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";
-        if (stations.BudgetFull) station.text=station.text.Replace("Right-click to remove","Site budget reached");
+        if (stations.BudgetFull) station.text=station.text.Replace("Right-click to remove","Station limit reached");
         else if (plot.Sites.Count >= 64)
             station.text = station.text.Replace("Right-click to remove", "64 station limit");
         plot.SetVerticesDirty();

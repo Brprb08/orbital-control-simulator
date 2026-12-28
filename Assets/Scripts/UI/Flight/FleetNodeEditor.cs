@@ -35,7 +35,7 @@ internal sealed partial class GroundTrackMap
             var b=caption.GetComponentInParent<Button>();
             ((RectTransform)b.transform).sizeDelta=new Vector2(width,44);
             b.navigation=new Navigation {mode=Navigation.Mode.None};
-            b.image.color=new Color32(30,78,104,255);
+            b.image.color=FlightTheme.Control;
             caption.fontSizeMax=18;
             caption.rectTransform.sizeDelta=new Vector2(width-10,40);
             return b;
@@ -56,7 +56,7 @@ internal sealed partial class GroundTrackMap
             orbitToggle=NodeButton("Show all orbits",226,124,196,ToggleOrbitPreviews);
             returnFromNodes=NodeButton("Back to review [F]",438,124,190,ApplyNodeEdits);
             returnFromNodes.image.color=Active;
-            var divider=new Color32(36,66,85,255);
+            var divider=FlightTheme.Line;
             Strip(nodeBar,0,86,1256,1,divider);
             Strip(nodeBar,0,29,1,80,divider);
             Strip(nodeBar,0,-27,1256,1,divider);
@@ -99,7 +99,7 @@ internal sealed partial class GroundTrackMap
             }
             var field=Box(nodeBar,name+" input",x+316,47,144,46);
             var bg=field.gameObject.AddComponent<Image>();
-            bg.color=new Color32(20,60,82,255);
+            bg.color=FlightTheme.Field;
             var area=Box(field,"Viewport",0,0,130,42);
             area.gameObject.AddComponent<RectMask2D>();
             var value=Text(area,"",0,0,130,21);
@@ -133,7 +133,7 @@ internal sealed partial class GroundTrackMap
 
             var track=Box(nodeBar,name+" slider",x+301,0,602,38);
             track.gameObject.AddComponent<Image>().color=Color.clear;
-            var rail=Strip(track,0,0,584,6,new Color32(36,78,102,255)).rectTransform;
+            var rail=Strip(track,0,0,584,6,FlightTheme.Control).rectTransform;
             var fill=Strip(rail,0,0,0,0,new Color32(29,159,187,255)).rectTransform;
             var range=Box(track,"Travel",0,0,584,30);
             var handle=Box(range,"Handle",0,0,16,0);
@@ -405,8 +405,7 @@ internal sealed partial class GroundTrackMap
                 return;
             }
             var r=p-earth.state.position;
-            var h=math.normalizesafe(math.cross(r,v));
-            bool inclined=math.lengthsq(h.xz)>1e-12;
+            bool inclined=OrbitalCalculations.HasAscendingNode(o.inclination);
             string raan=inclined ? $"{o.RAAN:F3}°" : "-";
             string arg="-", anomaly="-";
             if (closed && !o.isCircular)
@@ -415,9 +414,7 @@ internal sealed partial class GroundTrackMap
                 anomaly=$"{nu:F3}°";
                 if (inclined)
                 {
-                    var n=FleetEvents.Origin(h);
-                    double latitude=Math.Atan2(math.dot(r,math.cross(h,n)),math.dot(r,n))*180/Math.PI;
-                    arg=$"{(latitude-nu+720)%360:F3}°";
+                    arg=$"{OrbitalCalculations.ArgumentOfPerigeeDegrees(o,r,v):F3}°";
                 }
             }
             Metric(2,"RAAN",raan);

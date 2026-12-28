@@ -27,13 +27,14 @@ internal sealed partial class GroundTrackMap
     {
         var rect = Box(panel, title, 0, y, 400, 48);
         rect.gameObject.AddComponent<Image>().color = Color.clear;
-        Box(rect, "Rail", 0, 0, 380, 6).gameObject.AddComponent<Image>().color = new Color32(51, 84, 105, 255);
+        Box(rect, "Rail", 0, 0, 380, 6).gameObject.AddComponent<Image>().color = FlightTheme.Line;
         var area = Box(rect, "Range", 0, 0, 380, 24);
         var fill = Box(area, "Fill", 0, 0, 0, -18);
-        fill.gameObject.AddComponent<Image>().color = new Color32(44, 190, 229, 255);
+        fill.gameObject.AddComponent<Image>().color = FlightTheme.Accent;
         var handle = Box(area, "Handle", 0, 0, 16, 4);
         var slider = rect.gameObject.AddComponent<Slider>();
         slider.targetGraphic = handle.gameObject.AddComponent<Image>();
+        slider.targetGraphic.color = FlightTheme.Accent;
         slider.handleRect = handle;
         slider.fillRect = fill;
         slider.wholeNumbers = true;
@@ -103,7 +104,7 @@ internal sealed partial class GroundTrackMap
 
     private void BuildCommunications()
     {
-        Button("Communications", 67, 531, 202, () =>
+        Button("Communications", 261, 531, 206, () =>
         {
             CloseAnalysis();
             panel.gameObject.SetActive(!panel.gameObject.activeSelf);
@@ -116,7 +117,7 @@ internal sealed partial class GroundTrackMap
             nextRefresh = 0;
         });
         panel = Box(frame, "Communications settings", -522, 66, 460, 674);
-        panel.gameObject.AddComponent<Image>().color = new Color32(5, 18, 28, 222);
+        panel.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
         Text(panel, Cyan + "COMMUNICATIONS</color>    /    All satellites", 0, 254, 400, 23);
         beamValue = Text(panel, "", 0, 187, 400, 22);
         beam = Range("Beam width", 146, 1, 180, 180);

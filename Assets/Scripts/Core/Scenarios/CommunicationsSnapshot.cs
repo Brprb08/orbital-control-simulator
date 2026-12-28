@@ -16,7 +16,8 @@ internal static class CommunicationsSnapshot
             stations = stations.Capture(),
             beamDeg = stations.Mask.Width, elevationDeg = stations.Mask.Elevation,
             operations = radio.Journal.Capture(), maintenance = ctx.Maintenance.Capture(),
-            outbox = radio.Capture(), lastBatch = radio.LastBatch, batchSize = radio.BatchSize,
+            lastReports = radio.CaptureReports(), outbox = radio.Capture(),
+            lastBatch = radio.LastBatch, batchSize = radio.BatchSize,
             batchDelivered = radio.Delivered, batchCompleted = radio.Completed
         };
     }
@@ -27,9 +28,10 @@ internal static class CommunicationsSnapshot
         ctx.RequireUplink = data.requireUplink;
         radio.Stations.Restore(data.stations, data.stationBudget, data.nextId,
             new CoverageMask(data.beamDeg, data.elevationDeg));
-        radio.Restore(data.outbox, byId);
+        radio.Restore(data.outbox, byId, data.lastReports);
         // Maintenance jobs refer to rows in the restored journal.
         radio.Journal.Restore(data.operations);
+        if (data.lastReports==null) radio.RecoverReports(byId);
         ctx.Maintenance.Restore(data.maintenance, byId);
         radio.StartBatch(data.lastBatch, Guid.TryParseExact(data.lastBatch, "N", out _) ? Math.Max(0, data.batchSize) : 0);
         radio.Delivered = Math.Clamp(data.batchDelivered, 0, radio.BatchSize);

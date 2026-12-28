@@ -12,6 +12,7 @@ internal sealed partial class GroundTrackMap
         {
             internal NBody Body;
             internal StationContact Link;
+            internal GroundUplinks.Ticket Upload;
             internal ConstellationMember Member;
             internal AttitudeController Attitude;
             internal ManeuverNode Node;
@@ -46,9 +47,9 @@ internal sealed partial class GroundTrackMap
             }
             internal string Mode => Attitude ? Attitude.mode.ToString() : "-";
             internal double Fraction => Body.FuelReferenceKg>0 ? Body.FuelMassKilograms/Body.FuelReferenceKg : 0;
-            internal string Fuel => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction:P0}   {Body.FuelMassKilograms:N1} kg";
+            internal string Fuel => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction*100:0}%   {Body.FuelMassKilograms:N1} kg";
             internal string Reserve => Body.UnlimitedPropellant ? "Unlimited" : $"{Body.AvailableDeltaVMetersPerSecond:N1} m/s";
-            internal string FuelDetail => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction:P1}   {Body.FuelMassKilograms:N2} kg";
+            internal string FuelDetail => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction*100:0.#}%   {Body.FuelMassKilograms:N2} kg";
             internal string Station => Link.Site>0 ? $"GS{Link.Site:00} linked" : "Offline";
             internal string Engine => Body.isThrusting ? "Firing" : Body.HasUsableThrust ? "Ready" : "Unavailable";
             internal string Slot => Member ? $"{Member.constellationName}   /   P{Member.planeIndex+1:00}-{Member.slotIndex+1:00}" : "Independent";
@@ -81,7 +82,7 @@ internal sealed partial class GroundTrackMap
             new[]{"Spacecraft","Pointing","Response","Slew limit","Roll hold"},
             new[]{"Spacecraft","Plan","Next burn","Duration","Direction"},
             new[]{"Spacecraft","Now      +15"," +30"," +45"," +60        +75      +90"},
-            new[]{"Spacecraft","Command","Delivery","Station","Time left"}
+            new[]{"Spacecraft","Command","Delivery","Station","Time left / end"}
         };
 
         internal ScenarioData.FleetView Capture() => new()
@@ -189,6 +190,7 @@ internal sealed partial class GroundTrackMap
                 if (!cache.TryGetValue(b,out var e))
                     cache.Add(b,e=new Entry(b));
                 e.RefreshIdentity();
+                e.Upload=null;
                 all.Add(e);
                 if (!scopes.ContainsKey(e.Group)) scopes.Add(e.Group,e.Member ? e.Member.constellationName : "Independent");
                 if (e.Member && !scopes.ContainsKey(e.Plane))
@@ -200,6 +202,8 @@ internal sealed partial class GroundTrackMap
                 notice="The selected group is no longer available. Showing all spacecraft.";
                 noticeUntil=Time.unscaledTime+6;
             }
+            foreach (var ticket in Ctx.Uplinks.Pending)
+                if (ticket.Body && cache.TryGetValue(ticket.Body,out var owner)) owner.Upload??=ticket;
             scopeLabel.text=groupKey==null ? "All spacecraft" : scopes[groupKey];
             foreach (var e in all)
             {
@@ -212,13 +216,14 @@ internal sealed partial class GroundTrackMap
                 if (e.Link.Site>0) online++;
                 if (!b.UnlimitedPropellant && b.FuelMassKilograms<=0) empty++;
                 if (filter==1 && e.Link.Site==0 || filter==2 && e.Link.Site>0 ||
-                    filter==3 && b.UnlimitedPropellant || filter==4 && e.Node==null || filter==5 && Ctx.Uplinks.First(b)==null) continue;
+                    filter==3 && b.UnlimitedPropellant || filter==4 && e.Node==null || filter==5 && e.Upload==null ||
+                    filter==6 && Ctx.Uplinks.LastReport(b.ScenarioId)?.Missed!=true) continue;
                 if (term.Length>0 && e.Name.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0 &&
                     e.Slot.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0) continue;
                 entries.Add(e);
             }
             string contact=map.Stations.Count==0 ? "No stations" : $"{online} linked";
-            summary.text=$"{total} spacecraft     /     {contact}     /     "+(Ctx.RequireUplink ? "Ground control" : "Sandbox")+
+            summary.text=$"{total} spacecraft     /     {contact}\n"+(Ctx.RequireUplink ? "Ground control" : "Sandbox")+
                 (empty>0 ? $"     /     {empty} empty" : "")+(firing>0 ? $"     /     {firing} firing" : "");
             if (flat) entries.Sort(Compare);
             else entries.Sort((a,b)=>
@@ -376,8 +381,8 @@ internal sealed partial class GroundTrackMap
                 row.FuelLevel.rectTransform.sizeDelta=new Vector2(90*fill,6);
                 row.FuelLevel.color=fill<.1f ? Coral : fill<.25f ? Amber : new Color32(87,167,194,255);
             }
-            row.Button.image.color=e==null ? Idle : e==current ? new Color32(25,69,92,255) :
-                new Color32(10,29,43,255);
+            row.Button.image.color=e==null ? Idle : e==current ? FlightTheme.Active :
+                FlightTheme.Surface;
             string indent=new string(' ',item.Depth*4);
             row.Cells[0].color=e==null ? Accent : e.Body.RecentImpulse ? new Color32(255,184,72,255) : Color.white;
             row.Cells[0].text=indent+(e!=null ? e.Name :
@@ -400,19 +405,26 @@ internal sealed partial class GroundTrackMap
                 t.gameObject.SetActive(show);
                 if (!show) continue;
                 t.text=values[j-1];
-                t.color=e==null ? Muted : j==1 && (tab==0 || tab==2) ?
+                t.color=e==null ? Muted : tab==7 && j==2 ? DeliveryColor(e) : j==1 && (tab==0 || tab==2) ?
                     map.Stations.Count==0 ? Muted : e.Link.Site>0 ? Green : new Color32(255,132,132,255) :
                     j==ColumnFuel && !e.Body.UnlimitedPropellant && e.Body.FuelMassKilograms<=0 ?
-                    new Color32(255,168,106,255) : tab==0 && (j==2 && !gauge || j==4 && e.Node==null) ? Muted : new Color32(211,231,245,255);
+                    new Color32(255,168,106,255) : tab==0 && (j==2 && !gauge || j==4 && e.Node==null) ? Muted : FlightTheme.Ink;
             }
             if (graph)
             {
-                var t=Ctx.GroundControl ? Ctx.Uplinks.First(e.Body) : null;
+                var t=Ctx.GroundControl ? e.Upload : null;
                 var strip=forecast.Get(e.Body);
                 double window=t==null ? -1 : e.Link.Site>0 ? 0 : (strip?.NextWindow(now) ?? double.PositiveInfinity)-now;
                 row.Timeline.Set(strip,now,e.Node==null ? -1 : e.Node.burnTime-now,
                     t==null ? -1 : t.Data.deadline-now,t?.Data.station>0,window);
             }
+        }
+
+        private Color DeliveryColor(Entry e)
+        {
+            if (filter!=6 && e.Upload!=null) return Amber;
+            var last=Ctx.Uplinks.LastReport(e.Body.ScenarioId);
+            return last?.Missed==true ? Coral : last?.state==FleetState.Onboard ? Green : Muted;
         }
 
         private int ColumnFuel => tab==0 ? 2 : tab==1 ? 1 : -1;
@@ -425,15 +437,18 @@ internal sealed partial class GroundTrackMap
             now=Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
             board.localScale=Vector3.one*Mathf.Min(shade.rect.width/1640,shade.rect.height/1040);
             BuildList();
-            if (!activity.gameObject.activeSelf) forecast.Update(VisibleBodies(),now);
-            pause.text=Ctx.TimeController.Paused ? "Resume" : $"Pause   {Ctx.TimeController.ActiveTimeScale:0.#}x";
+            groundLog.gameObject.SetActive(Ctx.GroundControl || Ctx.Uplinks.Pending.Count>0 || Ctx.Uplinks.HasReports || tab==7);
+            if (!activity.gameObject.activeSelf)
+                forecast.Update(VisibleBodies(),now,tab==7 && filter!=6 && current!=null &&
+                    current.Link.Site==0 && current.Upload!=null ? current.Body.ScenarioId : null);
+            RefreshClock();
             if (activity.gameObject.activeSelf)
             {
                 DrawActivity();
                 return;
             }
             filterLabel.text=Filters[filter];
-            filterLabel.color=filter==0 ? new Color32(211,231,245,255) : Accent;
+            filterLabel.color=filter==0 ? FlightTheme.Ink : Accent;
             viewLabel.text="View   /   "+Views[tab];
             for(int i=0;i<5;i++)
             {
@@ -459,8 +474,10 @@ internal sealed partial class GroundTrackMap
                 $"{start+1}-{Math.Min(start+rows.Length,items.Count)} of {items.Count}";
             hint.text=tab==6 ? "Green shows contact. Amber marks the next burn. The 90-minute forecast assumes no further burns." :
                 tab==2 ? "AOS means contact begins. LOS means contact ends. Forecasts assume no further burns." : "";
-            if (tab==1) hint.text="Fuel is shown as a percentage of the last configured load. Change fuel limits under More tools.";
-            if (tab==7) hint.text=Ctx.Uplinks.Progress() ?? "Station channels share the queue. Uploads take 6 s. Upon receipt waits for contact. Fixed and simultaneous burns require delivery before ignition.";
+            if (tab==1) hint.text="Fuel shows how much of the starting load remains. More tools > Batch fuel switches between finite and unlimited.";
+            if (tab==7) hint.text=filter==6 ? "Last result per spacecraft. Ground recorded no acknowledgement. Open History for earlier orders." :
+                filter==5 ? "Pending orders can still arrive. Pass times assume no further burns. Check Ground log for missed uploads." :
+                Ctx.Uplinks.Progress() ?? "Ground log shows the first pending order or last result. Passes are coast estimates. Only an acknowledgement confirms delivery.";
             if (tab==6 && Ctx.Uplinks.Active) hint.text="Green contact   /   Blue upload (pale = possible pass)   /   Pink deadline   /   Amber onboard burn   /   90 min coast estimate";
             if (tab==5) hint.text="Click a satellite to see its full burn queue. Choose command to schedule another maneuver.";
             if (Time.unscaledTime<noticeUntil) hint.text=notice;
@@ -486,7 +503,7 @@ internal sealed partial class GroundTrackMap
             Caption(track).text=confirmRules ? "Apply preset" : PlanLocked ? "Tracking locked by plan" : "Track satellite";
             Caption(locate).text=confirmRules ? "Cancel" : "Ground Track";
             details.lineSpacing=confirmRules ? 12 : tab is 5 or 7 ? 4 : tab==0 ? 98 : 20;
-            details.textWrappingMode=confirmRules ? TMPro.TextWrappingModes.Normal : TMPro.TextWrappingModes.NoWrap;
+            details.textWrappingMode=confirmRules || tab==7 ? TMPro.TextWrappingModes.Normal : TMPro.TextWrappingModes.NoWrap;
             if (confirmRules)
             {
                 title.text=Ctx.RequireUplink ? "Switch to Sandbox?" : "Switch to Ground control?";
@@ -499,7 +516,17 @@ internal sealed partial class GroundTrackMap
             title.text=e?.Name ?? "No matching spacecraft";
             subtitle.text=e==null ? "Adjust the filters or reset the view" : e.Member ?
                 $"{e.Member.constellationName}     /     Plane {e.Member.planeIndex+1}     /     Slot {e.Member.slotIndex+1}" : "Independent spacecraft";
-            if (e==null) { details.text=""; return; }
+            if (e==null)
+            {
+                details.text="";
+                if (tab==7 && filter is 5 or 6)
+                {
+                    title.text=filter==5 ? "No pending uploads" : "No missed uploads";
+                    subtitle.text="Within the current fleet filters";
+                    details.text=filter==5 ? "Open Ground log to check for missed uploads." : "Open Ground log to check pending orders.";
+                }
+                return;
+            }
             if (tab==7) { DrawUploads(e); return; }
             if (tab==5)
             {
@@ -528,7 +555,8 @@ internal sealed partial class GroundTrackMap
                     Line("Inclination",orbit[2])+Line("Period",orbit[3])+"\n"+plan;
             }
             else if (tab==1)
-                details.text=Section("PROPELLANT")+Line("Fuel",e.FuelDetail)+Line("Delta-v",e.Reserve)+
+                details.text=Section("PROPELLANT")+Line("Fuel left",e.FuelDetail)+
+                    Line("Starting fuel",b.UnlimitedPropellant ? "Unlimited" : $"{b.FuelReferenceKg:N2} kg")+Line("Delta-v",e.Reserve)+
                     "\n"+Section("ENGINE")+Line("State",e.Engine)+Line("Thrust",$"{b.EffectiveThrustNewtons:G6} N")+
                     Line("Specific impulse",$"{b.SpecificImpulseSeconds:N1} s")+Line("Multiplier",$"{b.ThrustScale:G4}x");
             else if (tab==4)

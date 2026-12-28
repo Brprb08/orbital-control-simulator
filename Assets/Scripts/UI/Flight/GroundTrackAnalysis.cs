@@ -127,7 +127,7 @@ internal sealed partial class GroundTrackMap
         startAfter = Time.unscaledTime + (Editing ? .3f : 0);
         nextAreaUpdate = 0;
         for (int i = 0; i < periods.Length; i++)
-            periods[i].color = hours == durations[i] ? new Color32(9, 110, 117, 255) : new Color32(14, 54, 78, 255);
+            periods[i].color = hours == durations[i] ? FlightTheme.Primary : FlightTheme.Control;
         prediction.text = stationStats.text = timelineLabel.text = "";
         forecastAge.text = "Preparing forecast...";
         nextStation.gameObject.SetActive(false);

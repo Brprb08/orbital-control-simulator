@@ -40,7 +40,7 @@ internal sealed partial class GroundTrackMap
         input.richText = false;
         input.onFocusSelectAll = false;
         input.customCaretColor = true;
-        input.caretColor = new Color32(111, 239, 255, 255);
+        input.caretColor = FlightTheme.Accent;
         input.caretWidth = 3;
         input.selectionColor = new Color32(44, 171, 230, 112);
         field.gameObject.SetActive(true);
@@ -54,7 +54,7 @@ internal sealed partial class GroundTrackMap
         shield.anchorMax = Vector2.one;
         shield.gameObject.AddComponent<Image>();
         card = Box(shield, "Orbit parameters", 0, 0, 526, 1000);
-        card.gameObject.AddComponent<Image>().color = new Color32(5, 20, 34, 255);
+        card.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
         heading = Text(card, "", -90, 457, 292, 24, TextAlignmentOptions.MidlineLeft);
         heading.richText = false;
         compareButton = Button("Show current", 153, 456, 166, () =>
@@ -73,10 +73,10 @@ internal sealed partial class GroundTrackMap
             float width = i == 12 ? 472 : 228;
             var caption = Text(parent, titles[i], x, y + 34, width, 18, TextAlignmentOptions.MidlineLeft);
             if (i == 7) phaseCaption = caption;
-            caption.color = new Color32(126, 201, 231, 255);
+            caption.color = FlightTheme.Muted;
             var field = Box(parent, titles[i], x, y, width, 44);
             var background = field.gameObject.AddComponent<Image>();
-            background.color = new Color32(17, 48, 69, 255);
+            background.color = FlightTheme.Field;
             var viewport = Box(field, "Viewport", 0, 0, width - 20, 40);
             viewport.gameObject.AddComponent<RectMask2D>();
             var label = Text(viewport, "", 0, 0, width - 20, 22, TextAlignmentOptions.MidlineLeft);
@@ -96,7 +96,7 @@ internal sealed partial class GroundTrackMap
         proposedStats = Text(comparison, "", 162, 0, 148, 19, TextAlignmentOptions.MidlineRight);
         currentStats.rectTransform.sizeDelta = proposedStats.rectTransform.sizeDelta = new Vector2(148, 100);
         warning = Text(card, "", 0, -344, 472, 18, TextAlignmentOptions.MidlineLeft);
-        warning.color = new Color32(255, 198, 111, 255);
+        warning.color = FlightTheme.Amber;
         warning.rectTransform.sizeDelta = new Vector2(472, 68);
         message = Text(card, "", 0, -396, 472, 18, TextAlignmentOptions.MidlineLeft);
         message.textWrappingMode = TextWrappingModes.Normal;
@@ -104,7 +104,7 @@ internal sealed partial class GroundTrackMap
         Button("Reset", -36, -452, 122, () => StartDraft(edit.Group), card);
         applyText = Button("Apply changes", 138, -452, 196, ApplyEdit, card);
         applyOrbit = applyText.GetComponentInParent<Button>();
-        applyOrbit.image.color = new Color32(10, 112, 101, 255);
+        applyOrbit.image.color = FlightTheme.Primary;
         foreach (RectTransform child in card)
         {
             var pos = child.anchoredPosition;
@@ -125,7 +125,7 @@ internal sealed partial class GroundTrackMap
         panel.gameObject.SetActive(false);
         shield.SetAsLastSibling();
         shield.gameObject.SetActive(true);
-        shield.GetComponent<Image>().color = IsOpen ? new Color32(3, 11, 22, 255) : new Color32(1, 7, 15, 65);
+        shield.GetComponent<Image>().color = IsOpen ? FlightTheme.Canvas : new Color32(1, 7, 15, 65);
         previewFrame.gameObject.SetActive(IsOpen);
         edit = new OrbitEdit(ctx, body, null);
         StartDraft(null);

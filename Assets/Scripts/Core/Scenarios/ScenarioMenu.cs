@@ -43,7 +43,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         if (Array.IndexOf(intervalChoices,minutes)<0) minutes=0;
         if (Array.IndexOf(slotChoices,slots)<0) slots=3;
         Build();
-        BuildAstronomyControls();
+        BindAstronomyControls();
         restoring=ScenarioTransition.Bind(this);
         if (restoring || startup != 1) ctx.TimeController.BeginPlanningHold();
         Application.wantsToQuit += WantsQuit;

@@ -13,8 +13,6 @@ public class CameraModeUIController
         this.refs = refs;
         if (refs.navigation.earthView)
             earthButtonPosition = ((RectTransform)refs.navigation.earthView.transform).anchoredPosition;
-        SetButtonColor(refs.navigation.freeCamButton);
-        SetButtonColor(refs.navigation.trackCamButton);
     }
 
     public void Apply(ICameraTracker tracker, UIRoot.Visibility view, ConstellationRegistry registry)
@@ -89,16 +87,6 @@ public class CameraModeUIController
         "- Use the slider to adjust burn timing.\n" +
         "- Click 'Place' to finalize the maneuver.\n\n" +
         "Switch to Free Cam to explore or place satellites.";
-
-    private static void SetButtonColor(Button button)
-    {
-        if (button == null) return;
-
-        ColorBlock colors = button.colors;
-        ColorUtility.TryParseHtmlString("#008CDB", out var newColor);
-        colors.normalColor = newColor;
-        button.colors = colors;
-    }
 
     private void SetContainerChromeVisible(GameObject go, bool visible)
     {

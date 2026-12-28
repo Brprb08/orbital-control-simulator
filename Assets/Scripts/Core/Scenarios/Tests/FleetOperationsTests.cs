@@ -5,6 +5,7 @@ using TMPro;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 public sealed partial class FleetOperationsTests
 {
@@ -2182,6 +2183,115 @@ public sealed partial class FleetOperationsTests
         map.Toggle();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FitOrbitKeepsViewSelectionAndRotation(bool earth)
+    {
+        PrepareNetwork(1);
+        var rig=new GameObject("Camera pivot");
+        rig.transform.SetParent(root.transform);
+        var camera=new GameObject("Camera").AddComponent<Camera>();
+        camera.transform.SetParent(rig.transform);
+        var movement=ctx.CameraMovement=rig.AddComponent<CameraMovement>();
+        movement.cameraPivotTransform=rig.transform;
+        movement.cameraTransform=camera.transform;
+        movement.Initialize(ctx);
+        ctx.CameraController.Initialize(ctx);
+        ctx.CameraController.TrackBody(craft[0]);
+        if (earth) ctx.CameraController.TrackEarth(ctx.BodyService.CentralBody);
+        var mode=ctx.CameraTracker.Mode;
+        var rotation=rig.transform.rotation=Quaternion.Euler(27,42,0);
+        movement.distance=100;
+        movement.FitSelectedOrbit();
+        Assert.AreSame(craft[0],ctx.CameraTracker.CurrentBody);
+        Assert.AreEqual(mode,ctx.CameraTracker.Mode);
+        Assert.Less(Quaternion.Angle(rotation,rig.transform.rotation),.1f);
+        Assert.Greater(movement.distance,700);
+        Assert.GreaterOrEqual(movement.maxCameraDistance,movement.distance);
+    }
+
+    [Test]
+    public void SceneFuelStartsFullAndKeepsItsReferenceAfterBurnAndReregistration()
+    {
+        var body=craft[0];
+        ctx.BodyService.Deregister(body);
+        JsonUtility.FromJsonOverwrite("{\"fuelMassKg\":200}",body);
+        ctx.BodyService.Register(body);
+        Assert.True(body.TrySetUnlimitedPropellant(false));
+        Assert.AreEqual(200,body.FuelReferenceKg);
+        body.CommitFuelFromPhysics(120);
+        Assert.True(body.TrySetUnlimitedPropellant(true));
+        Assert.True(body.TrySetUnlimitedPropellant(false));
+        ctx.BodyService.Deregister(body);
+        ctx.BodyService.Register(body);
+        Assert.AreEqual(120,body.FuelMassKilograms);
+        Assert.AreEqual(200,body.FuelReferenceKg);
+    }
+
+    [Test]
+    public void FleetSliderAcceptsClicksAcrossTheRailAndCaption()
+    {
+        float oldScale=Time.timeScale, oldStep=Time.fixedDeltaTime;
+        try
+        {
+            PrepareNetwork(1);
+            root.GetComponent<Canvas>().renderMode=RenderMode.ScreenSpaceOverlay;
+            Canvas.ForceUpdateCanvases();
+            map.OpenFleet();
+            Canvas.ForceUpdateCanvases();
+            var slider=root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Fleet time scale");
+            var rail=(RectTransform)slider.fillRect.parent;
+            var hit=(RectTransform)slider.transform;
+            Assert.True(slider.GetComponent<Image>().raycastTarget);
+            foreach(float y in new[]{0f,26f,-18f})
+            foreach(float fraction in new[]{.05f,.25f,.5f,.75f,.95f})
+            {
+                var position=(Vector2)rail.TransformPoint(new Vector3((fraction-.5f)*rail.rect.width,y));
+                Assert.True(RectTransformUtility.RectangleContainsScreenPoint(hit,position));
+                var pointer=new PointerEventData(EventSystem.current)
+                {
+                    position=position,
+                    pointerPressRaycast=new RaycastResult { screenPosition=position },
+                    button=PointerEventData.InputButton.Left
+                };
+                slider.OnPointerDown(pointer);
+                slider.OnPointerUp(pointer);
+                // At a half step either adjacent tick is equally close after the screen transform.
+                float positionOnScale=Mathf.Lerp(slider.minValue,slider.maxValue,fraction);
+                Assert.That(slider.value,Is.EqualTo(positionOnScale).Within(.5001f));
+                Assert.AreEqual(TimeUI.WarpAt(slider.value),ctx.TimeController.ActiveTimeScale);
+            }
+        }
+        finally { Time.timeScale=oldScale; Time.fixedDeltaTime=oldStep; }
+    }
+
+    [Test]
+    public void FleetSliderUsesFlightWarpStepsAndRespectsPauseAndThrustLimit()
+    {
+        float oldScale=Time.timeScale, oldStep=Time.fixedDeltaTime;
+        try
+        {
+            PrepareNetwork(1);
+            ctx.TimeController.SetTimeScale(500);
+            map.OpenFleet();
+            var slider=root.GetComponentsInChildren<Slider>().Single(s=>s.name=="Fleet time scale");
+            Assert.AreEqual(TimeUI.SliderPosition(500),slider.value);
+            slider.value=TimeUI.SliderPosition(150);
+            Assert.AreEqual(150,ctx.TimeController.ActiveTimeScale);
+            Click("Pause");
+            Assert.False(slider.interactable);
+            Assert.Zero(ctx.TimeController.ActiveTimeScale);
+            Click("Resume");
+            Assert.AreEqual(150,ctx.TimeController.ActiveTimeScale);
+            ctx.TimeController.BeginTemporaryMaxTimeScale(10);
+            Click("Activity");
+            Assert.AreEqual(10,slider.maxValue);
+            ctx.TimeController.EndTemporaryMaxTimeScale();
+            Assert.AreEqual(150,ctx.TimeController.ActiveTimeScale);
+        }
+        finally { Time.timeScale=oldScale; Time.fixedDeltaTime=oldStep; }
+    }
+
     [Test]
     public void NetworkPlannerCoversTimeControlsUntilReturningToGroundTrack()
     {
@@ -2191,19 +2301,42 @@ public sealed partial class FleetOperationsTests
         Click("Ground Track");
         var mapRoot=timePanel.parent;
         Assert.AreNotSame(root.transform,mapRoot);
-        Click("Network");
-        Click("Compare");
+        Click("Network setup");
+        Click("Results");
         Assert.IsTrue(ctx.TimeController.IsPlanningHeld);
         Assert.AreSame(root.transform,timePanel.parent);
         Assert.Less(timePanel.GetSiblingIndex(),mapRoot.GetSiblingIndex());
         Click("Discard");
         Assert.AreSame(mapRoot,timePanel.parent);
         Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
-        Click("Network");
+        Click("Network setup");
         map.Toggle();
         Assert.AreSame(root.transform,timePanel.parent);
         Assert.AreEqual(flightIndex,timePanel.GetSiblingIndex());
         Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
+    }
+
+    [Test]
+    public void ForecastSelectionStaysSeparateFromComparisonAndStationLimitAppliesWithDraft()
+    {
+        PrepareNetwork(2);
+        map.OpenFleet();
+        Click("Ground Track");
+        Click("Network setup");
+        TMP_Text Find(string prefix) => root.GetComponentsInChildren<TMP_Text>().Single(t=>t.text.StartsWith(prefix));
+        Click(Find("Test group   /").text);
+        Click(Find("Selected   /").text);
+        Assert.IsNotNull(Find("Spacecraft in forecast"));
+        Click("View results");
+        Assert.IsNotNull(Find("Live network"));
+        Assert.IsFalse(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="Draft"));
+        var limit=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name.StartsWith("Station limit"));
+        limit.text="3";
+        Assert.Zero(ctx.Uplinks.Stations.Budget);
+        Click("Apply network");
+        Assert.AreEqual(3,ctx.Uplinks.Stations.Budget);
+        Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
+        map.Toggle();
     }
 
     [Test]
@@ -2212,7 +2345,7 @@ public sealed partial class FleetOperationsTests
         PrepareNetwork(2);
         map.OpenFleet();
         Click("Ground Track");
-        Click("Network");
+        Click("Network setup");
         Click("ESA Estrack near Earth");
         Click("Replace draft");
         Assert.AreEqual(0,map.Stations.Count);
@@ -2220,19 +2353,19 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(3,map.Stations.Count);
         Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
         var ids=ctx.Uplinks.Stations.Capture().Select(s=>s.id).ToArray();
-        Click("Network");
+        Click("Network setup");
         Click("Presets");
         Click("ESA Estrack near Earth");
         Click("Merge into draft");
         Click("Apply network");
         CollectionAssert.AreEqual(ids,ctx.Uplinks.Stations.Capture().Select(s=>s.id));
-        Click("Network");
+        Click("Network setup");
         Click("Presets");
         Click("Empty network");
         Click("Replace draft");
         Click("Discard");
         Assert.AreEqual(3,map.Stations.Count);
-        Click("Network");
+        Click("Network setup");
         Click("Disable station");
         Click("Apply network");
         Assert.AreEqual(2,ctx.Uplinks.Channels);
@@ -2274,14 +2407,151 @@ public sealed partial class FleetOperationsTests
         var earth=ctx.BodyService.CentralBody;
         double mu=PhysicsConstants.GDouble*earth.TotalMassKilograms;
         CoastPath[] Paths() => craft.Take(2).Select(b=>new CoastPath(b.state.position,b.state.velocity,b)).ToArray();
-        var stats=NetworkForecast.Compare(Paths(),new[]{site},new[]{more},ctx.Uplinks.Stations.Mask,earth.radius,mu,0,default);
+        var stats=NetworkForecast.Compare(Paths(),new[]{site},new[]{more},ctx.Uplinks.Stations.Mask,earth.radius,mu,0,default,60);
+        Assert.AreEqual(2,stats[0].Reached);
+        Assert.Zero(stats[0].AllReachedAt);
+        Assert.Zero(stats[0].AverageFirstAt);
         Assert.AreEqual(12,stats[0].Last);
+        Assert.AreEqual(6,stats[0].Uploads[0].DeliveredAt);
+        Assert.AreEqual(12,stats[0].Uploads[1].DeliveredAt);
+        Assert.AreSame(site,stats[0].Uploads[1].Station);
+        Assert.False(stats[0].Uploads[1].Busy);
         Assert.AreEqual(6,stats[1].Last);
         Assert.AreEqual(stats[0].Mean,stats[1].Mean);
         var overlap=NetworkForecast.Compare(Paths(),new[]{site},new[]{site,more},ctx.Uplinks.Stations.Mask,earth.radius,mu,0,default);
         Assert.AreEqual(overlap[0].Mean,overlap[1].Mean);
         Assert.Greater(overlap[1].Redundant,0);
         Assert.AreEqual(overlap[1].Redundant,overlap[1].Mean);
+    }
+
+    [Test]
+    public void ForecastShowsTheFirstLinkEvenWhenItIsTooLateToUpload()
+    {
+        PrepareNetwork(1);
+        Circular(craft[0],4216);
+        var earth=ctx.BodyService.CentralBody;
+        var paths=new[]{new CoastPath(craft[0].state.position,craft[0].state.velocity,craft[0])};
+        var station=GroundNetwork.Make("Test",0,180);
+        station.id=4;
+        station.offlineUntil=1794;
+        var later=station.Copy();
+        later.offlineUntil=3600;
+        var result=NetworkForecast.Compare(paths,new[]{station},new[]{later},ctx.Uplinks.Stations.Mask,
+            earth.radius,PhysicsConstants.GDouble*earth.TotalMassKilograms,0,default,1800);
+        Assert.AreEqual(1794,result[0].FirstAt[0],"Contact starts six seconds before the test deadline.");
+        Assert.Zero(result[0].Delivered,"Finishing exactly at ignition misses the order.");
+        Assert.AreEqual(3600,result[1].FirstAt[0]);
+        Assert.AreSame(later,result[1].FirstStation[0]);
+        Assert.AreEqual(1,result[1].Reached);
+        Assert.AreEqual(3600,result[1].AllReachedAt);
+        Assert.AreEqual(3600,result[1].AverageFirstAt);
+        Assert.Greater(result[1].Contact[0],0);
+        Assert.Zero(result[1].Delivered);
+    }
+
+    [Test]
+    public void ForecastReportsMissingSpacecraftWithinOneDayAndOnlyTestsUploadsOnRequest()
+    {
+        PrepareNetwork(2);
+        Circular(craft[0],4216);
+        Circular(craft[1],4216,math.PI);
+        var earth=ctx.BodyService.CentralBody;
+        var paths=craft.Take(2).Select(b=>new CoastPath(b.state.position,b.state.velocity,b)).ToArray();
+        var station=GroundNetwork.Make("Alpha",0,180);
+        station.offlineUntil=3600;
+        var hidden=station.Copy();
+        hidden.offlineUntil=NetworkForecast.HorizonSeconds;
+        NetworkForecast.Result[] Compare(int deadline=0) => NetworkForecast.Compare(paths,new[]{station},new[]{hidden},
+            ctx.Uplinks.Stations.Mask,earth.radius,PhysicsConstants.GDouble*earth.TotalMassKilograms,0,default,deadline);
+
+        var coverage=Compare();
+        Assert.AreEqual(1,coverage[0].Reached);
+        Assert.AreEqual(-1,coverage[0].AllReachedAt);
+        Assert.AreEqual(3600,coverage[0].AverageFirstAt);
+        Assert.AreEqual(3600,coverage[0].FirstAt[0]);
+        Assert.AreEqual(-1,coverage[0].FirstAt[1]);
+        Assert.IsNull(coverage[0].FirstStation[1]);
+        Assert.Zero(coverage[0].Contact[1]);
+        Assert.AreEqual(86400,coverage[0].Longest[1]);
+        Assert.Zero(coverage[0].Delivered);
+        Assert.Zero(coverage[1].Reached);
+        Assert.AreEqual(-1,coverage[1].AverageFirstAt);
+        Assert.AreEqual(-1,coverage[1].AllReachedAt);
+        Assert.AreEqual(86400,coverage[1].Gap);
+        var optional=Compare(7200);
+        Assert.AreEqual(1,optional[0].Delivered);
+        Assert.AreEqual(coverage[0].FirstAt[0]+6,optional[0].Uploads[0].DeliveredAt);
+        CollectionAssert.AreEqual(coverage[0].FirstAt,optional[0].FirstAt);
+        CollectionAssert.AreEqual(coverage[0].Contact,optional[0].Contact);
+        Assert.Throws<System.ArgumentOutOfRangeException>(()=>Compare(86401));
+    }
+
+    [Test]
+    public void ForecastKeepsLastStationAndUploadPriorityAcrossBatches()
+    {
+        PrepareNetwork(2);
+        Circular(craft[0],4216);
+        Circular(craft[1],4216,.01);
+        var earth=ctx.BodyService.CentralBody;
+        var paths=craft.Take(2).Select(b=>new CoastPath(b.state.position,b.state.velocity,b)).ToArray();
+        var sites=Enumerable.Range(1,64).Select(i=>{
+            var site=GroundNetwork.Make("Station "+i,0,180,disabled:i!=64);
+            site.id=i;
+            site.offlineUntil=714;
+            return site;
+        }).ToArray();
+        var result=NetworkForecast.Compare(paths,sites,sites,ctx.Uplinks.Stations.Mask,earth.radius,
+            PhysicsConstants.GDouble*earth.TotalMassKilograms,0,default,900)[0];
+        Assert.AreEqual(714,result.AllReachedAt);
+        Assert.AreEqual(714,result.First[63]);
+        Assert.AreSame(sites[63],result.FirstStation[0]);
+        Assert.AreEqual(720,result.Uploads[0].DeliveredAt);
+        Assert.AreEqual(726,result.Uploads[1].DeliveredAt);
+        Assert.AreEqual(1,result.Contended);
+    }
+
+    [Test]
+    public void ForecastOnlyComparesChangesThatAffectStationService()
+    {
+        var live=GroundNetwork.Make("Alpha",0,180);
+        var draft=live.Copy();
+        draft.name="Renamed";
+        Assert.True(NetworkForecast.SameLayout(new[]{live},new[]{draft}));
+        draft.channels=2;
+        Assert.False(NetworkForecast.SameLayout(new[]{live},new[]{draft}));
+        draft.channels=1;
+        draft.disabled=true;
+        Assert.False(NetworkForecast.SameLayout(new[]{live},new[]{draft}));
+        draft.disabled=false;
+        draft.offlineUntil=3000;
+        Assert.False(NetworkForecast.SameLayout(new[]{live},new[]{draft}));
+    }
+
+    [Test]
+    public void ForecastDistinguishesShortLinksBusyChannelsAndMissingContact()
+    {
+        PrepareNetwork(2);
+        var earth=ctx.BodyService.CentralBody;
+        var paths=craft.Take(2).Select(b=>new CoastPath(b.state.position,b.state.velocity,b)).ToArray();
+        var site=GroundNetwork.Make("Alpha",0,180);
+        site.offlineFrom=7;
+        site.offlineUntil=3600;
+        var partial=site.Copy();
+        partial.offlineFrom=3;
+        NetworkForecast.Result[] Test(ScenarioData.Site a,ScenarioData.Site b) =>
+            NetworkForecast.Compare(paths,new[]{a},new[]{b},ctx.Uplinks.Stations.Mask,earth.radius,
+                PhysicsConstants.GDouble*earth.TotalMassKilograms,0,default,600);
+        var results=Test(site,partial);
+        Assert.AreEqual(1,results[0].Delivered);
+        Assert.True(results[0].Uploads[1].Busy);
+        Assert.AreSame(site,results[0].Uploads[1].Station);
+        Assert.Zero(results[1].Delivered);
+        Assert.False(results[1].Uploads[1].Busy);
+        Assert.AreSame(partial,results[1].Uploads[1].Station);
+        var unavailable=Test(GroundNetwork.Make("Polar",90,0),GroundNetwork.Make("Offline",0,180,disabled:true));
+        Assert.True(unavailable[0].AnyOnline);
+        Assert.IsNull(unavailable[0].Uploads[0].Station);
+        Assert.False(unavailable[1].AnyOnline);
     }
 
     [Test]
@@ -2296,7 +2566,7 @@ public sealed partial class FleetOperationsTests
         stepper.Step(2);
         map.OpenFleet();
         Click("Ground Track");
-        Click("Network");
+        Click("Network setup");
         var field=root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Channels (1-16)");
         field.text="3";
         Click("Apply network");
@@ -2651,6 +2921,127 @@ public sealed partial class FleetOperationsTests
             craft[i].radius=.0001f;
         }
         ctx.RequireUplink=true;
+    }
+
+    [Test]
+    public void GroundLogKeepsExpiredOrderSeparateFromLaterContact()
+    {
+        PrepareNetwork(1);
+        AddSite(Vector3.left);
+        var b=craft[0];
+        var command=new FleetCommand {Timing=FleetTiming.Simultaneous,Delay=18,Amount=1,Direction=BurnType.Prograde};
+        var radio=ctx.Uplinks;
+        Assert.AreEqual(1,radio.Journal.Submit(ctx,command,new[]{command.Preview(ctx,b)}));
+        bool Shows(string text) => root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(text));
+        map.OpenFleet();
+        Click("Ground log");
+        Click("Pending uploads (1)");
+        Assert.True(Shows("No station in range"));
+        Click("Activity");
+        Assert.True(Shows("No acknowledgement yet"));
+        Click("Review 1 pending");
+        Click("Close   [F]");
+        using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        stepper.Step(19);
+        var row=radio.Journal.Records.Single().results.Single();
+        Assert.AreEqual(FleetState.Expired,row.state);
+        Assert.Zero(row.acknowledged);
+        Assert.IsEmpty(b.Onboard);
+        Assert.IsTrue(radio.LastReport(b.ScenarioId).Missed);
+        StringAssert.Contains("No station in range at expiry",row.reason);
+        AddSite();
+        stepper.Step(7);
+        Assert.Positive(radio.Contact(b).Site);
+        Assert.IsEmpty(b.Onboard);
+        map.OpenFleet();
+        Click("Ground log");
+        Click("Missed uploads (1)");
+        Assert.True(Shows("No station in range at expiry"));
+        Assert.True(Shows("No acknowledgement"));
+        Click("Activity");
+        Assert.True(Shows("1 missed"));
+        Assert.True(Shows("Ground   /   Expired"));
+        Click("Close   [F]");
+        var legacy=CommunicationsSnapshot.Capture(ctx);
+        legacy.lastReports=null;
+        CommunicationsSnapshot.Restore(ctx,legacy,new Dictionary<string,NBody>{{b.ScenarioId,b}});
+        Assert.IsTrue(radio.LastReport(b.ScenarioId).Missed);
+        Assert.IsEmpty(radio.Pending);
+    }
+
+    [Test]
+    public void GroundLogForSingleOrdersRemembersInterruptedStationAfterRestore()
+    {
+        PrepareNetwork(1);
+        AddSite();
+        var b=craft[0];
+        var radio=ctx.Uplinks;
+        Schedule(b,12,1,BurnType.Prograde);
+        using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        stepper.Step(2);
+        ClearSites();
+        var saved=CommunicationsSnapshot.Capture(ctx);
+        var bodies=new Dictionary<string,NBody>{{b.ScenarioId,b}};
+        CommunicationsSnapshot.Restore(ctx,saved,bodies);
+        stepper.Step(11);
+        var report=radio.LastReport(b.ScenarioId);
+        Assert.AreEqual(FleetState.Expired,report.state);
+        Assert.AreEqual(1,report.station);
+        StringAssert.Contains("of 6 s sent",report.reason);
+        var prior=CommunicationsSnapshot.Capture(ctx);
+        AddSite();
+        var retry=new FleetCommand {Epoch=ctx.BodyRuntimeCoordinator.SimulationTimeSeconds,
+            Delay=30,Amount=1,ByDuration=true,Direction=BurnType.Prograde};
+        Assert.True(retry.Apply(ctx,retry.Preview(ctx,b)));
+        stepper.Step(7);
+        Assert.False(radio.LastReport(b.ScenarioId).Missed);
+        Assert.AreEqual(FleetState.Onboard,radio.LastReport(b.ScenarioId).state);
+        Assert.IsTrue(prior.lastReports.Single().Missed);
+        CommunicationsSnapshot.Restore(ctx,prior,bodies);
+        prior.lastReports[0].station=17;
+        Assert.AreEqual(1,radio.LastReport(b.ScenarioId).station);
+    }
+
+    [Test]
+    public void GroundLogDoesNotCountWithdrawnOrAcknowledgedOrdersAsMisses()
+    {
+        PrepareNetwork(3);
+        AddSite();
+        var radio=ctx.Uplinks;
+        var command=new FleetCommand {Timing=FleetTiming.Simultaneous,Delay=30,Amount=1,Direction=BurnType.Prograde};
+        Assert.AreEqual(3,radio.Journal.Submit(ctx,command,craft.Take(3).Select(b=>command.Preview(ctx,b)).ToArray()));
+        radio.Withdraw(radio.First(craft[2]));
+        using var stepper=new BodyPhysicsStepper(ctx.BodyService,ctx);
+        stepper.Step(6);
+        map.OpenFleet();
+        Click("Ground log");
+        Click("Pending uploads (1)");
+        Click("Activity");
+        Assert.True(root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("1 acknowledged") &&
+            t.text.Contains("1 pending") && t.text.Contains("0 missed")));
+        Assert.AreEqual(FleetState.Withdrawn,radio.LastReport(craft[2].ScenarioId).state);
+        Assert.False(radio.LastReport(craft[2].ScenarioId).Missed);
+        Click("Close   [F]");
+    }
+
+    [Test]
+    public void SelectedOrderForecastDistinguishesLateContactFromNoContactInADay()
+    {
+        PrepareNetwork(1);
+        AddSite();
+        var earth=ctx.BodyService.CentralBody;
+        var b=craft[0];
+        var path=new CoastPath(b.state.position,b.state.velocity,b);
+        ContactStrip Forecast(bool detail) => ContactStrip.Predict(path,PhysicsConstants.GDouble*earth.TotalMassKilograms,
+            0,ctx.Uplinks.Stations.SampleAt(0,earth.radius),default,detail);
+        EditSite(0,s=>s.offlineUntil=7200);
+        Assert.IsNull(Forecast(false).FirstAt);
+        var late=Forecast(true);
+        Assert.GreaterOrEqual(late.FirstAt.Value,7200);
+        Assert.Less(late.FirstAt.Value,86400);
+        Assert.AreEqual(0,late.FirstSiteIndex);
+        EditSite(0,s=>s.offlineUntil=86400);
+        Assert.AreEqual(double.PositiveInfinity,Forecast(true).FirstAt);
     }
 
     [Test]

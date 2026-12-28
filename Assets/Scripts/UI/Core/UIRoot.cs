@@ -142,7 +142,6 @@ public partial class UIRoot : MonoBehaviour
         tutorialUI.Initialize();
 
         placementUI = new PlacementUIController(refs.placement, objectPlacementManager);
-        placementUI.Initialize();
 
         flightUI = new FlightUIController(refs, ctx, RefreshAll);
         // Exit an unscheduled search before the engine button handles the click.
@@ -306,6 +305,8 @@ public partial class UIRoot : MonoBehaviour
         initialized = false;
         UnbindCameraEvents();
         buttons.Clear();
+        if (refs && refs.placement.placementModeDropdown)
+            refs.placement.placementModeDropdown.onValueChanged.RemoveListener(OnPlacementModeChanged);
 
         groundTrack?.Dispose();
         timeUI?.Dispose();
@@ -318,7 +319,8 @@ public partial class UIRoot : MonoBehaviour
         buttons.Bind(refs.navigation.freeCamButton, OnFreeCamPressed);
         buttons.Bind(refs.navigation.trackCamButton, OnTrackCamPressed);
         buttons.Bind(refs.tutorial.instructionsButton, OnInstructionsPressed);
-        buttons.Bind(refs.placement.placementModeButton, OnPlacementModePressed);
+        if (refs.placement.placementModeDropdown)
+            refs.placement.placementModeDropdown.onValueChanged.AddListener(OnPlacementModeChanged);
         buttons.Bind(refs.placement.placeConstellationObjectButton, OnPlaceConstellationPressed);
         buttons.Bind(refs.flight.burnControlButton, OnBurnModePressed);
         buttons.Bind(refs.trajectory.vectorToggleButton, OnVectorTogglePressed);
@@ -470,14 +472,10 @@ public partial class UIRoot : MonoBehaviour
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
-    private void OnPlacementModePressed()
+    private void OnPlacementModeChanged(int _)
     {
-        placementUI?.ToggleModeMenu(() =>
-        {
-            objectPlacementManager?.SetFeedback(string.Empty);
-            RefreshAll();
-        });
-        EventSystem.current?.SetSelectedGameObject(null);
+        objectPlacementManager?.SetFeedback(string.Empty);
+        RefreshAll();
     }
 
     private void OnPlaceConstellationPressed()
@@ -511,11 +509,8 @@ public partial class UIRoot : MonoBehaviour
     // PLACEMENT
     public void SetPlacementButtonsLocked(bool locked)
     {
-        if (refs.placement.placementModeButton != null)
-            refs.placement.placementModeButton.interactable = !locked;
-
-        if (refs.placement.randomSatelliteButton != null)
-            refs.placement.randomSatelliteButton.interactable = !locked;
+        UIHelpers.SetInteractable(refs.placement.placementModeDropdown, !locked);
+        UIHelpers.SetInteractable(refs.placement.randomSatelliteButton, !locked);
     }
 
     public void SetTrackCamButtonInteractable(bool interactable)

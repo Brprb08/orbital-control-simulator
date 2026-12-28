@@ -57,7 +57,7 @@ public static class TutorialSequence
             (SwitchToFreeCam, "Free Cam"), (MoveFree, "Move with WASD"), (RotateViewRMBFree, "Look around")),
 
         new(Launch, "Set a starting position",
-            "In Free Cam, cycle the placement mode to <b>Cartesian</b>. One position unit is 10 km.\n\n" +
+            "In Free Cam, choose <b>Cartesian</b> from the placement dropdown. One position unit is 10 km.\n\n" +
             "<color=#94DDF4>Position</color>   700,0,0\n<color=#94DDF4>Mass</color>        500 kg\n<color=#94DDF4>Radius</color>      2,2,2\n\n" +
             "Leave <b>Fuel Mass</b> blank for 100 kg. The 500 kg dry mass plus fuel gives a 600 kg launch mass.",
             (EnterPosition, "Position"), (EnterMass, "Mass"), (EnterRadius, "Radius")),

@@ -24,7 +24,7 @@ public sealed class NetworkSatellites : MaskableGraphic
         }
         for(int i=0;i<Points.Length;i++)
         {
-            Diamond(Points[i],5,new Color32(2,14,26,255));
+            Diamond(Points[i],5,FlightTheme.Canvas);
             Diamond(Points[i],3.5f,Connected[i] ? new Color32(75,255,179,255) : new Color32(240,248,255,255));
         }
     }

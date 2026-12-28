@@ -13,13 +13,13 @@ public sealed partial class ScenarioMenu
 
     private string UtcText() => ctx.Sky.Utc.ToString(UtcFormat, Invariant) + " UTC";
 
-    private void BuildAstronomyControls()
+    private void BindAstronomyControls()
     {
         var refs = ctx.UIRoot.References;
-        utcLabel = Label(refs.timeControls.timeSlider.transform, UtcText(), 16, -39, 300, 24, 17, true);
-        utcLabel.color = new Color32(154, 218, 234, 255);
+        utcLabel = refs.timeControls.utcLabel;
+        if (utcLabel) utcLabel.text = UtcText();
         var placement = ctx.ObjectPlacementManager;
-        OrbitPresets.Build(refs, placement.EarthRadiusMeters, placement.Mu, OpenSunSync);
+        OrbitPresets.Bind(refs.placement, placement.EarthRadiusMeters, placement.Mu, OpenSunSync);
     }
 
     private void RefreshUtcLabel()
@@ -86,7 +86,7 @@ public sealed partial class ScenarioMenu
         Pair("06:00    Dawn", () => time.text = "06:00", "18:00    Dusk", () => time.text = "18:00");
         Pair("10:30    Morning", () => time.text = "10:30", "13:30    Afternoon", () => time.text = "13:30");
         var result = Label(content, "", 0, Y(), 690, 54, 21, true);
-        result.color = new Color32(102, 225, 234, 255);
+        result.color = FlightTheme.Accent;
         double a = PhysicsConstants.EarthRadiusMeters + 600000, e = 0, inc = 0, raan = 0;
         bool blankAxis = string.IsNullOrWhiteSpace(axis.text);
         bool blankEcc = string.IsNullOrWhiteSpace(eccentricity.text);

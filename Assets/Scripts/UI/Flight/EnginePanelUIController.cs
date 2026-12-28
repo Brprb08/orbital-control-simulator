@@ -43,7 +43,6 @@ public sealed class EnginePanelUIController : IDisposable
 
     public void Initialize()
     {
-        FlightPanelStyle.Engine(refs);
         if (refs.enginePanelButton != null)
             refs.enginePanelButton.onClick.AddListener(Toggle);
         if (refs.enginePresetDropdown != null)

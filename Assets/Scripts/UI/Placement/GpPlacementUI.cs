@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 // Large pastes are kept as parsed records. TMP only renders a two-line summary.
 internal sealed class GpPlacementUI
@@ -35,34 +34,13 @@ internal sealed class GpPlacementUI
             ui.tleLine1InputField.textComponent.textWrappingMode = TextWrappingModes.NoWrap;
         if (ui.tleLine1InputField.placeholder is TMP_Text prompt)
             prompt.text = "Line 1 or use Paste for TLE, GP CSV or JSON";
-        AddButton("Paste TLE / GP", -242, 265, () => Load(GUIUtility.systemCopyBuffer));
-        AddButton("Clear data", 30, 200, () =>
+        if (ui.pasteElements) ui.pasteElements.onClick.AddListener(() => Load(GUIUtility.systemCopyBuffer));
+        if (ui.clearElements) ui.clearElements.onClick.AddListener(() =>
         {
             Reset();
             feedback("");
         });
         Reset();
-    }
-
-    private Button AddButton(string text, float x, float width, Action click)
-    {
-        var rect = (RectTransform)new GameObject(text, typeof(RectTransform)).transform;
-        rect.SetParent(ui.placeTLEPanel.transform, false);
-        rect.sizeDelta = new Vector2(width, 46);
-        rect.anchoredPosition = new Vector2(x, -155);
-        var image = rect.gameObject.AddComponent<Image>();
-        image.color = new Color32(15, 65, 84, 255);
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        button.onClick.AddListener(() => click());
-        var label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
-        label.rectTransform.SetParent(rect, false);
-        label.rectTransform.sizeDelta = rect.sizeDelta;
-        label.raycastTarget = false;
-        label.fontSize = 20;
-        label.alignment = TextAlignmentOptions.Center;
-        label.text = text;
-        return button;
     }
 
     internal void Load(string text)

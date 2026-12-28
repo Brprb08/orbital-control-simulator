@@ -4,6 +4,7 @@ using System.Linq;
 using Unity.Mathematics;
 using UnityEngine;
 using Upload=ScenarioData.Upload;
+using GroundReport=ScenarioData.GroundReport;
 using Command=ScenarioPlan.Command;
 using Kind=FleetCommand.Kind;
 
@@ -54,7 +55,7 @@ internal sealed class GroundUplinks
         internal Kind Action => (Kind)Data.kind;
         internal string Name => Action switch {
             Kind.Burn=>Data.maintainSpacing ? "Station keeping" : Data.burns.Length==2 ? "Transfer" : ((BurnType)Data.burns[0].type).ToDisplayName(),
-            Kind.Point=>"Attitude", Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
+            Kind.Point=>"Point "+(AttitudeController.PointingMode)Data.pointing, Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
             Kind.Cancel when Data.cancelMaintenance!=null=>"Cancel correction", _=>"Cancel plan"
         };
         internal string State => Data.station==0 ? Data.progress>0 ? "Interrupted" : "Queued" :
@@ -63,6 +64,23 @@ internal sealed class GroundUplinks
 
     private readonly SimContext ctx;
     private readonly List<Ticket> pending=new();
+    // Ground-side receipts include single orders (e.g. manual maneuvers) without a fleet batch.
+    private readonly Dictionary<string,GroundReport> reports=new();
+    internal bool HasReports => reports.Count!=0;
+    internal GroundReport LastReport(string body) => reports.TryGetValue(body,out var report) ? report : null;
+    internal GroundReport[] CaptureReports() => reports.Values.Select(r=>r.Snapshot()).ToArray();
+
+    private void Report(Ticket t,FleetState state,string reason=null)
+    {
+        var p=t.Data;
+        Journal.Transfer(t,state,Now,reason);
+        if (!t.Body) return;
+        reports[p.body]=new GroundReport {
+            body=p.body, command=t.Name, ended=Now, state=state, reason=reason,
+            station=p.station!=0 ? p.station : p.lastStation
+        };
+    }
+
     private readonly List<(Ticket ticket, int order)> candidates=new();
     private readonly HashSet<NBody> seen=new();
     private GroundStations.ChannelPool pool;
@@ -172,13 +190,39 @@ internal sealed class GroundUplinks
 
     internal Upload[] Capture() => pending.Where(t=>t.Body).Select(t=>t.Data.Snapshot()).ToArray();
 
-    internal void Restore(Upload[] data,Dictionary<string,NBody> bodies)
+    internal void Restore(Upload[] data,Dictionary<string,NBody> bodies,GroundReport[] saved=null)
     {
         pending.Clear();
+        reports.Clear();
+        if (saved!=null)
+            foreach(var report in saved)
+                if (bodies.ContainsKey(report.body)) reports[report.body]=report.Snapshot();
         if (data==null) return;
         foreach(var packet in data)
             if (bodies.TryGetValue(packet.body,out var b))
                 pending.Add(new Ticket {Body=b,Data=packet.Snapshot()});
+    }
+
+    // Older saves have no per-spacecraft ground record. Recover only explicit
+    // outcomes in the fleet journal, never infer delivery from a current orbit or plan.
+    internal void RecoverReports(Dictionary<string,NBody> bodies)
+    {
+        foreach (var op in Journal.Records)
+        {
+            if (!op.ground) continue;
+            foreach (var row in op.results)
+            {
+                if (!bodies.ContainsKey(row.body)) continue;
+                bool confirmed=row.acknowledged>0;
+                if (!confirmed && row.state is not (FleetState.Failed or FleetState.Expired or FleetState.Withdrawn)) continue;
+                double ended=confirmed ? row.acknowledged : row.ended;
+                if (LastReport(row.body)?.ended>=ended) continue;
+                reports[row.body]=new GroundReport {
+                    body=row.body, command=op.title, ended=ended, station=row.station,
+                    state=confirmed ? FleetState.Onboard : row.state, reason=confirmed ? null : row.reason
+                };
+            }
+        }
     }
 
     internal string Conflict(NBody b,Kind action)
@@ -327,6 +371,7 @@ internal sealed class GroundUplinks
     internal void RemoveBody(NBody b)
     {
         if (!b) return;
+        reports.Remove(b.ScenarioId);
         if (Journal.Records.Count>0) Journal.Lost(b.ScenarioId,Now);
         ctx.Maintenance.RemoveBody(b);
         pending.RemoveAll(t=>t.Body==b);
@@ -339,7 +384,7 @@ internal sealed class GroundUplinks
     {
         var batch = ticket.Data.cancelMaintenance;
         if (batch == null || ctx.Maintenance.CanCancel(ticket.Body, batch)) return false;
-        Fail(ticket, "Cancellation expired / correction already started or ended", FleetState.Expired);
+        Fail(ticket, "Correction already started or ended.", FleetState.Expired);
         return true;
     }
 
@@ -348,13 +393,13 @@ internal sealed class GroundUplinks
         int index=pending.IndexOf(t);
         if (index<0) return;
         pending.RemoveAt(index);
-        Journal.Transfer(t,state,Now,reason);
-        Log(t,reason);
+        Report(t,state,reason);
+        Log(t,state==FleetState.Expired ? "expired / deadline missed / "+reason : reason);
         if (t.Action!=Kind.Burn) return;
         for(int i=pending.Count-1;i>=index;i--)
             if (pending[i].Body==t.Body && pending[i].Action==Kind.Burn)
             {
-                Journal.Transfer(pending[i],FleetState.Failed,Now,"An earlier upload was removed. Review the remaining plan.");
+                Report(pending[i],FleetState.Failed,"An earlier upload was removed. Review the remaining plan.");
                 Log(pending[i],"failed / earlier upload removed");
                 pending.RemoveAt(i);
             }
@@ -661,7 +706,7 @@ internal sealed class GroundUplinks
             if (pool.Available==0) break;
             int id=pool.Claim(Position(t.Body));
             if (id==0) continue;
-            t.Data.station=id;
+            t.Data.lastStation=t.Data.station=id;
             Journal.Transfer(t,FleetState.Uploading,Now);
             Log(t,$"transmitting via GS{id:00}");
         }
@@ -686,6 +731,28 @@ internal sealed class GroundUplinks
         return true;
     }
 
+    // Report what the network can verify. Visibility at expiry says nothing about earlier passes.
+    private string DeadlineMiss(Ticket t)
+    {
+        var p=t.Data;
+        if (p.progress>0)
+        {
+            int station=p.station!=0 ? p.station : p.lastStation;
+            string site=station>0 ? $" Last station GS{station:00}." : "";
+            return $"{p.progress:F1} of {Seconds:0} s sent.{site}";
+        }
+        if (!ctx.GroundControl) return "Uploads were on hold in Sandbox.";
+        if (First(t.Body)!=t) return "An earlier order was still queued.";
+        if (p.Flexible && t.Body.isThrusting) return "Waiting for the burn to end.";
+        if (Stations.Count==0) return "No ground stations were configured.";
+        if (Channels==0) return "All stations were offline at expiry.";
+        int visible=Contact(t.Body).Site;
+        if (visible==0) return "No station in range at expiry.";
+        int used=pending.Count(other=>other.Data.station==visible);
+        return used>=Rule(Stations.IndexOf(visible)).Capacity ?
+            $"GS{visible:00} had no free channel at expiry." : $"GS{visible:00} in range at expiry. No data sent.";
+    }
+
     internal void Expire()
     {
         double now=Now;
@@ -693,7 +760,7 @@ internal sealed class GroundUplinks
         {
             var t=pending[i];
             if (!t.Body || ctx.BodyRuntimeCoordinator.IsImpactHeld(t.Body)) Fail(t,"failed / spacecraft lost");
-            else if (now>=t.Data.deadline-1e-7) Fail(t,"expired / deadline missed",FleetState.Expired);
+            else if (now>=t.Data.deadline-1e-7) Fail(t,DeadlineMiss(t),FleetState.Expired);
             else if (!ExpireCancellation(t)) i++;
         }
     }
@@ -748,7 +815,7 @@ internal sealed class GroundUplinks
     private void Acknowledge(Ticket t)
     {
         var p=t.Data;
-        Journal.Transfer(t,FleetState.Onboard,Now);
+        Report(t,FleetState.Onboard);
         if (p.batch!=null && p.batch==LastBatch) Delivered++;
         Log(t,$"acknowledged GS{p.station:00} / "+(p.maintainSpacing ? "objective onboard" :
             t.Action is Kind.Burn or Kind.Guidance ? "stored onboard" : "completed"));

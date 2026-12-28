@@ -1,95 +1,82 @@
-# Orbital Control Simulator in flight
+# Gallery
 
-## One burn, fifty orbits
+[README](../README.md) · [User guide](User-Guide.md) · [Technical notes](Technical.md)
 
-I started with five circular orbits, ten satellites on each. All 50 got the same instruction to add 640 m/s prograde. I ran it twice from the same save with J2 and drag off.
+[Burn timing](#burn-timing) · [Maneuvers](#maneuvers) · [Rendezvous](#rendezvous) · [Ground control](#ground-control) · [Station keeping](#station-keeping) · [Missions](#missions)
 
-| Fire everybody at T+60 seconds | Wait for each northbound equator crossing |
+## Burn timing
+
+| Simultaneous | Ascending node |
 | --- | --- |
-| ![Fifty different ellipses after the simultaneous burn](screenshots/atlas-after.png) | ![The ten spacecraft in each plane now share an ellipse](screenshots/atlas-ascending.png) |
+| ![Fifty ellipses with their high points spread around each plane](screenshots/atlas-constellation.png) | ![Five ellipses, each shared by ten satellites](screenshots/atlas-northbound.png) |
 
-I paused both runs three hours in. Same view in Earth Cam, all 50 paths drawn in both.
+> Same save, same 640 m/s prograde burn. Three hours in, firing all at once gave 50 distinct orbits. Firing at each satellite’s ascending node gave five.
 
-If I'd just been looking at apogee and perigee I couldn't have told you which was which. Perigee was 4,112 km, apogee was 9,975 km and each satellite used 120.645 kg of fuel. What changed was **where the high point ended up**.
+![Fleet activity with five rows of ten satellites, half verified and half waiting](screenshots/atlas-halfway.png)
 
-On the left the whole thing was over in a minute and 45 seconds. On the right the last engine shut off just shy of three hours in. Each satellite in a plane started its burn at the same place as the one before it.
+> 90 minutes into the second run. 25 burns complete, 25 scheduled for the next ascending node.
 
 <details>
-<summary>What I started with</summary>
+<summary>Setup for the two runs</summary>
 
-![Five circles before ignition, with ten satellites spaced evenly around each](screenshots/atlas-before.png)
+In Sandbox, turn off **J2 perturbation** and **Atmospheric drag** under **Simulation → Physics**. In **Free Cam**, select **Constellation**.
 
-The planes are inclined 26° and spaced 72° apart around the equator. Each spacecraft started with 520 kg dry mass, 180 kg of fuel and a 9,000 N engine with a specific impulse of 345 seconds. The burn lasted 45.35 seconds. The full setup is under **Command a constellation** in the user guide.
+| Setting | Value |
+| --- | --- |
+| Planes / satellites per plane | 5 / 10 |
+| Dry mass / fuel per satellite | 520 kg / 180 kg |
+| Semi-major axis / eccentricity | `10490137` m / 0 |
+| Inclination / RAAN spread / Walker phase | 26° / 360° / 1 |
+| Starting RAAN / argument of perigee / anomaly offset | 0° / 0° / 12° |
+
+After placement, track a satellite, press **F** and choose **Select constellation**. Under **Choose command → Configure propulsion**, set thrust to 9,000 N, specific impulse to 345 s and the multiplier to 1×. Confirm and choose **More tools → Batch fuel → Use finite fuel**.
+
+Save before scheduling the burn. Under **Choose command → Schedule maneuver → Prograde**, use 640 m/s and **Simultaneous** with a 60-second delay. Reload the save for the second run and change **Burn timing** to **Ascending node**.
 
 </details>
 
+## Maneuvers
+
+![Maneuver editor showing a scheduled 16-second burn and a second node near apogee](screenshots/maneuver-queue.png)
+
+> The 16-second burn is scheduled. The second burn is a draft that would raise perigee by about 1,285 km.
+
 ## Rendezvous
 
-These two started 120° apart on the same circular orbit, 780 km up and inclined 51°. That's 12,398 km in a straight line. If I just left them there they'd still be 12,398 km apart tomorrow.
+![Three scheduled burns and the predicted closest approach to the target in Earth Cam](screenshots/rendezvous-approach.png)
 
-![Earth Cam showing the three scheduled burns, the target and the predicted closest pass](screenshots/rendezvous-approach.png)
+> Three burns took the separation from 12,398 km to 136 m at arrival. Relative speed was 0.14 m/s. The closest pass was predicted 19 minutes later.
 
-There are two clocks here. **Arrival** on the left is when the sim checks the rendezvous. **Planned pass** on the right is the closest the two are expected to get. In this run that's 132.3 m, about 19 minutes after arrival.
+## Ground control
 
-Here's how the last ten minutes of the flight went.
+![Ground Track with eight stations and the selected satellite's radio footprint in yellow](screenshots/atlas-ground-track.png)
 
-| Time to arrival | Separation | Relative speed |
-| --- | ---: | ---: |
-| 10 minutes | 41.58 km | 61.05 m/s |
-| 1 minute | 4.10 km | 73.70 m/s |
-| 17 seconds | 931 m | 73.75 m/s |
-| Arrival | 136 m | 0.14 m/s |
+> The yellow circle shows approximate radio coverage at 2,000 km altitude. The dashed line traces the satellite's recent path. The solid line shows its predicted path.
 
-At 931 m I'd be tempted to call that close enough. Then you look at the last column. Without the last burn this would be a very short visit.
+![Upload test showing 49 of 50 orders delivered before a 60-minute deadline](screenshots/atlas-upload-test.png)
 
-The planner came up with three burns over 22 hours and 26 minutes. Predicted and measured separation both came out to 135.96 m at arrival. The spacecraft doing the chasing used 30.72 kg of fuel.
+> The 24-hour forecast showed contact with all 50 satellites. Only 49 could receive an order in the first hour.
 
-## Waiting for a pass
+| Burn at 18:00 UTC | Same save, burn at 18:02 UTC |
+| --- | --- |
+| ![49 verified burns and one expired upload for P03-02](screenshots/atlas-1800.png) | ![All 50 burns verified after moving ignition back two minutes](screenshots/atlas-1802.png) |
 
-For this one I brought the constellation down to 2,000 km and put eight ground stations around the world.
+> In the second run, GS07 received the acknowledgement from P03-02 at 18:01:34. That left 26 seconds before ignition.
 
-![The radio footprint over the Americas, with ground stations and satellite paths](screenshots/earth-view.png)
+![Ground log with a live link to GS07 and an expired order for P03-02](screenshots/atlas-missed-upload.png)
 
-![The same network on the ground track with recent and predicted passes](screenshots/ground-track.png)
-
-The dashed line is where the satellite's been. The solid one runs forward. Near the edge of the yellow circle I check the station itself. The footprint is approximate and each station can have its own minimum elevation.
-
-I sent all 50 a 25 m/s prograde burn with the timing set to **Upon receipt**. At the time I sent it, 23 had a link. The first satellite in plane 1 could get the order in six seconds. The fourth one in the same plane had about ten minutes to wait.
-
-![Eight burns verified, with other orders transmitting or waiting for a channel](screenshots/fleet-activity.png)
-
-Eight finished, 42 still in the outbox. **Send** means the upload is underway. **Wait** can mean the satellite is out of range or the station's channels are busy.
-
-### How often is anybody in range?
-
-![Six hours of contact at the Virginia station, with gaps in orange](screenshots/coverage-analysis.png)
-
-Different run, 12 satellites. Over the next six hours the Virginia station should have at least one of them in range 74.3% of the time. The longest gap is 16 minutes. The forecast assumes they keep coasting.
+> Back in the first run, P03-02 has a link to GS07 now. The order expired at 18:00.
 
 ## Station keeping
 
-Back to the original five circles. I moved the fourth satellite in plane 3 a degree ahead and the one below it a degree behind. In each of the first two planes I moved half the satellites.
+| Before corrections | One orbit after the last correction |
+| --- | --- |
+| ![Two planes split into groups of five and two individual satellites off by one degree](screenshots/fleet-spacing.png) | ![All 50 slots within 0.001 degrees of their assigned spacing](screenshots/fleet-restored.png) |
 
-![Station keeping flags two split planes and two individual offsets of one degree](screenshots/fleet-spacing.png)
+> Two split planes and two misplaced satellites. It took 24 burns and 7.893 kg of fuel to bring all 50 back within 0.001° of their slots.
 
-The two red cells are easy. Nine satellites agree on the spacing and one doesn't. The top two rows are more annoying. If five agree with each other and the other five agree with each other, which five do you move?
+## Missions
 
-The **Review all planes** calculation compares the alternatives. I went ahead and flew the corrections. Five satellites moved in each split plane, plus the two in red. Two burns apiece.
+![Switchback mission with a planned burn and three orbital targets](screenshots/switchback.png)
 
-![All fifty slots read OK after the last transfer and a further orbit](screenshots/fleet-restored.png)
-
-That's 24 burns and **7.893 kg of fuel across the whole fleet**. I let the last satellite go around once more after its second burn before taking this shot. All 50 were within 0.001° of their slots.
-
-## Two burns by hand
-
-![One 16-second burn is scheduled and a second 15-second burn is still a draft](screenshots/maneuver-queue.png)
-
-The first burn is already on the schedule. I'm moving the second one around the new orbit. Its clock starts when the first engine burn ends. Another 15 seconds of thrust near the high point would bring the low point up by about 1,285 km.
-
-### Switchback
-
-![A draft burn predicts a 1,596 km apogee against the mission target of 1,600 km](screenshots/switchback.png)
-
-The 8.6-second burn gets the high point close enough to the 1,600 km goal. I've still got to bring the low point down to 400 km and tilt the plane by 4°.
-
-[README](../README.md) · [User guide](User-Guide.md)
+> **Switchback** calls for a 1,600 km apogee, a 400 km perigee and a 4° plane change. The planned burn gets apogee within 4 km.

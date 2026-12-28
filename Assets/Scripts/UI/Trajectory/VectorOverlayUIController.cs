@@ -42,7 +42,7 @@ public class VectorOverlayUIController
     {
         bool vectorsVisible = vectorOverlayController && vectorOverlayController.showVectors;
         // Vectors start hidden, so their default tint corresponds to the other overlays being visible.
-        if (overlayStyle) overlayStyle.ApplyOverlayTint(refs.vectorToggleButton, !vectorsVisible);
+        if (overlayStyle) overlayStyle.ApplyOverlayTint(refs.vectorToggleButton, vectorsVisible);
 
         if (refs.vectorToggleButtonText == null)
             return;

@@ -295,6 +295,15 @@ public static class OrbitalCalculations
     internal static bool HasAscendingNode(float inclination) =>
         inclination > .00001f && inclination < 179.99999f;
 
+    // Argument of latitude minus true anomaly, in the same XZ frame as RAAN.
+    internal static double ArgumentOfPerigeeDegrees(in OrbitalParameters orbit, double3 r, double3 v)
+    {
+        if (!orbit.isValid || orbit.isCircular || !HasAscendingNode(orbit.inclination)) return double.NaN;
+        var node = math.cross(new double3(0, 1, 0), math.cross(r, v));
+        double angle = OrientedPhase(node, r, v) - orbit.trueAnomaly;
+        return (angle * (180.0 / Math.PI) + 720.0) % 360.0;
+    }
+
     private static void ComputeAnomaliesAndTimes(
         ref OrbitalParameters result,
         double mu,

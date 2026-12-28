@@ -75,24 +75,46 @@ public class UIRoot_EditModeTests
     }
 
     [Test]
-    public void SetPlacementButtonsLocked_updates_button_interactable_state()
+    public void Placement_dropdown_immediately_switches_forms_and_preserves_unfinished_input()
+    {
+        rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
+        var placement = rig.UIRefs.placement;
+        var dropdown = placement.placementModeDropdown;
+        dropdown.ClearOptions();
+        dropdown.AddOptions(new System.Collections.Generic.List<string> { "Cartesian", "TLE / GP", "Kepler", "Constellation" });
+        rig.UIRefs.navigation.freeCamButton.onClick.Invoke();
+        placement.nameInputField.text = "Test satellite";
+        var forms = new[] { placement.objectPlacementPanel, placement.placeTLEPanel,
+            placement.placeKeplerPanel, placement.placeConstellationPanel };
+
+        foreach (int selected in new[] { 0, 3, 1, 2, 0 })
+        {
+            dropdown.value = selected;
+            for (int i = 0; i < forms.Length; i++)
+                Assert.AreEqual(i == selected, forms[i].activeSelf, forms[i].name);
+        }
+        Assert.AreEqual("Test satellite", placement.nameInputField.text);
+    }
+
+    [Test]
+    public void SetPlacementButtonsLocked_updates_dropdown_and_random_button()
     {
         rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
 
-        var placementModeButton = rig.UIRefs.placement.placementModeButton;
+        var placementModeDropdown = rig.UIRefs.placement.placementModeDropdown;
         var randomSatelliteButton = rig.UIRefs.placement.randomSatelliteButton;
 
-        Assert.NotNull(placementModeButton, "UIReferences.placementModeButton was not created.");
+        Assert.NotNull(placementModeDropdown, "UIReferences.placementModeDropdown was not created.");
         Assert.NotNull(randomSatelliteButton, "UIReferences.randomSatelliteButton was not created.");
 
         rig.UI.SetPlacementButtonsLocked(true);
 
-        Assert.IsFalse(placementModeButton.interactable);
+        Assert.IsFalse(placementModeDropdown.interactable);
         Assert.IsFalse(randomSatelliteButton.interactable);
 
         rig.UI.SetPlacementButtonsLocked(false);
 
-        Assert.IsTrue(placementModeButton.interactable);
+        Assert.IsTrue(placementModeDropdown.interactable);
         Assert.IsTrue(randomSatelliteButton.interactable);
     }
 
