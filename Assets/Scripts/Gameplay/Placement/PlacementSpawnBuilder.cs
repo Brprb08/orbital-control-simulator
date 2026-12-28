@@ -209,15 +209,6 @@ public sealed class PlacementSpawnBuilder
         }
     }
 
-    public bool TryBuildTleSpawn(out TleSpawnData data, out string error)
-    {
-        data = default;
-        if (!TryBuildImports(out var rows, out error)) return false;
-        if (rows.Count != 1) { error = "Expected one satellite."; return false; }
-        data = rows[0];
-        return true;
-    }
-
     // Validate every record before opening a registration batch. All spacecraft
     // use a single snapshot of simulation UTC, even under high warp.
     internal bool TryBuildImports(out List<TleSpawnData> result, out string error)
@@ -289,6 +280,7 @@ public sealed class PlacementSpawnBuilder
             return false;
         }
 
+        if (fields.AxisInKilometers) aMeters *= 1000;
         if (!PlacementValidators.TryGetDouble(fields.ConstellationEccInputField, out double e) || e < 0.0 || e >= 1.0)
         {
             error = "Invalid constellation eccentricity 'e'. Use 0 <= e < 1.";
@@ -366,10 +358,11 @@ public sealed class PlacementSpawnBuilder
         if (!PlacementSafety.TryValidateOrbit(definition.SemiMajorAxisMeters, definition.Eccentricity,
                 earthRadiusMeters, metersPerUnit, out error))
             return false;
+        error = definition.ValidationError();
+        if (error != null) return false;
 
         try
         {
-
             var members = ConstellationGenerator.Generate(definition, mu, metersPerUnit, maxSatellites);
             foreach (var member in members)
                 if (!ValidateSpawn(member.Spawn, out error)) return false;

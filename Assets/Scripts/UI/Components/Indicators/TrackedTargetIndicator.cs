@@ -50,6 +50,8 @@ public class TrackedTargetIndicator : MonoBehaviour
 
         if (_iconRect != null)
         {
+            // Even the transparent area of the tracking ring would otherwise intercept HUD clicks.
+            if (_iconRect.TryGetComponent<Graphic>(out var icon)) icon.raycastTarget = false;
             _iconRect.gameObject.SetActive(false);
             _smoothedPos = _iconRect.anchoredPosition;
         }

@@ -16,20 +16,6 @@ public partial class ManeuverNodeManager
     public enum RendezvousOutcome { Succeeded, Failed, Canceled }
     public event System.Action<RendezvousOutcome, string> RendezvousEnded;
 
-    public bool TryGetActiveInterceptPath(NBody body, out TrajectoryMatchedPredictor.EncounterTimeline timeline,
-        out double start, out double end)
-    {
-        timeline = null;
-        start = end = 0;
-        if (!HasRendezvousPlan || body != rendezvousBody ||
-            rendezvousPlan.Goal.Mode != RendezvousPlanner.ArrivalMode.Intercept)
-            return false;
-        timeline = rendezvousPlan.Prediction;
-        end = rendezvousPlan.ArrivalSeconds;
-        start = System.Math.Clamp(bodyRuntimeCoordinator.SimulationTimeSeconds - rendezvousEpoch, 0, end);
-        return true;
-    }
-
     private void FinishRendezvous(RendezvousOutcome outcome, string message)
     {
         if (!HasRendezvousPlan)

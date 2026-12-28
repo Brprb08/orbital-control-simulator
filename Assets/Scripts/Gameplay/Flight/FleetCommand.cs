@@ -50,7 +50,9 @@ internal sealed class FleetCommand
             ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || ctx.BodyRuntimeCoordinator.IsImpactHeld(b)) return "Unavailable";
         var manager=ctx.ManeuverNodeManager;
         if (!receiving && ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
-        if (!manager || b.isThrusting)
+        // A fixed packet can append to a known schedule without changing the firing engine.
+        bool appendDuringBurn = receiving && Action == Kind.Burn && !Flexible && b.IsExecutingScheduledBurn;
+        if (!manager || (b.isThrusting && !appendDuringBurn))
             return "Flight controls busy";
         if (manager.RendezvousUses(b)) return "Rendezvous active";
         if (manager.EditingNode?.targetBody==b && !manager.EditingNode.isFinalized) return "Unconfirmed draft";
@@ -64,7 +66,8 @@ internal sealed class FleetCommand
         if (Action==Kind.Engine && (!b.CanEditFlightConfiguration || manager.PlanUses(b))) return "Schedule locked";
         if (Action==Kind.Burn)
         {
-            if (!manager.CanAppend(b)) return "Queue full or locked";
+            if (b.MissionEngineLocked || manager.CountFor(b) >= ManeuverNodeManager.MaxManualNodes)
+                return "Queue full or locked";
             if (!receiving && ctx.GroundControl && !Flexible && ctx.Uplinks.Pending.Any(t=>t.Body==b && t.Data.Flexible))
                 return "Wait for flexible orders before fixing ignition";
             if (!b.HasUsableThrust) return "No usable thrust";

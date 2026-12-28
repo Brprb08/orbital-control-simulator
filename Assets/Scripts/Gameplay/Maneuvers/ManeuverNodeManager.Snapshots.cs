@@ -12,15 +12,13 @@ public partial class ManeuverNodeManager
         var orbit = central == null ? default : OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, body.state.position, body.state.velocity);
         ResolveOrbitSamples(orbit, 0f, out int steps, out float dt);
-        if (central != null && (trajectoryRenderer.ShowingKeplerOrbit || body.J2Scale != 0))
+        // The gravity-only GPU snapshot cannot place a marker on a decaying orbit.
+        if (central != null && (trajectoryRenderer.ShowingKeplerOrbit || RequiresNumericalCoast(body)))
         {
             var points = SampleOrbit(new CoastPath(body.state.position, body.state.velocity, body),
                 PhysicsConstants.GDouble * central.TotalMassKilograms, steps, dt);
-            if (points != null)
-            {
-                onComplete(points, bodyRuntimeCoordinator?.SimulationTimeSeconds ?? 0, dt);
-                return;
-            }
+            onComplete(points, bodyRuntimeCoordinator?.SimulationTimeSeconds ?? 0, dt);
+            return;
         }
 
         body.ComputePredictionForNodes(steps, dt, onComplete);

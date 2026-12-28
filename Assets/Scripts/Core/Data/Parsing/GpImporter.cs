@@ -33,12 +33,11 @@ internal static class GpImporter
         {
             if (text.StartsWith("{") || text.StartsWith("["))
             {
-                foreach (var row in JsonRows(text)) Add(FromFields(row));
+                ReadJson(text, Add);
             }
             else
             {
-                var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+                var lines = ReadLines(text);
                 if (lines.Length == 0) throw new FormatException("Empty import.");
                 static bool FirstLine(string s) => s.StartsWith("1 ", StringComparison.Ordinal) && !s.Contains(",");
                 if (FirstLine(lines[0]) || (lines.Length > 1 && FirstLine(lines[1])))
@@ -64,7 +63,9 @@ internal static class GpImporter
                     var columns = Columns;
                     for (int i = 0; i < lines.Length; i++)
                     {
-                        var values = CsvRow(lines[i]);
+                        // A custom header can define additional columns. Data rows must match it.
+                        bool possibleHeader = i == 0 && lines[i].IndexOf("EPOCH", StringComparison.OrdinalIgnoreCase) >= 0;
+                        var values = CsvRow(lines[i], possibleHeader ? int.MaxValue : columns.Length);
                         if (i == 0 && values.Any(s => s.Equals("EPOCH", StringComparison.OrdinalIgnoreCase)))
                         {
                             columns = values;
@@ -88,7 +89,22 @@ internal static class GpImporter
         return result;
     }
 
-    private static string[] CsvRow(string line)
+    private static string[] ReadLines(string text)
+    {
+        using var reader = new System.IO.StringReader(text);
+        var lines = new List<string>();
+        while (reader.ReadLine() is string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            // The longest supported record is a named two-line element set.
+            if (lines.Count >= 3 * SimulationLimits.MaxSatellites)
+                throw new FormatException("Too many satellites in one import.");
+            lines.Add(line);
+        }
+        return lines.ToArray();
+    }
+
+    private static string[] CsvRow(string line, int columns)
     {
         var fields = new List<string>();
         var value = new StringBuilder();
@@ -104,6 +120,8 @@ internal static class GpImporter
             }
             else if (c == ',' && !quoted)
             {
+                if (fields.Count + 1 >= columns)
+                    throw new FormatException("CSV column count mismatch. Include the header for nonstandard column order.");
                 fields.Add(value.ToString().Trim());
                 value.Clear();
                 closed = false;
@@ -116,21 +134,39 @@ internal static class GpImporter
         return fields.ToArray();
     }
 
-    private static IEnumerable<Dictionary<string, string>> JsonRows(string text)
+    private static void ReadJson(string text, Action<GpElements> add)
     {
-        // Use the same .NET JSON reader as scenario storage. Preserve decimal
-        // tokens directly, including quoted GP numbers and nine-digit IDs.
+        // Read one record at a time so the satellite limit also bounds large pasted arrays.
         using var reader = JsonReaderWriterFactory.CreateJsonReader(Encoding.UTF8.GetBytes(text),
             new XmlDictionaryReaderQuotas { MaxDepth = 8, MaxStringContentLength = 16384 });
-        var root = XElement.Load(reader);
-        foreach (var item in (string)root.Attribute("type") == "array" ? root.Elements() : new[] { root })
+        try
         {
-            if ((string)item.Attribute("type") != "object") throw new FormatException("Expected GP JSON objects.");
+            reader.MoveToContent();
+            if (reader.GetAttribute("type") == "array")
+            {
+                reader.ReadStartElement();
+                while (reader.MoveToContent() == XmlNodeType.Element) ReadRecord();
+                reader.ReadEndElement();
+            }
+            else ReadRecord();
+            if (reader.MoveToContent() != XmlNodeType.None) throw new FormatException("Unexpected data after GP JSON.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IndexOutOfRangeException)
+        {
+            // Mono's XmlJsonReader can throw either exception while closing malformed arrays.
+            throw new FormatException("Invalid GP JSON.", ex);
+        }
+
+        void ReadRecord()
+        {
+            if (reader.GetAttribute("type") != "object") throw new FormatException("Expected GP JSON objects.");
+            var item = (XElement)XNode.ReadFrom(reader);
             var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var field in item.Elements())
-                if (field.HasElements || !row.TryAdd(field.Name.LocalName, field.Value.Trim()))
+                if ((string)field.Attribute("type") is "array" or "object" ||
+                    !row.TryAdd(field.Name.LocalName, field.Value.Trim()))
                     throw new FormatException("Expected unique, flat GP JSON fields.");
-            yield return row;
+            add(FromFields(row));
         }
     }
 

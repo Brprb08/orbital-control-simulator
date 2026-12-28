@@ -165,7 +165,8 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     }
 
     public void RefreshManualOrbitReadout(GameObject pendingBody, Vector3 velocity, NBody centralBody,
-        float kilometersPerUnit, ManualVelocityIntent intent)
+        float kilometersPerUnit, ManualVelocityIntent intent,
+        float craftRadius = SatelliteSizing.DefaultPhysicalRadiusMeters / SimulationUnits.MetersPerUnit)
     {
         if (_speedLabel)
             _speedLabel.text = velocity == Vector3.zero ? "Speed   --" : $"Speed   {velocity.magnitude * kilometersPerUnit:0.000} km/s";
@@ -174,7 +175,7 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
         if (_tiltLabel)
             _tiltLabel.text = intent == null ? "Tilt" : $"Tilt   {-intent.TiltDegrees:+0.#;-0.#;0}°";
 
-        SetFeedback(_manualOrbitReadout?.Refresh(pendingBody, velocity, centralBody, kilometersPerUnit));
+        SetFeedback(_manualOrbitReadout?.Refresh(pendingBody, velocity, centralBody, kilometersPerUnit, craftRadius));
     }
 
     public void ClearManualOrbitReadout()
@@ -205,26 +206,6 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     public void StageLowerPerigeeVelocity()
     {
         LowerPerigeeRequested?.Invoke();
-    }
-
-    public void StageRadialOutVelocity()
-    {
-        RadialOutRequested?.Invoke();
-    }
-
-    public void StageRadialInVelocity()
-    {
-        RadialInRequested?.Invoke();
-    }
-
-    public void StageNormalVelocity()
-    {
-        TiltPositiveRequested?.Invoke();
-    }
-
-    public void StageAntiNormalVelocity()
-    {
-        TiltNegativeRequested?.Invoke();
     }
 
     public void SelectProgradeBase()

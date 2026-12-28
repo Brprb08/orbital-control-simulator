@@ -21,7 +21,8 @@ public sealed class ManualOrbitReadout
             refs.Panel.SetActive(visible);
     }
 
-    public string Refresh(GameObject pendingBody, Vector3 currentVelocity, NBody centralBody, float kilometersPerUnit)
+    public string Refresh(GameObject pendingBody, Vector3 currentVelocity, NBody centralBody, float kilometersPerUnit,
+        float craftRadius = SatelliteSizing.DefaultPhysicalRadiusMeters / SimulationUnits.MetersPerUnit)
     {
         if (pendingBody == null || centralBody == null || !(centralBody.TotalMassKilograms > 0.0) ||
             currentVelocity.sqrMagnitude <= 1e-12f)
@@ -60,21 +61,32 @@ public sealed class ManualOrbitReadout
         SetOrbitText(refs.EccentricityText, "Ecc", orbit.eccentricity, string.Empty, "F4");
         SetOrbitText(refs.SemiMajorAxisText, "Semi-major axis", semiMajorKm, "km", "F1");
         SetOrbitText(refs.OrbitalPeriodText, "Period", periodSeconds, "s", "F1");
-        SetOrbitText(refs.RaanText, "RAAN", orbit.RAAN, "\u00b0", "F1");
-        SetOrbitText(refs.TrueAnomalyText, "True anomaly", orbit.trueAnomaly, "\u00b0", "F1");
-        SetOrbitText(refs.TimeToPerigeeText, "Time to perigee", orbit.timeToPerigee, "s", "F1");
-        SetOrbitText(refs.TimeToApogeeText, "Time to apogee", timeToApogeeSeconds, "s", "F1");
+        bool inclined = OrbitalCalculations.HasAscendingNode(orbit.inclination);
+        bool apsides = !orbit.isCircular && apogeeKm.HasValue;
+        string phase = !orbit.isCircular ? "True anomaly" : inclined ? "Arg. of latitude" : "True longitude";
+        SetOrbitText(refs.RaanText, "RAAN", inclined ? orbit.RAAN : null, "\u00b0", "F1");
+        SetOrbitText(refs.TrueAnomalyText, phase, orbit.trueAnomaly * Mathf.Rad2Deg, "\u00b0", "F1");
+        SetOrbitText(refs.TimeToPerigeeText, "Time to perigee", apsides ? orbit.timeToPerigee : null, "s", "F1");
+        SetOrbitText(refs.TimeToApogeeText, "Time to apogee", apsides ? timeToApogeeSeconds : null, "s", "F1");
         return currentVelocity.sqrMagnitude > SimulationLimits.MinPlacementSpeedSquared
-            ? BuildLaunchPreviewText(orbit, perigeeKm)
+            ? BuildLaunchPreviewText(orbit, inputs.position - inputs.center, currentVelocity, centralRadius, craftRadius)
             : null;
     }
 
-    private static string BuildLaunchPreviewText(OrbitalParameters orbit, float perigeeKm)
+    private static string BuildLaunchPreviewText(OrbitalParameters orbit, Vector3 offset, Vector3 velocity,
+        float radius, float craftRadius)
     {
-        if (perigeeKm <= 0f)
+        bool open = orbit.apogeeRadius < 0f;
+        if (Wgs84.Inside(offset.ToDouble3(), radius, craftRadius))
+            return "<color=#FF916E>Spacecraft touches Earth</color>\nChoose a higher launch point.";
+        if (open && Vector3.Dot(offset, velocity) >= 0)
+            return "<color=#FFD166>Escape orbit</color>\nOutbound with no future perigee.";
+        if (Wgs84.Inside(orbit.perigeePosition.ToDouble3(), radius, craftRadius))
             return "<color=#FF916E>Path intersects Earth</color>\nCheck your speed and direction.";
-        if (orbit.apogeeRadius < 0f)
-            return "<color=#FFD166>Escape trajectory</color>\nNo apogee or orbital period.";
+        if (orbit.perigeeRadius <= radius + craftRadius)
+            return "<color=#FFD166>Possible surface contact</color>\nCheck clearance along the path.";
+        if (open)
+            return "<color=#FFD166>Inbound escape orbit</color>\nNo apogee or orbital period.";
         string shape = orbit.eccentricity < 0.05f ? "Near-circular orbit" : "Elliptical orbit";
         return $"<color=#60E8CD>{shape}</color>\nSet Velocity to launch and track.";
     }

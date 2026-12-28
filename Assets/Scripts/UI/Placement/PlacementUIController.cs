@@ -21,6 +21,8 @@ public class PlacementUIController
 
     private PlacementMode placementMode = PlacementMode.Manual;
     private bool wasFree;
+    private readonly UnityEngine.UI.Button[] choices = new UnityEngine.UI.Button[4];
+    private static readonly string[] Modes = { "Cartesian", "TLE / GP", "Kepler", "Constellation" };
     internal bool IsConstellation => placementMode == PlacementMode.Constellation;
 
     public PlacementUIController(UIReferences.Placement refs, ObjectPlacementManager objectPlacementManager)
@@ -34,6 +36,41 @@ public class PlacementUIController
         RefreshButtonLabel();
     }
 
+    internal void ToggleModeMenu(System.Action changed)
+    {
+        var source = refs.placementModeButton;
+        if (!source) return;
+        bool show = !choices[0] || !choices[0].gameObject.activeSelf;
+        for (int i = 0; i < choices.Length; i++)
+        {
+            if (!choices[i])
+            {
+                var button = choices[i] = Object.Instantiate(source, source.transform.parent);
+                button.name = "Place by " + Modes[i];
+                button.GetComponentInChildren<TMP_Text>(true).text = Modes[i];
+                var rect = (RectTransform)button.transform;
+                rect.anchoredPosition -= Vector2.right * (470 + (3 - i) * (rect.rect.width + 10));
+                int index = i;
+                button.onClick = new UnityEngine.UI.Button.ButtonClickedEvent();
+                button.onClick.AddListener(() =>
+                {
+                    placementMode = (PlacementMode)index;
+                    HideModeMenu();
+                    RefreshButtonLabel();
+                    changed();
+                });
+            }
+            choices[i].gameObject.SetActive(show);
+            choices[i].interactable = (int)placementMode != i;
+        }
+    }
+
+    private void HideModeMenu()
+    {
+        foreach (var button in choices)
+            if (button) button.gameObject.SetActive(false);
+    }
+
     public void CyclePlacementMode()
     {
         placementMode = (PlacementMode)(((int)placementMode + 1) % 4);
@@ -42,6 +79,7 @@ public class PlacementUIController
 
     public void Apply(UIRoot.Visibility view)
     {
+        if (!view.Placement || view.Manual) HideModeMenu();
         ShowPlacePanels(view.Placement, view.Manual);
         UIHelpers.SetActive(refs.placementSelectPanel, view.Placement && !view.Manual);
         UIHelpers.SetActive(refs.randomPlacementPanel, view.Placement && !view.Manual);
@@ -76,14 +114,7 @@ public class PlacementUIController
 
         if (txt == null) return;
 
-        txt.text = placementMode switch
-        {
-            PlacementMode.Manual => "Cartesian\n<size=85%><color=#A7D9F4>Next  TLE / GP</color></size>",
-            PlacementMode.TLE => "TLE / GP\n<size=85%><color=#A7D9F4>Next  Kepler</color></size>",
-            PlacementMode.Kepler => "Kepler\n<size=85%><color=#A7D9F4>Next  Constellation</color></size>",
-            PlacementMode.Constellation => "Constellation\n<size=85%><color=#A7D9F4>Next  Cartesian</color></size>",
-            _ => txt.text
-        };
+        txt.text = Modes[(int)placementMode] + "\n<size=85%><color=#A7D9F4>Change mode</color></size>";
     }
 
     private void SetManualInputState(bool show)

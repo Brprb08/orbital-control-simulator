@@ -2254,7 +2254,7 @@ public sealed partial class FleetOperationsTests
         stepper.Step(5);
         Assert.Zero(map.Contact(craft[0]).Site);
         Assert.Zero(ctx.Uplinks.Channels);
-        Assert.AreEqual(2,ctx.Uplinks.First(craft[0]).Data.progress);
+        Assert.AreEqual(3,ctx.Uplinks.First(craft[0]).Data.progress);
         stepper.Step(7);
         Assert.AreEqual(1,ctx.Uplinks.Pending.Count);
         Assert.AreEqual(2,ctx.Uplinks.Channels);

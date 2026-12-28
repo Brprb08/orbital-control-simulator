@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 
 public class AttitudeController : MonoBehaviour
@@ -38,104 +37,45 @@ public class AttitudeController : MonoBehaviour
     private const float CROSS_EPS2 = 1e-10f;
 
     private NBody nbody;
-    private ICameraTracker cameraTracker;
-    private BodyService bodyService;
     private SimContext ctx;
-
-    private bool loggedMissingBodyService = false;
-    private bool trackingEventsBound;
-
-    private bool wasTracked = false;
-
+    private ICameraTracker tracker;
+    private bool initialAlignment = true;
     private bool holdValid;
     private Vector3 holdX, holdY;
 
-    // Reserved for future parity-lock behavior during burns.
-    // Currently not consumed by attitude math directly.
-    [NonSerialized] public bool lockNormalParity;
-
     public void Initialize(SimContext ctx)
     {
+        UnbindTrackingEvents();
         this.ctx = ctx;
-        this.cameraTracker = ctx.CameraTracker;
-        this.bodyService = ctx.BodyService;
-
-        BindTrackingEvents();
-        UpdateEnabledForTracking();
+        nbody = GetComponent<NBody>();
+        tracker = ctx.CameraTracker;
+        if (tracker != null)
+        {
+            tracker.OnTrackedBodyChanged += OnSelection;
+            tracker.OnModeChanged += OnCameraMode;
+        }
+        OnSelection(tracker?.CurrentBody);
     }
 
+    // Keep the component's enabled state for view bindings. It no longer owns a
+    // FixedUpdate, so enabling it cannot reset or accelerate the physical slew.
+    private void OnSelection(NBody selected) => enabled = nbody && !nbody.isCentralBody &&
+        (tracker == null || selected == nbody);
+    private void OnCameraMode(CameraMode _) => OnSelection(tracker?.CurrentBody);
     private void OnDestroy() => UnbindTrackingEvents();
 
     internal void UnbindTrackingEvents()
     {
-        if (cameraTracker == null || !trackingEventsBound)
-            return;
-
-        cameraTracker.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
-        cameraTracker.OnModeChanged -= HandleCameraModeChanged;
-        trackingEventsBound = false;
+        if (tracker == null) return;
+        tracker.OnTrackedBodyChanged -= OnSelection;
+        tracker.OnModeChanged -= OnCameraMode;
+        tracker = null;
     }
 
-    private void BindTrackingEvents()
+    // The physics driver advances every registered spacecraft, independent of view.
+    internal void Advance(float stepDt, Vector3 center)
     {
-        if (cameraTracker == null || trackingEventsBound)
-            return;
-
-        trackingEventsBound = true;
-        cameraTracker.OnTrackedBodyChanged += HandleTrackedBodyChanged;
-        cameraTracker.OnModeChanged += HandleCameraModeChanged;
-    }
-
-    private void HandleTrackedBodyChanged(NBody _)
-    {
-        UpdateEnabledForTracking();
-    }
-
-    private void HandleCameraModeChanged(CameraMode _)
-    {
-        UpdateEnabledForTracking();
-    }
-
-    private void UpdateEnabledForTracking()
-    {
-        if (!nbody)
-            nbody = GetComponent<NBody>();
-
-        if (!nbody || nbody.isCentralBody)
-            return;
-
-        // Event delegates still run on disabled MonoBehaviours, allowing the newly
-        // selected body to re-enable itself without every satellite receiving ticks.
-        bool isTracked = cameraTracker == null || cameraTracker.CurrentBody == nbody;
-        if (!isTracked)
-            wasTracked = false;
-
-        enabled = isTracked;
-    }
-
-    void FixedUpdate()
-    {
-        if (!nbody) nbody = GetComponent<NBody>();
-        if (!nbody)
-            return;
-
-        bool snapNow = !wasTracked;
-        wasTracked = true;
-
-        if (!bodyService)
-        {
-            if (!loggedMissingBodyService)
-            {
-                Debug.LogWarning($"[AttitudeController] {name} missing BodyService reference. Skipping attitude update.");
-                loggedMissingBodyService = true;
-            }
-            return;
-        }
-
-        Vector3 center = (bodyService && bodyService.CentralBody)
-            ? bodyService.CentralBody.transform.position
-            : Vector3.zero;
-
+        if (!nbody || !nbody.isActiveAndEnabled || !(stepDt > 0)) return;
         Vector3 r = transform.position - center;
         Vector3 v = nbody.velocity;
 
@@ -158,16 +98,15 @@ public class AttitudeController : MonoBehaviour
 
         Vector3 x = xTarget.normalized;
         Vector3 z = Vector3.Cross(x, yUpHint);
-        if (z.sqrMagnitude < CROSS_EPS2) z = Vector3.Cross(x, Vector3.up);
+        if (z.sqrMagnitude < CROSS_EPS2)
+            z = Vector3.Cross(x, Mathf.Abs(x.y) < .99f ? Vector3.up : Vector3.right);
         z.Normalize();
         Vector3 y = Vector3.Cross(z, x);
 
         var target = Quaternion.LookRotation(x, y);
-        float stepDt = ctx?.TimeController != null
-            ? ctx.TimeController.SimulationStepSeconds
-            : Time.fixedDeltaTime;
-        float maxStep = maxSlewRateDegPerSec * stepDt;
-        bool doSnap = snapAttitude || snapNow;
+        float maxStep = Mathf.Max(0, maxSlewRateDegPerSec) * stepDt;
+        bool doSnap = snapAttitude || initialAlignment;
+        initialAlignment = false;
 
         transform.rotation = doSnap
             ? target
@@ -176,6 +115,7 @@ public class AttitudeController : MonoBehaviour
 
     public void SetMode(PointingMode newMode)
     {
+        initialAlignment = false; // Includes restoring a saved orientation mid-slew.
         if (mode != newMode) ctx?.Scenarios?.Modified();
         if (newMode == PointingMode.HoldCurrent) CaptureHoldFromCurrent();
         else holdValid = false;
@@ -274,7 +214,7 @@ public class AttitudeController : MonoBehaviour
                 break;
         }
 
-        if (rollHold < 1f && rollHold > 0f)
+        if (rollHold < 1f && mode != PointingMode.Manual)
         {
             yUp = Vector3.Slerp(Vector3.up, yUp, rollHold).normalized;
         }

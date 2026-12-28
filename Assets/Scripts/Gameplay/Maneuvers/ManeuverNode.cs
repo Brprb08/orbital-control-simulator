@@ -27,6 +27,9 @@ public class ManeuverNode
     public Vector3 deltaV;
     public double predictedPropulsiveDeltaVMetersPerSecond;
     internal double deliveredMps;
+    // Preserve the requested duration for plan comparisons and transfer validation.
+    internal double? earlyCutoff;
+    internal double CompletionTime => earlyCutoff ?? ManeuverBurnMath.GetBurnEndTime(this);
     internal string batch;
     internal int leg;
     internal bool moreInBatch;
@@ -35,8 +38,9 @@ public class ManeuverNode
         if (!targetBody) return;
         if (batch!=null) targetBody.CompleteBatch(this);
         string label=usesVectorDirection ? "Vector" : burnType.ToDisplayName();
-        targetBody.LogCommand($"{label} ended / {deliveredMps:N3} m/s delivered"+
-            (targetBody.HasUsableThrust ? "" : " / tank empty"),ManeuverBurnMath.GetBurnEndTime(this));
+        string reason = targetBody.HasUsableThrust ? "" :
+            targetBody.EffectiveThrustNewtons <= 0 ? " / no thrust" : " / tank empty";
+        targetBody.LogCommand($"{label} ended / {deliveredMps:N3} m/s delivered" + reason, CompletionTime);
     }
     public double predictedFuelUsedKg;
     public bool insufficientPropellant;

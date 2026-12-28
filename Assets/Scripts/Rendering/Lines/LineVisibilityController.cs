@@ -8,7 +8,6 @@ using System.Collections.Generic;
 public class LineVisibilityController : MonoBehaviour
 {
     [Header("References - UI")]
-    private NBody trackedBody;
     public TrajectoryRenderer centralTrajectoryRenderer;
 
     /// <summary>
@@ -21,41 +20,25 @@ public class LineVisibilityController : MonoBehaviour
         ApogeePerigee
     }
 
-    private Dictionary<LineType, bool> lineVisibilityStates = new Dictionary<LineType, bool>()
+    private readonly Dictionary<LineType, bool> lineVisibilityStates = new()
     {
         { LineType.Prediction, true },
         { LineType.Origin, true },
         { LineType.ApogeePerigee, true }
     };
 
-    private readonly HashSet<NBody> nBodyInstances = new();
-
-    private SimContext ctx;
-
     /// <summary>
     /// Injects the simulation context and binds the central trajectory renderer.
     /// </summary>
     public void Initialize(SimContext ctx)
     {
-        this.ctx = ctx;
-        this.centralTrajectoryRenderer = ctx.TrajectoryRenderer;
+        centralTrajectoryRenderer = ctx.TrajectoryRenderer;
     }
 
     /// <summary>
     /// Registers an NBody so its lines follow the current visibility settings.
     /// </summary>
-    public void RegisterNBody(NBody body)
-    {
-        if (nBodyInstances.Add(body)) ApplyVisibilityToBody(body);
-    }
-
-    /// <summary>
-    /// Removes a previously registered NBody.
-    /// </summary>
-    public void DeregisterNBody(NBody body)
-    {
-        nBodyInstances.Remove(body);
-    }
+    public void RegisterNBody(NBody body) => ApplyVisibilityToBody(body);
 
     /// <summary>
     /// Sets visibility for a given line type and propagates it to the central renderer.
@@ -116,11 +99,4 @@ public class LineVisibilityController : MonoBehaviour
         return true;
     }
 
-    /// <summary>
-    /// Updates which body is considered “tracked” for any systems that need this reference.
-    /// </summary>
-    public void SetTrackedBody(NBody body)
-    {
-        trackedBody = body;
-    }
 }

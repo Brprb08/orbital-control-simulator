@@ -195,6 +195,7 @@ public sealed class MissionConsole : MonoBehaviour
 
     private void OnDestroy()
     {
+        flight?.Disconnect();
         if (flight != null && ctx.BodyRuntimeCoordinator)
             ctx.BodyRuntimeCoordinator.SimulationAdvanced -= SampleFlight;
     }
@@ -206,6 +207,7 @@ public sealed class MissionConsole : MonoBehaviour
 
         // Freeze the score on this physics tick, before warp can advance another queued burn.
         ctx.BodyRuntimeCoordinator.SimulationAdvanced -= SampleFlight;
+        flight.Disconnect();
         ctx.IsMissionReview = true;
         ctx.ThrustController.StopManualThrustAndEffects();
         ctx.ManeuverNodeManager.ClearNode();

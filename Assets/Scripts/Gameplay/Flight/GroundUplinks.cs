@@ -11,6 +11,9 @@ using Kind=FleetCommand.Kind;
 // can transfer a packet to the flight computer. All times use the physics clock.
 internal sealed class GroundUplinks
 {
+    private static readonly Unity.Profiling.ProfilerMarker ChannelsMarker = new("Orbit.Radio.Assign");
+    private static readonly Unity.Profiling.ProfilerMarker SortMarker = new("Orbit.Radio.Priority");
+    private static readonly Unity.Profiling.ProfilerMarker DeliveryMarker = new("Orbit.Radio.Deliver");
     internal const double Seconds=6; // Five seconds of data plus a one-second acknowledgement.
     internal const double Never=1e15; // finite for JSON and legacy deadline comparisons
     internal readonly FleetJournal Journal=new();
@@ -60,27 +63,23 @@ internal sealed class GroundUplinks
 
     private readonly SimContext ctx;
     private readonly List<Ticket> pending=new();
-    private readonly List<Ticket> candidates=new();
+    private readonly List<(Ticket ticket, int order)> candidates=new();
     private readonly HashSet<NBody> seen=new();
-    private readonly Dictionary<int,int> reserved=new();
+    private GroundStations.ChannelPool pool;
     internal StationRule Rule(int index) => Stations.Rule(index,Now);
     internal int Channels => Enumerable.Range(0,Stations.Count).Sum(i=>Rule(i).Online() ? Rule(i).Capacity : 0);
-    private bool Reserve(int id)
-    {
-        int index=Stations.IndexOf(id);
-        if (index<0) return false;
-        reserved.TryGetValue(id,out int n);
-        if (n>=Rule(index).Capacity) return false;
-        reserved[id]=n+1;
-        return true;
-    }
     private double Now => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
     internal GroundUplinks(SimContext context)
     {
         ctx = context;
         Stations = new GroundStations(ReleaseStation);
+        Stations.Changed += () => { pool = null; StationRevision++; };
     }
     internal bool Active => ctx.GroundControl && pending.Count>0;
+    internal int StationRevision { get; private set; }
+    internal bool AwaitingGuidance(NBody body) =>
+        ctx.GroundControl && body && First(body)?.Action == Kind.Guidance;
+
     internal IReadOnlyList<Ticket> Pending => pending;
     internal Ticket First(NBody b)
     {
@@ -107,18 +106,20 @@ internal sealed class GroundUplinks
         }
     }
 
-    internal StationContact Contact(NBody b,int required=0,bool free=false)
+    private static double3 EarthFixedPosition(NBody body,NBody earth) =>
+        (Quaternion.Inverse(earth.transform.rotation)*(body.state.position-earth.state.position).ToVector3()).ToDouble3();
+
+    internal StationContact Contact(NBody b,int required=0)
     {
         var earth=ctx.BodyService.CentralBody;
         if (!b || !earth || Stations.Count==0) return default;
-        var p=(Quaternion.Inverse(earth.transform.rotation)*(b.state.position-earth.state.position).ToVector3()).ToDouble3();
+        var p=EarthFixedPosition(b,earth);
         StationContact best=default;
         for(int i=0;i<Stations.Count;i++)
         {
             int id=Stations.Id(i);
             var rule=Rule(i);
-            if ((required!=0 && required!=id) || !rule.Online() ||
-                (free && reserved.TryGetValue(id,out int used) && used>=rule.Capacity)) continue;
+            if ((required!=0 && required!=id) || !rule.Online()) continue;
             var up=Stations.Direction(i).ToDouble3();
             var site=Wgs84.Surface(up,earth.radius);
             if (!rule.Mask.Linked(p,up,site)) continue;
@@ -307,6 +308,22 @@ internal sealed class GroundUplinks
         if (pending.Contains(t)) Fail(t,"withdrawn",FleetState.Withdrawn);
     }
 
+    internal bool UsesOrbit(HashSet<string> ids) =>
+        pending.Any(t => ids.Contains(t.Data.body) || ids.Contains(t.Data.partner));
+
+    internal void WithdrawForOrbitEdit(HashSet<string> ids)
+    {
+        // Walk backwards so dependent burns are withdrawn before their predecessors.
+        for (int i = pending.Count - 1; i >= 0; i--)
+        {
+            var t = pending[i];
+            var p = t.Data;
+            if (ids.Contains(p.body) || ids.Contains(p.partner) ||
+                (p.cancelMaintenance != null && ctx.Maintenance.UsesReference(t.Body, p.cancelMaintenance, ids)))
+                Fail(t, "Orbit edited. Upload withdrawn.", FleetState.Withdrawn);
+        }
+    }
+
     internal void RemoveBody(NBody b)
     {
         if (!b) return;
@@ -315,6 +332,15 @@ internal sealed class GroundUplinks
         pending.RemoveAll(t=>t.Body==b);
         for(int i=pending.Count-1;i>=0;i--)
             if (pending[i].Data.partner==b.ScenarioId) Fail(pending[i],"failed / target lost");
+            else ExpireCancellation(pending[i]);
+    }
+
+    private bool ExpireCancellation(Ticket ticket)
+    {
+        var batch = ticket.Data.cancelMaintenance;
+        if (batch == null || ctx.Maintenance.CanCancel(ticket.Body, batch)) return false;
+        Fail(ticket, "Cancellation expired / correction already started or ended", FleetState.Expired);
+        return true;
     }
 
     private void Fail(Ticket t,string reason,FleetState state=FleetState.Failed)
@@ -350,6 +376,12 @@ internal sealed class GroundUplinks
         var b=t.Body;
         var p=t.Data;
         var manager=ctx.ManeuverNodeManager;
+        // A restored or retransmitted packet must not repeat a completed delivery.
+        if (Journal.Find(p.batch, p.body) is { Pending: false })
+        {
+            t.Failure = "Order already processed.";
+            return false;
+        }
         if (p.cancelMaintenance!=null)
             return ctx.Maintenance.Cancel(b,p.cancelMaintenance);
         if (t.Action is Kind.Guidance or Kind.AbortGuidance)
@@ -370,7 +402,7 @@ internal sealed class GroundUplinks
                 b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return false;
             return manager.ReceiveGuidance(p,b,target);
         }
-        var cmd=new FleetCommand {Action=t.Action,Epoch=Now,Pointing=(AttitudeController.PointingMode)p.pointing,
+        var cmd=new FleetCommand {Action=t.Action,Epoch=Now,Timing=(FleetTiming)p.timing,Pointing=(AttitudeController.PointingMode)p.pointing,
             Amount=p.thrust,Isp=p.isp,Scale=p.scale};
         bool Reject(string reason) { t.Failure=reason; return false; }
         string blocked=cmd.Blocked(ctx,b,receiving:true);
@@ -387,14 +419,14 @@ internal sealed class GroundUplinks
             if (live[i].burnTime!=expected[i].start || live[i].duration!=expected[i].duration ||
                 (int)live[i].burnType!=expected[i].type) return Reject("The scheduled burn changed before delivery.");
         if (t.Action==Kind.Cancel) { manager.CancelFor(b); return true; }
-        if ((!p.Flexible && live.Length+p.burns.Length>4) || b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
+        if ((!p.Flexible && live.Length+p.burns.Length>ManeuverNodeManager.MaxManualNodes) ||
+            b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
             b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return Reject("Propulsion settings or available burn slots changed.");
         if (p.maintainSpacing)
             return ctx.Maintenance.Accept(t) || Reject("The station keeping objective is no longer valid.");
         if (p.Flexible)
         {
             // The stored burns are estimates. Rebuild using actual orbit, fuel and clock on receipt.
-            cmd.Timing=(FleetTiming)p.timing;
             cmd.Direction=(BurnType)p.burns[0].type;
             cmd.Amount=p.amount;
             cmd.ByDuration=p.byDuration;
@@ -415,8 +447,13 @@ internal sealed class GroundUplinks
             if (burn.start<end) return Reject("The ignition time has passed or overlaps an earlier burn.");
             end=burn.start+burn.duration;
         }
-        if (!b.UnlimitedPropellant && (live.Sum(n=>n.duration)+p.burns.Sum(n=>n.duration))*
-            b.FuelFlowKilogramsPerSecond>b.FuelMassKilograms+1e-8) return Reject("Insufficient fuel for the remaining plan.");
+        if (!b.UnlimitedPropellant)
+        {
+            // Fuel already spent by the current burn is absent from the live tank.
+            double remaining = live.Sum(n => ManeuverBurnMath.GetBurnEndTime(n) - Math.Max(Now, n.burnTime));
+            if ((remaining + p.burns.Sum(n => n.duration)) * b.FuelFlowKilogramsPerSecond > b.FuelMassKilograms + 1e-8)
+                return Reject("Insufficient fuel for the remaining plan.");
+        }
         foreach(var burn in p.burns)
         {
             var node=ScenarioPlan.ManualNode(b,burn);
@@ -437,128 +474,198 @@ internal sealed class GroundUplinks
         if (later!=null) later.Data.prior=ctx.ManeuverNodeManager.OrdersFor(t.Body).Select(Command.FromManeuver).ToArray();
     }
 
-    // Per-site capacity and one radio per craft. Keep live reservations, then
-    // allocate free channels by earliest deadline, preserving submission order on ties.
-    // Simulate whole six-second slots, without reserving a live channel. Advance
-    // incrementally during the planning hold so long ground tracks do not block input.
+    // A read-only replay of the radio queue. Coast ephemerides remain estimates.
     internal sealed class Coordination
     {
-        private readonly CoastPath[] paths;
-        private readonly NBody[] bodies;
-        internal readonly Dictionary<NBody,double> Receipts=new();
-        private readonly int[] remaining;
-        private readonly int[] occupied;
-        private readonly GroundStations.Sample[] stations;
+        private sealed class Radio
+        {
+            internal readonly NBody Body;
+            internal CoastPath Path;
+            internal Packet Head, Tail;
+            private double epoch = -1;
+            private double3 position;
+            private bool valid;
+
+            internal Radio(NBody body, CoastPath path) { Body = body; Path = path; }
+
+            internal bool At(double mu, double time, out double3 p)
+            {
+                if (epoch != time)
+                {
+                    epoch = time;
+                    valid = Path.At(mu, time, out var point);
+                    if (valid)
+                    {
+                        double a = math.radians(BodyPhysicsStepper.EarthRotationRate * time);
+                        double c = Math.Cos(a), s = Math.Sin(a);
+                        position = new double3(c * point.x + s * point.z, point.y, -s * point.x + c * point.z);
+                    }
+                }
+                p = position;
+                return valid;
+            }
+        }
+
+        private sealed class Packet
+        {
+            internal Radio Radio;
+            internal Packet Next;
+            internal int Station;
+            internal double Left, Deadline;
+            internal bool Target, Burn, Expired;
+        }
+
+        internal readonly Dictionary<NBody,double> Receipts = new();
+        private readonly List<Packet> packets = new();
+        private readonly List<Packet> transmitting = new();
+        private readonly GroundStations.ChannelPool pool;
         private readonly double mu;
         private double elapsed;
         internal int Missing { get; private set; }
         internal double Completion => elapsed;
 
-        internal Coordination(GroundUplinks network,NBody[] members)
+        internal Coordination(GroundUplinks network, NBody[] members, double lifetime = 0)
         {
-            var earth=network.ctx.BodyService.CentralBody;
-            var local=Quaternion.Inverse(earth.transform.rotation);
-            mu=PhysicsConstants.GDouble*earth.TotalMassKilograms;
-            stations=network.Stations.SampleAt(network.Now,earth.radius);
-            occupied=new int[stations.Length];
-            var work=network.pending.OrderBy(t=>t.Data.deadline).Select(t=>t.Body).Concat(members).ToArray();
-            bodies=work.Distinct().ToArray();
-            var targets=new HashSet<NBody>(members);
-            Missing=targets.Count;
-            paths=new CoastPath[bodies.Length];
-            remaining=new int[bodies.Length];
-            for(int i=0;i<bodies.Length;i++)
+            var earth = network.ctx.BodyService.CentralBody;
+            var local = Quaternion.Inverse(earth.transform.rotation);
+            mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
+            double epoch = network.Now;
+            pool = new GroundStations.ChannelPool(network.Stations, epoch, earth.radius);
+            var radios = new Dictionary<NBody,Radio>();
+            void Add(NBody body, double deadline, Ticket ticket = null)
             {
-                var b=bodies[i];
-                paths[i]=new CoastPath((local*(b.state.position-earth.state.position).ToVector3()).ToDouble3(),
-                    (local*(b.state.velocity-earth.state.velocity).ToVector3()).ToDouble3(),b);
-                int count=work.Count(x=>x==b);
-                remaining[i]=targets.Contains(b) ? count : -count;
+                if (!radios.TryGetValue(body, out var radio))
+                {
+                    var path = new CoastPath((local * (body.state.position - earth.state.position).ToVector3()).ToDouble3(),
+                        (local * (body.state.velocity - earth.state.velocity).ToVector3()).ToDouble3(), body);
+                    radios.Add(body, radio = new Radio(body, path));
+                }
+                var packet = new Packet {
+                    Radio = radio, Deadline = deadline, Station = ticket?.Data.station ?? 0,
+                    Left = Seconds - (ticket?.Data.progress ?? 0), Target = ticket == null,
+                    Burn = ticket == null || ticket.Action == Kind.Burn
+                };
+                if (radio.Tail == null) radio.Head = packet;
+                else radio.Tail.Next = packet;
+                radio.Tail = packet;
+                packets.Add(packet);
             }
+            foreach (var ticket in network.pending) Add(ticket.Body, ticket.Data.deadline - epoch, ticket);
+            foreach (var body in members.Distinct())
+            {
+                Add(body, lifetime > 0 ? lifetime : Never - epoch);
+                Missing++;
+            }
+            // Stable ties match submission order. Only each radio's head is eligible.
+            packets = packets.OrderBy(p => p.Deadline).ToList();
         }
 
-        private static double3 Rotate(double3 p,double seconds)
+        private void Allocate(Packet p, bool retain)
         {
-            double a=math.radians(BodyPhysicsStepper.EarthRotationRate*seconds);
-            double c=Math.Cos(a),s=Math.Sin(a);
-            return new double3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);
+            var radio = p.Radio;
+            if (!radio.At(mu, elapsed, out var point)) { p.Station = 0; return; }
+            p.Station = pool.Claim(point, retain ? p.Station : 0);
+            if (p.Station != 0) transmitting.Add(p);
         }
 
         internal bool Step()
         {
-            if (occupied.Length==0 || Missing==0 || elapsed>=86400) return false;
-            Array.Clear(occupied,0,occupied.Length);
-            int free=0;
-            for(int j=0;j<stations.Length;j++) free+=stations[j].Rule.Capacity;
-            for(int i=0;i<paths.Length && free>0;i++)
+            if (pool.Count == 0 || Missing == 0 || elapsed >= 86400) return false;
+            double dt = pool.Begin(elapsed, Math.Min(1, 86400 - elapsed));
+            transmitting.Clear();
+            foreach (var p in packets)
             {
-                if (remaining[i]==0 || !paths[i].At(mu,elapsed,out var a) ||
-                    !paths[i].At(mu,elapsed+Seconds,out var b)) continue;
-                a=Rotate(a,elapsed);
-                b=Rotate(b,elapsed+Seconds);
-                int best=-1;
-                double elevation=-2;
-                for(int j=0;j<occupied.Length;j++)
+                if (p.Deadline <= elapsed + 1e-7 && !p.Expired)
                 {
-                    ref readonly var site=ref stations[j];
-                    if (occupied[j]>=site.Rule.Capacity || !site.Rule.Available(elapsed,Seconds) ||
-                        !site.Linked(a,elapsed) || !site.Linked(b,elapsed+Seconds)) continue;
-                    double score=math.dot(math.normalize(a-site.Surface),site.Normal);
-                    if (score>elevation) { elevation=score; best=j; }
+                    p.Expired = true;
+                    if (p.Burn)
+                        for (var later = p.Next; later != null; later = later.Next)
+                            if (later.Burn) later.Expired = true;
                 }
-                if (best<0) continue;
-                occupied[best]++;
-                free--;
-                if (remaining[i]<0) remaining[i]++;
-                else if (--remaining[i]==0)
-                {
-                    Receipts[bodies[i]]=elapsed+Seconds;
-                    Missing--;
-                }
+                if (!p.Expired) dt = Math.Min(dt, p.Deadline - elapsed);
             }
-            elapsed+=Seconds;
-            return Missing>0 && elapsed<86400;
+            foreach (var p in packets)
+            {
+                var radio = p.Radio;
+                while (radio.Head?.Expired == true) radio.Head = radio.Head.Next;
+                if (radio.Head == p && p.Station != 0) Allocate(p, true);
+            }
+            bool targetsLeft = false;
+            foreach (var p in packets)
+            {
+                if (p.Expired) continue;
+                targetsLeft |= p.Target;
+                if (pool.Available > 0 && p.Radio.Head == p && p.Station == 0) Allocate(p, false);
+            }
+            if (!targetsLeft) return false;
+            foreach (var p in transmitting) dt = Math.Min(dt, p.Left);
+            elapsed += dt;
+            foreach (var p in transmitting)
+            {
+                if (!p.Radio.At(mu, elapsed, out var end) || !pool.Visible(end, p.Station))
+                {
+                    p.Station = 0;
+                    continue;
+                }
+                p.Left -= dt;
+                if (p.Left > 1e-7 || p.Deadline <= elapsed + 1e-7) continue;
+                p.Radio.Head = p.Next;
+                if (p.Target) { Receipts[p.Radio.Body] = elapsed; Missing--; }
+            }
+            packets.RemoveAll(p => p.Expired || (p.Left <= 1e-7 && p.Radio.Head != p));
+            return Missing > 0 && elapsed < 86400;
         }
     }
 
     internal float Begin(float limit)
     {
+        using var sample = ChannelsMarker.Auto();
         Expire();
         if (pending.Count==0) return limit;
-        seen.Clear();
-        reserved.Clear();
-        candidates.Clear();
+        var earth=ctx.BodyService.CentralBody;
+        pool ??= new GroundStations.ChannelPool(Stations,0,earth.radius);
+        var local=Quaternion.Inverse(earth.transform.rotation);
+        double3 Position(NBody body) => (local*(body.state.position-earth.state.position).ToVector3()).ToDouble3();
         double now=Now;
-        double dt=Stations.Count==0 ? limit : Stations.LimitForOutages(now,Math.Min(limit,1d));
+        bool hasStations = Stations.Count != 0;
+        bool needsSort = false;
+        double dt=hasStations ? pool.Begin(now,Math.Min(limit,1d)) : limit;
         foreach(var t in pending)
         {
             var p=t.Data;
             dt=Math.Min(dt,p.deadline-now);
             if (!seen.Add(t.Body)) { p.station=0; continue; }
             if (PauseForBurn(t)) continue;
-            if (p.station!=0 && (Contact(t.Body,p.station).Site==0 || !Reserve(p.station)))
+            if (p.station!=0 && pool.Claim(Position(t.Body),p.station)==0)
             {
                 p.station=0;
                 Journal.Transfer(t,FleetState.Interrupted,Now,"waiting for contact");
                 Log(t,"interrupted / waiting for contact");
             }
-            if (p.station==0)
+            if (hasStations && p.station==0)
             {
-                int j=candidates.Count;
-                while(j>0 && candidates[j-1].Data.deadline>p.deadline) j--;
-                candidates.Insert(j,t);
+                int order = candidates.Count;
+                if (order > 0 && candidates[order - 1].ticket.Data.deadline > p.deadline) needsSort = true;
+                candidates.Add((t, order));
             }
         }
-        foreach(var t in candidates)
+        seen.Clear();
+        // Most batches already share a deadline. Keep submission order for ties.
+        if (needsSort) using (SortMarker.Auto()) candidates.Sort(static (a, b) =>
         {
-            if (Stations.Count==0) break;
-            int id=Contact(t.Body,free:true).Site;
+            int priority = a.ticket.Data.deadline.CompareTo(b.ticket.Data.deadline);
+            return priority != 0 ? priority : a.order.CompareTo(b.order);
+        });
+        foreach(var (t, _) in candidates)
+        {
+            if (pool.Available==0) break;
+            int id=pool.Claim(Position(t.Body));
             if (id==0) continue;
-            if (!Reserve(id)) continue;
             t.Data.station=id;
             Journal.Transfer(t,FleetState.Uploading,Now);
             Log(t,$"transmitting via GS{id:00}");
         }
+        candidates.Clear();
         foreach(var t in pending)
             if (t.Data.station!=0) dt=Math.Min(dt,Seconds-t.Data.progress);
         return Math.Min(limit,(float)Math.Max(.000001,dt));
@@ -579,7 +686,7 @@ internal sealed class GroundUplinks
         return true;
     }
 
-    private void Expire()
+    internal void Expire()
     {
         double now=Now;
         for(int i=0;i<pending.Count;)
@@ -587,8 +694,23 @@ internal sealed class GroundUplinks
             var t=pending[i];
             if (!t.Body || ctx.BodyRuntimeCoordinator.IsImpactHeld(t.Body)) Fail(t,"failed / spacecraft lost");
             else if (now>=t.Data.deadline-1e-7) Fail(t,"expired / deadline missed",FleetState.Expired);
-            else i++;
+            else if (!ExpireCancellation(t)) i++;
         }
+    }
+
+    // Begin reserved an online channel and split at the next outage. The mask
+    // must still cover the spacecraft at the far end of the elapsed interval.
+    // An outage starting at that instant only affects the next interval.
+    private bool VisibleAtSliceEnd(Ticket ticket, out bool online)
+    {
+        online=false;
+        int index=Stations.IndexOf(ticket.Data.station);
+        var earth=ctx.BodyService.CentralBody;
+        if (index<0 || !earth) return false;
+        var rule=Rule(index);
+        online=rule.Online();
+        var up=Stations.Direction(index).ToDouble3();
+        return rule.Mask.Linked(EarthFixedPosition(ticket.Body,earth),up,Wgs84.Surface(up,earth.radius));
     }
 
     // Manual control needs the updated contact after Earth rotation and delivery,
@@ -596,26 +718,29 @@ internal sealed class GroundUplinks
     internal event Action BeforeNextSlice;
     internal void Finish(float seconds, bool moreSlices)
     {
+        using var sample = DeliveryMarker.Auto();
         Expire();
         for(int i=0;i<pending.Count;)
         {
             var t=pending[i];
             var p=t.Data;
             if (p.station==0 || PauseForBurn(t)) { i++; continue; }
-            // Require visibility at both ends of the slice. Never credit a lost link.
-            if (Contact(t.Body,p.station).Site==0)
+            bool visible=VisibleAtSliceEnd(t,out bool online);
+            if (visible) p.progress+=seconds;
+            if (visible && p.progress>=Seconds-1e-7)
+            {
+                if (!Deliver(t)) { Fail(t,"failed / "+(t.Failure ?? "spacecraft or plan changed")); continue; }
+                pending.RemoveAt(i);
+                Acknowledge(t);
+                continue;
+            }
+            if (!visible || !online)
             {
                 p.station=0;
                 Journal.Transfer(t,FleetState.Interrupted,Now,"signal lost");
                 Log(t,"interrupted / signal lost");
-                i++;
-                continue;
             }
-            p.progress+=seconds;
-            if (p.progress<Seconds-1e-7) { i++; continue; }
-            if (!Deliver(t)) { Fail(t,"failed / "+(t.Failure ?? "spacecraft or plan changed")); continue; }
-            pending.RemoveAt(i);
-            Acknowledge(t);
+            i++;
         }
         if (moreSlices) BeforeNextSlice?.Invoke();
     }

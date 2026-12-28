@@ -35,6 +35,7 @@ public class BodyService : MonoBehaviour, IBodyService
         return result;
     }
     public IReadOnlyList<NBody> Bodies => _bodies;
+    internal bool IsRegistered(NBody body) => body && registered.Contains(body);
     public NBody CentralBody => _central;
     public int SatelliteCount { get; private set; }
     public int RemainingSatelliteSlots => SimulationLimits.MaxSatellites - SatelliteCount;
@@ -126,6 +127,12 @@ public class BodyService : MonoBehaviour, IBodyService
         if (!body) return;
         if (!_bodies.Remove(body)) return;
         if (body.isThrusting) body.StopThrust();
+        // Deregistration can precede destruction or leave an object alive for reuse.
+        if (body.TryGetComponent<AttitudeController>(out var attitude))
+        {
+            attitude.UnbindTrackingEvents();
+            attitude.enabled = false;
+        }
         ctx?.Uplinks.RemoveBody(body);
         if (ctx?.ManeuverNodeManager != null) ctx.ManeuverNodeManager.CancelFor(body);
         else body.ClearOnboard();

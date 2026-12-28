@@ -84,10 +84,18 @@ internal sealed class ScenarioStore
     private static byte[] Json(ScenarioData data, bool pretty)
     {
         using var buffer = new MemoryStream();
-        using (var writer = JsonReaderWriterFactory.CreateJsonWriter(buffer, Encoding.UTF8, false, pretty, "  "))
+        void Serialize(bool indent)
         {
+            using var writer = JsonReaderWriterFactory.CreateJsonWriter(buffer, Encoding.UTF8, false, indent, "  ");
             Codec().WriteObject(writer,data);
             writer.Flush();
+        }
+        Serialize(pretty);
+        // A fleet that fits in a save should also fit in a JSON export.
+        if (pretty && buffer.Length > Limit)
+        {
+            buffer.SetLength(0);
+            Serialize(false);
         }
         if (buffer.Length > Limit) throw new InvalidDataException("Scenario exceeds the file limit.");
         return buffer.ToArray();

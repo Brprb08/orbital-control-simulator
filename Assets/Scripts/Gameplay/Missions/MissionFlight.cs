@@ -17,7 +17,7 @@ internal sealed class MissionFlight
     private readonly double radius;
     private double highBurnDeltaV, lowBurnDeltaV;
     private double ignitionFraction;
-    private bool firing;
+
     public int Burns { get; private set; }
     public double Apogee { get; private set; }
     public double Perigee { get; private set; }
@@ -35,30 +35,67 @@ internal sealed class MissionFlight
     public double Error => Hold?.RangeKm ?? Mission.Error(Apogee, Perigee, current);
 
     public MissionFlight(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
+        : this(context, mission, Spawn(context, spawner, mission))
+    {
+        ctx.CameraController.TrackBody(Ship);
+        if (partner) ctx.UIRoot.FlightUI.Rendezvous.SetMissionTarget(partner);
+    }
+
+    private static (NBody ship, NBody relay) Spawn(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
+    {
+        var earth = context.BodyService.CentralBody;
+        double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
+        mission.InitialState(earth.radius, mu, out var pos, out var vel);
+        var ship = spawner.SpawnSatellite("Survey 01", pos.ToVector3(), MissionDefinition.DryMass, vel.ToVector3(),
+            false, fuelMassKg: mission.Fuel);
+        if (!ship || !ship.TryConfigurePropulsion(MissionDefinition.Thrust, MissionDefinition.Isp) ||
+            !ship.TrySetUnlimitedPropellant(!mission.Finite))
+            throw new InvalidOperationException("Could not configure the mission spacecraft.");
+        NBody relay = null;
+        if (mission.IsRendezvous)
+        {
+            mission.TargetState(earth.radius, mu, out var targetPos, out var targetVel);
+            relay = spawner.SpawnSatellite("Relay", targetPos.ToVector3(), 600, targetVel.ToVector3(), false, fuelMassKg: 0);
+            if (!relay || !relay.TryConfigurePropulsion(0, MissionDefinition.Isp))
+                throw new InvalidOperationException("Could not configure the rendezvous target.");
+        }
+        return (ship, relay);
+    }
+
+    internal MissionFlight(SimContext context, MissionDefinition mission, (NBody ship, NBody relay) crew)
     {
         ctx = context;
         Mission = mission;
-        var earth = ctx.BodyService.CentralBody;
-        radius = earth.radius;
-        double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
-        mission.InitialState(radius, mu, out var pos, out var vel);
-        Ship = spawner.SpawnSatellite("Survey 01", pos.ToVector3(), MissionDefinition.DryMass, vel.ToVector3(),
-            false, fuelMassKg: mission.Fuel);
-        if (!Ship || !Ship.TryConfigurePropulsion(MissionDefinition.Thrust, MissionDefinition.Isp) ||
-            !Ship.TrySetUnlimitedPropellant(!mission.Finite))
-            throw new InvalidOperationException("Could not configure the mission spacecraft.");
-        if (mission.IsRendezvous)
-        {
-            mission.TargetState(radius, mu, out var targetPos, out var targetVel);
-            partner = spawner.SpawnSatellite("Relay", targetPos.ToVector3(), 600, targetVel.ToVector3(), false, fuelMassKg: 0);
-            if (!partner || !partner.TryConfigurePropulsion(0, MissionDefinition.Isp))
-                throw new InvalidOperationException("Could not configure the rendezvous target.");
-            Hold = new RendezvousHold(mission);
-        }
-        ctx.CameraController.TrackBody(Ship);
-        if (partner) ctx.UIRoot.FlightUI.Rendezvous.SetMissionTarget(partner);
+        Ship = crew.ship;
+        radius = context.BodyService.CentralBody.radius;
+        partner = crew.relay;
+        if (partner) Hold = new RendezvousHold(mission);
+        Ship.ImpulseDelivered += RecordImpulse;
         Sample();
         InitialError = Error;
+    }
+
+    internal void Disconnect()
+    {
+        if (Ship) Ship.ImpulseDelivered -= RecordImpulse;
+    }
+
+    // Several ignitions may be integrated between two mission samples.
+    private void RecordImpulse(bool ignition, double deltaV, double3 position, double3 velocity)
+    {
+        if (Ended) return;
+        if (ignition)
+        {
+            Burns++;
+            var earth = ctx.BodyService.CentralBody;
+            var orbit = OrbitalCalculations.CalculateOrbitalParameters(earth.TotalMassKilograms,
+                earth.state.position, position, velocity);
+            double span = orbit.apogeeRadius - orbit.perigeeRadius;
+            ignitionFraction = orbit.isValid && span * SimulationUnits.KilometersPerUnit > 30
+                ? (math.length(position - earth.state.position) - orbit.perigeeRadius) / span : .5;
+        }
+        if (ignitionFraction > .85) highBurnDeltaV += deltaV;
+        if (ignitionFraction < .15) lowBurnDeltaV += deltaV;
     }
 
     public void Sample()
@@ -76,26 +113,13 @@ internal sealed class MissionFlight
         var orbit = OrbitalCalculations.TryParams(Ship, ctx.BodyService);
         double delivered = Ship.DeliveredDeltaVMetersPerSecond;
         double increment = delivered - DeltaV;
-        if (increment > 0)
-        {
-            if (!firing)
-            {
-                // A burn can swap the apsides. Classify ignition against the pre-burn orbit.
-                Burns++;
-                double altitude = OrbitalCalculations.RadialAltitudeKm(math.length(Ship.state.position - ctx.BodyService.CentralBody.state.position), radius);
-                ignitionFraction = Bound && Apogee - Perigee > 30 ? (altitude - Perigee) / (Apogee - Perigee) : .5;
-            }
-            if (ignitionFraction > .85) highBurnDeltaV += increment;
-            if (ignitionFraction < .15) lowBurnDeltaV += increment;
-        }
         current = orbit;
         Bound = orbit.isValid && orbit.eccentricity < 1 && orbit.apogeeRadius > 0;
         Apogee = OrbitalCalculations.RadialAltitudeKm(orbit.apogeeRadius, radius);
         Perigee = OrbitalCalculations.RadialAltitudeKm(orbit.perigeeRadius, radius);
         DeltaV = delivered;
-        firing = increment > 0;
         bool empty = Mission.Finite && Ship.FuelMassKilograms <= 0;
-        bool burning = firing || Ship.isThrusting;
+        bool burning = increment > 0 || Ship.isThrusting;
         if (Hold != null)
         {
             if (!partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(partner))

@@ -87,6 +87,7 @@ public class ObjectPlacementManager : MonoBehaviour
             _earthRadiusMeters
         );
         _fields.BindTutorialHooks();
+        _fields.PreviewConstellation = PreviewConstellation;
 
         if (_fields.PositionInput != null)
             _fields.PositionInput.onValueChanged.AddListener(OnPositionInputChanged);
@@ -199,6 +200,19 @@ public class ObjectPlacementManager : MonoBehaviour
     /// generates individual Keplerian states, and spawns each member as a
     /// normal satellite with constellation metadata attached.
     /// </summary>
+    private (string text, bool warning) PreviewConstellation()
+    {
+        if (!_satelliteSpawner || !_ctx.BodyService || !_ctx.BodyService.CentralBody) return default;
+        int limit = Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots);
+        if (!_spawnBuilder.TryBuildConstellationSpawn(limit, out var layout, out string issue)) return default;
+        if (!PlacementSafety.CheckLayout(layout.Members, _ctx.BodyService, out issue, out var meters))
+            return (issue, true);
+        var d = layout.Definition;
+        double perigee = (d.SemiMajorAxisMeters * (1 - d.Eccentricity) - _earthRadiusMeters) / 1000;
+        string separation = double.IsFinite(meters) ? $"    /    Closest pair now {meters / 1000:N3} km" : "";
+        return ($"Perigee {perigee:N1} km{separation}", false);
+    }
+
     public void PlaceConstellation()
     {
         if (!CanStartPlacement(out string error) ||
@@ -230,6 +244,11 @@ public class ObjectPlacementManager : MonoBehaviour
 
     private void SpawnConstellation(PlacementSpawnBuilder.ConstellationSpawnData constellation)
     {
+        if (!PlacementSafety.ClearAtEpoch(constellation.Members, _ctx.BodyService, out string error))
+        {
+            SetFeedback(error);
+            return;
+        }
         string constellationId = Guid.NewGuid().ToString("N");
         var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
 

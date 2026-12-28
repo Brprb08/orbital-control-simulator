@@ -27,6 +27,14 @@ public class CameraController : MonoBehaviour, ICameraTracker
     [Tooltip("Index used when cycling through satellites; clamped as needed.")]
     [SerializeField] private int _currentIndex;
 
+    private SimContext context;
+    private bool KeepGuidanceTarget()
+    {
+        if (_suppressUiSignals || context?.Uplinks.AwaitingGuidance(_state.CurrentBody) != true) return false;
+        context.Scenarios?.Notify("Rendezvous upload in progress. Wait for acknowledgment or withdraw it in Fleet Operations before switching spacecraft.");
+        return true;
+    }
+
     private readonly CameraTrackingState _state = new();
 
     private bool _suppressUiSignals;
@@ -86,6 +94,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     /// <param name="ctx">Simulation context providing services and camera components.</param>
     public void Initialize(SimContext ctx)
     {
+        context = ctx;
         _cameraMovement = ctx.CameraMovement ?? _cameraMovement;
         _freeCamera = ctx.FreeCamera ?? _freeCamera;
         _bodyService = ctx.BodyService ?? _bodyService;
@@ -129,6 +138,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     /// <summary>Switches to FreeCam mode (no tracked body or placeholder).</summary>
     public void BreakToFreeCam()
     {
+        if (KeepGuidanceTarget()) return;
         StopPlaceholderEarthView(restorePlaceholderPreview: false);
         _state.BreakToFree();
 
@@ -234,6 +244,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
             return;
         }
 
+        if (KeepGuidanceTarget()) return;
         _state.TrackBody(body);
         _state.EnterEarth(); // Returning from Earth view must follow the new selection.
         int index = _bodies.IndexOf(body);
@@ -426,6 +437,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     {
         StopPlaceholderEarthView(restorePlaceholderPreview: false);
 
+        if (!target.IsEarth && target.Body != _state.CurrentBody && KeepGuidanceTarget()) return;
         _state.Track(target);
 
         bool shouldRepoint = !_state.PreserveAngleNextTrack;

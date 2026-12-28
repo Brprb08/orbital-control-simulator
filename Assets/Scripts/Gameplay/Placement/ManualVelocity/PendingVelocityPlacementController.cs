@@ -638,7 +638,8 @@ public class PendingVelocityPlacementController : MonoBehaviour
             _currentVelocity,
             GetCentralBody(),
             GetKilometersPerUnit(),
-            _usingOrbitIntentControls ? _orbitIntent : null
+            _usingOrbitIntentControls ? _orbitIntent : null,
+            SatelliteSizing.ResolvePhysicalRadiusSimUnits(placeholderRadiusMeters)
         );
     }
 

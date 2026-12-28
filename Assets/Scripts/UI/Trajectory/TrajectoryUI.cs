@@ -69,11 +69,12 @@ public class TrajectoryUI
         // Open orbits use a negative apogee and zero placeholders for unavailable elements.
         bool escape = orbitalPeriod <= 0 && apogee < 0;
         if (escape && refs.apogeeText) refs.apogeeText.text = "Apogee:<pos=49%><color=#F1F8FF>Escape</color>";
-        else SetText(refs.apogeeText, "Apogee <size=75%>(eq. ref.)</size>", apogee);
-        SetText(refs.perigeeText, "Perigee <size=75%>(eq. ref.)</size>", perigee);
+        else SetText(refs.apogeeText, "Apogee <size=75%>(eq. ref.)</size>", apogee, signed: true);
+        SetText(refs.perigeeText, "Perigee <size=75%>(eq. ref.)</size>", perigee, signed: true);
         SetText(refs.eccentricityText, "Eccentricity", eccentricity, "", eccentricity < .01f ? "F5" : "F3");
         SetText(refs.inclinationText, "Inclination", inclination, "°", "F1");
-        SetText(refs.raanText, "RAAN", raan, "°", "F1");
+        if (!OrbitalCalculations.HasAscendingNode(inclination)) SetUnavailable(refs.raanText, "RAAN");
+        else SetText(refs.raanText, "RAAN", raan, "°", "F1");
         if (escape)
         {
             SetUnavailable(refs.semiMajorAxisText, "Semi-Major Axis");
@@ -85,7 +86,12 @@ public class TrajectoryUI
         }
         SetText(refs.semiMajorAxisText, "Semi-Major Axis", semiMajorAxis * SimulationUnits.KilometersPerUnit);
         SetText(refs.orbitalPeriodText, "Orbital Period", orbitalPeriod, "s");
-        SetText(refs.meanAnomalyText, "Mean Anomaly", meanAnomaly, "rad", "F2");
+        if (eccentricity < OrbitalCalculations.SmallEccentricity)
+        {
+            SetUnavailable(refs.meanAnomalyText, "Mean Anomaly");
+            showApsisTimes = false;
+        }
+        else SetText(refs.meanAnomalyText, "Mean Anomaly", meanAnomaly, "rad", "F2");
 
         if (!showApsisTimes)
         {
@@ -126,9 +132,9 @@ public class TrajectoryUI
         if (field) field.text = $"{label}:<pos=49%><color=#F1F8FF>N/A</color>";
     }
 
-    private static void SetText(TextMeshProUGUI textElement, string label, float value, string unit = "km", string format = "F0")
+    private static void SetText(TextMeshProUGUI textElement, string label, float value, string unit = "km", string format = "F0", bool signed = false)
     {
         if (textElement != null)
-            textElement.text = value >= 0 ? $"{label}:<pos=49%><color=#F1F8FF>{value.ToString(format)} {unit}</color>" : string.Empty;
+            textElement.text = float.IsFinite(value) && (signed || value >= 0) ? $"{label}:<pos=49%><color=#F1F8FF>{value.ToString(format)} {unit}</color>" : string.Empty;
     }
 }

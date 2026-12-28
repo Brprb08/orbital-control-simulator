@@ -36,11 +36,17 @@ public partial class NBody
     {
         if (node.batch!=null) _ctx?.Uplinks.Journal.Finish(node,ScenarioId,_ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
     }
-    internal void RecordImpulse()
-    {
-        LastImpulseTime=Time.unscaledTime;
+    private bool deliveredThisIgnition;
+    internal event Action<bool, double, Unity.Mathematics.double3, Unity.Mathematics.double3> ImpulseDelivered;
 
+    internal void RecordImpulse(double metersPerSecond, Unity.Mathematics.double3 startPosition,
+        Unity.Mathematics.double3 startVelocity)
+    {
+        LastImpulseTime = Time.unscaledTime;
+        ImpulseDelivered?.Invoke(!deliveredThisIgnition, metersPerSecond, startPosition, startVelocity);
+        deliveredThisIgnition = true;
     }
+
     internal void LogCommand(string message,double? epoch=null)
     {
         while (CommandHistory.Count >= 32) CommandHistory.Dequeue();
@@ -92,10 +98,6 @@ public partial class ManeuverNodeManager
     internal int CountFor(NBody body) => body.Onboard.Count;
     internal IEnumerable<ManeuverNode> OrdersFor(NBody body) => body.Onboard;
 
-    internal bool CanAppend(NBody b) => b && !b.isThrusting && !b.MissionEngineLocked &&
-        !RendezvousUses(b) &&
-        !(EditingNode?.targetBody==b && !EditingNode.isFinalized) && CountFor(b)<MaxManualNodes;
-
     internal void AppendFleetNode(ManeuverNode node)
     {
         var b=node.targetBody;
@@ -117,7 +119,12 @@ public partial class ManeuverNodeManager
     internal void CancelFor(NBody b)
     {
         if (planBody==b || draftNode?.targetBody==b || RendezvousUses(b)) ClearNode();
-        else b.ClearOnboard();
+        else
+        {
+            // An asynchronous first-node snapshot can still be in flight before a draft exists.
+            if (trajectoryRenderer && trajectoryRenderer.trackedBody == b) nodeSnapshotGeneration++;
+            b.ClearOnboard();
+        }
     }
 
     // Tracking only changes presentation. Completion belongs to the physics clock.

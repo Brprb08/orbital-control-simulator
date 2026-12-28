@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 public sealed class ConstellationRegistry : MonoBehaviour
@@ -16,6 +17,7 @@ public sealed class ConstellationRegistry : MonoBehaviour
     public event Action Changed;
 
     public IReadOnlyList<ConstellationRecord> Constellations => constellations;
+    internal int MemberCount => planeByBody.Count;
 
     public void Initialize(SimContext ctx)
     {
@@ -44,6 +46,13 @@ public sealed class ConstellationRegistry : MonoBehaviour
 
         planeByBody.Remove(body);
         plane.RemoveMember(body);
+        // Preserve empty plane slots while the design still has live members.
+        if (plane.Members.Count == 0 && constellationById.TryGetValue(plane.ConstellationId, out var group) &&
+            group.Planes.All(p => p.Members.Count == 0))
+        {
+            constellationById.Remove(group.Id);
+            constellations.Remove(group);
+        }
         if (body && body.TryGetComponent<ConstellationMember>(out var member)) member.Spacing = default;
         Changed?.Invoke();
     }

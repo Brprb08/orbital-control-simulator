@@ -57,9 +57,6 @@ public class FlightUIController
 
     public void SetAttitudeButton(UnityEngine.UI.Button button) => attitudeButton = button;
 
-    public void ToggleBurnMode() => SelectPanel(thrustUiMode == ThrustUiMode.FreeThrust
-        ? ThrustUiMode.ManeuverNodes : ThrustUiMode.FreeThrust);
-
     public void SelectPanel(ThrustUiMode mode)
     {
         if (mode == ThrustUiMode.FreeThrust && ShouldLockBurnMode()) return;

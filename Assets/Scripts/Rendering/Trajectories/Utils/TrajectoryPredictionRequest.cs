@@ -47,19 +47,6 @@ public readonly struct TrajectoryPredictionRequest
         );
     }
 
-    public TrajectoryPredictionRequest WithBackend(TrajectoryPredictionBackend backend)
-    {
-        return new TrajectoryPredictionRequest(
-            Steps,
-            DeltaTime,
-            Epoch,
-            RefreshInterval,
-            RequiresContinuousRefresh,
-            backend,
-            MaxOutputPoints
-        );
-    }
-
 }
 
 public static class TrajectoryPredictionPlanner

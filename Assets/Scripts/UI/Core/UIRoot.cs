@@ -472,13 +472,11 @@ public partial class UIRoot : MonoBehaviour
 
     private void OnPlacementModePressed()
     {
-        placementUI?.CyclePlacementMode();
-
-        if (cameraTracker != null && cameraTracker.Mode == CameraMode.Free)
-            objectPlacementManager?.ClearAllFields();
-
-        RefreshAll();
-
+        placementUI?.ToggleModeMenu(() =>
+        {
+            objectPlacementManager?.SetFeedback(string.Empty);
+            RefreshAll();
+        });
         EventSystem.current?.SetSelectedGameObject(null);
     }
 

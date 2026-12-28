@@ -6,6 +6,58 @@ using UnityEngine;
 
 public class ScenarioStoreTests
 {
+    [TestCase("10000001", "360", "0", "0", "51", "RAAN start")]
+    [TestCase("0", "-10000001", "0", "0", "51", "RAAN spread")]
+    [TestCase("0", "360", "10000001", "0", "51", "argument of perigee")]
+    [TestCase("0", "360", "0", "-10000001", "51", "true anomaly")]
+    [TestCase("0", "360", "0", "0", "181", "inclination")]
+    [TestCase("10000000", "360", "-10000000", "720", "51", null)]
+    public void ConstellationInputRespectsSavedLayoutBounds(string start, string spread, string perigee,
+        string anomaly, string inclination, string invalidField)
+    {
+        var root = new GameObject("Placement");
+        root.SetActive(false);
+        try
+        {
+            TMPro.TMP_InputField Input(string text)
+            {
+                var go = new GameObject("Field", typeof(RectTransform));
+                go.transform.SetParent(root.transform, false);
+                var input = go.AddComponent<TMPro.TMP_InputField>();
+                input.text = text;
+                return input;
+            }
+            var fields = new UIReferences.Placement {
+                constellationNamePrefixInputField = Input("Atlas"), constellationMassInputField = Input("900"),
+                constellationFuelMassInputField = Input("100"), constellationSemiMajorAxisInputField = Input("7000000"),
+                constellationEccInputField = Input("0"), constellationIncDegInputField = Input(inclination),
+                constellationArgPDegInputField = Input(perigee), constellationRAANStartDegInputField = Input(start),
+                constellationRAANSpreadDegInputField = Input(spread), constellationPlanesInputField = Input("2"),
+                constellationSatellitesPerPlaneInputField = Input("4"), constellationWalkerPhaseInputField = Input("1"),
+                constellationTrueAnomalyOffsetDegInputField = Input(anomaly)
+            };
+            var builder = new PlacementSpawnBuilder(new PlacementFieldsUI(fields, null, null, null), null,
+                root.AddComponent<SatelliteSpawner>(), SimulationUnits.MetersPerUnit,
+                PhysicsConstants.EarthMuMeters, PhysicsConstants.EarthRadiusMeters);
+            bool accepted = builder.TryBuildConstellationSpawn(50, out var spawn, out var error);
+            if (invalidField != null)
+            {
+                Assert.False(accepted, invalidField);
+                StringAssert.Contains(invalidField, error);
+                Assert.IsNull(spawn.Members);
+                return;
+            }
+            Assert.True(accepted, error);
+            var data = Fixture();
+            data.constellations[0] = ScenarioData.Layout.FromDefinition("atlas", spawn.Definition);
+            ScenarioStore.Write(data, path);
+            var saved = ScenarioStore.Read(path);
+            Assert.IsEmpty(saved.Issues);
+            Assert.AreEqual(360, saved.Data.constellations[0].spreadDeg);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(root); }
+    }
+
     [TestCase("LEO <1>", false)]
     [TestCase("LEO\t1", false)]
     [TestCase("LEO 1", true)]
@@ -113,6 +165,65 @@ public class ScenarioStoreTests
     }
 
     [Test]
+    public void DuplicateCannotDisplaceLastOrderFromFullOutbox()
+    {
+        var data = Fixture();
+        var body = data.satellites[0].id;
+        var orders = Enumerable.Range(0, GroundUplinks.MaxPending).Select(i => new ScenarioData.Upload {
+            id = Guid.NewGuid().ToString("N"), batch = Guid.NewGuid().ToString("N"), body = body,
+            kind = (int)FleetCommand.Kind.Point, created = data.simulationSeconds, deadline = GroundUplinks.Never
+        }).ToList();
+        var replay = orders[0].Snapshot();
+        replay.id = Guid.NewGuid().ToString("N");
+        var secondRecipient = orders[0].Snapshot();
+        secondRecipient.id = Guid.NewGuid().ToString("N");
+        secondRecipient.body = data.satellites[1].id;
+        orders.Add(secondRecipient);
+        data.communications.outbox = orders.Take(1).Append(replay).Concat(orders.Skip(1)).ToArray();
+        Assert.AreEqual(1, data.Validate().Count);
+        CollectionAssert.AreEqual(orders, data.communications.outbox);
+        Assert.IsEmpty(data.Validate());
+    }
+
+    [Test]
+    public void FullFleetJsonExportKeepsEveryOrderWhenIndentationExceedsFileLimit()
+    {
+        var data = Fixture();
+        var sample = data.satellites.First();
+        data.selectedId = null;
+        string Id() => Guid.NewGuid().ToString("N");
+        const string history = "T+1234567.8s   Uplink 854a94 Station keeping / failed / Propulsion settings or available burn slots changed.";
+        data.satellites = Enumerable.Range(0, SimulationLimits.MaxSatellites).Select(i => new ScenarioData.Craft {
+            id = Id(), name = "Sample satellite in a long-running constellation with ground station telemetry, original catalog number #" + i,
+            positionM = sample.positionM, velocityMps = sample.velocityMps, rotation = sample.rotation, direction = sample.direction,
+            dryKg = 900, fuelKg = 100, radiusM = 10, ispS = 350, thrustN = 1000, throttle = 1,
+            history = Enumerable.Repeat(history, 32).ToArray()
+        }).ToArray();
+        var radio = data.communications;
+        double now = data.simulationSeconds;
+        const int pending = GroundUplinks.MaxPending;
+        radio.operations = Enumerable.Range(0, pending + 2).Select(j => new FleetOperation {
+            id = Id(), title = "Prograde", created = now, ground = true,
+            results = data.satellites.Select(s => new FleetOperation.Result {
+                body = s.id, name = s.name, first = 1, state = j < pending ? FleetState.Waiting : FleetState.Verified
+            }).ToArray()
+        }).ToArray();
+        ScenarioPlan.Command Burn(int n) => new() {
+            start = now + 60 * (n + 1), duration = 1, marker = new float[] { 700, 2, 3 }, deltaVMps = 1
+        };
+        radio.outbox = radio.operations.Take(pending).SelectMany((op, k) => data.satellites.Select(s => new ScenarioData.Upload {
+            id = Id(), batch = op.id, body = s.id, created = now, deadline = Burn(k).start, scale = 1, isp = 350, thrust = 1000,
+            burns = new[] { Burn(k) }, prior = k == 0 ? null : Enumerable.Range(0, k).Select(Burn).ToArray()
+        })).ToArray();
+        string export = ScenarioStore.Named(store.Exchange, "Fleet", ".json");
+        ScenarioStore.Write(data, export, plain: true);
+        var result = ScenarioStore.Read(export, plain: true);
+        Assert.IsEmpty(result.Issues);
+        CollectionAssert.AreEqual(radio.outbox.Select(p => p.id), result.Data.communications.outbox.Select(p => p.id));
+        Assert.AreEqual(data.satellites.Length * 32, result.Data.satellites.Sum(b => b.history.Length));
+    }
+
+    [Test]
     public void RelativeUploadSurvivesItsPreviewTimeOnDisk()
     {
         var data=Fixture();
@@ -206,6 +317,42 @@ public class ScenarioStoreTests
         data.communications.outbox=new[]{packet,packet};
         Assert.IsNotEmpty(data.Validate());
         Assert.AreEqual(1,data.communications.outbox.Length);
+    }
+
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void RestoreRejectsRepeatedOrCompletedLegsOnlyOnAffectedCraft(bool tracked, bool completed)
+    {
+        var data = Fixture();
+        var body = data.satellites[0];
+        var other = data.satellites[1];
+        string batch = Guid.NewGuid().ToString("N");
+        ScenarioPlan.Command Burn(int offset) => new() {
+            batch = batch, start = data.simulationSeconds + offset, duration = 2, marker = new float[3]
+        };
+        var burns = completed ? new[] { Burn(60) } : new[] { Burn(60), Burn(120) };
+        if (tracked) data.plan = new ScenarioPlan { body = body.id, burns = burns };
+        else body.orders = burns;
+        other.orders = new[] { Burn(60), Burn(120) };
+        other.orders[0].moreInBatch = true;
+        other.orders[1].leg = 1;
+        data.communications.operations = new[] { new FleetOperation {
+            id = batch, title = "Transfer", results = new[] {
+                new FleetOperation.Result { body = body.id, name = body.name, completed = completed ? 1 : 0,
+                    state = completed ? FleetState.Verified : FleetState.Onboard },
+                new FleetOperation.Result { body = other.id, name = other.name, state = FleetState.Onboard }
+            }
+        } };
+        Assert.IsNotEmpty(data.Validate());
+        Assert.IsNull(data.plan);
+        Assert.IsNull(body.orders);
+        Assert.AreEqual(2, other.orders.Length);
+        var rows = data.communications.operations.Single().results;
+        Assert.AreEqual(completed ? FleetState.Verified : FleetState.Unverified, rows[0].state);
+        Assert.AreEqual(FleetState.Onboard, rows[1].state);
+        Assert.IsEmpty(data.Validate());
     }
 
     [Test]

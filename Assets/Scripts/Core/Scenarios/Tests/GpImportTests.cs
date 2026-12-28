@@ -3,6 +3,50 @@ using NUnit.Framework;
 
 public class GpImportTests
 {
+    [TestCase("[78?.2]8.]}")]
+    [TestCase("[4*e3\n3 ]82")]
+    [TestCase("[1]1]")]
+    [TestCase("[]{}")]
+    public void MalformedPasteReturnsAUserFacingFormatError(string text)
+    {
+        Assert.Throws<FormatException>(() => GpImporter.Parse(text));
+    }
+
+    [Test]
+    public void JsonRejectsMalformedLaterRecordsAndNonScalarFields()
+    {
+        Assert.Throws<FormatException>(() => GpImporter.Parse("[" + Json + ",{}]"));
+        Assert.Throws<FormatException>(() => GpImporter.Parse(Json + Json));
+        Assert.Throws<FormatException>(() => GpImporter.Parse(Json.Replace("\"ISS (ZARYA)\"", "[]")));
+        Assert.Throws<FormatException>(() => GpImporter.Parse(Json.Replace("\"ISS (ZARYA)\"", "{}")));
+        Assert.AreEqual("25544", GpImporter.Parse("  [" + Json + "]  ")[0].Catalog);
+    }
+
+    [Test]
+    public void LargeMalformedPastesAreRejectedAndCustomHeadersStillWork()
+    {
+        string commas = new string(',', 250000);
+        Assert.False(ParsingUtils.TryParseVector3(commas, out _));
+        Assert.Throws<FormatException>(() => GpImporter.Parse(commas));
+        Assert.Throws<FormatException>(() => GpImporter.Parse(string.Concat(
+            System.Linq.Enumerable.Repeat("1\n", SimulationLimits.MaxSatellites * 3 + 1))));
+        var record = GpImporter.Parse(Header + ",EXTRA\r\n" + Iss + ",\"quoted, field\"")[0];
+        Assert.AreEqual("25544", record.Catalog);
+        Assert.True(ParsingUtils.TryParseVector3(" 1.5e2 , -2 , 0 ", out var v));
+        Assert.AreEqual(150, v.x);
+        Assert.AreEqual(-2, v.y);
+        Assert.AreEqual(0, v.z);
+    }
+
+    [Test]
+    public void NamesPreserveValidPairsAndRejectBrokenUnicode()
+    {
+        Assert.True(SimulationLimits.ValidText("Flight \U0001F6F0", 128));
+        Assert.False(SimulationLimits.ValidText("Flight \uD800", 128));
+        Assert.False(SimulationLimits.ValidText("\uDC00A", 128));
+        Assert.False(SimulationLimits.ValidText("A\uD800B", 128));
+    }
+
     [Test]
     public void CircularPolarOrbitKeepsCenterBasedElementsWhileSurfaceHeightChanges()
     {

@@ -282,7 +282,8 @@ internal sealed partial class GroundTrackMap
         }
         else if (GroupOf(edit.Target) != null)
             warning.text = "Only this satellite moves. Other members stay in place.";
-        if (changed && edit.ClearsPlan) warning.text += "\nApplying cancels the affected flight plan.";
+        if (changed && edit.ClearsPlan)
+            warning.text += (warning.text.Length > 0 ? "\n" : "") + "Clears nodes, burns, uploads and station keeping.";
         message.text = !changed ? "Change a value to preview the new orbit." :
             IsOpen ? "Preview uses your current communications settings." : "Gold shows the proposed orbit.";
         if (IsOpen) UpdateMapPreview();

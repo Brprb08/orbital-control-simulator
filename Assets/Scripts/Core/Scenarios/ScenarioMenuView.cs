@@ -135,21 +135,36 @@ public sealed partial class ScenarioMenu
         Page("Orbital Control Simulator","Choose a starting point",status ?? "Manual scenarios are shared with the Editor. Autosaves are separate.",
             startupScreen ? null : (Action)Home);
         if (!startupScreen) Option("Return to sandbox",Close);
-        Option("Continue latest save",()=>
+        string latest=null;
+        try { latest=store.Latest(); }
+        catch (Exception ex) { details.text="Cannot list saved scenarios. "+ex.Message; }
+        if (latest!=null)
         {
-            try
+            string name=Path.GetFileNameWithoutExtension(latest);
+            if (name.Length>36) name=name.Substring(0,35)+"…";
+            Option("Continue latest save    /    "+name,()=>Guard("Load latest",()=>Read(latest)))
+                .GetComponentInChildren<TMP_Text>().richText=false;
+        }
+
+        void FirstFlight(bool tutorial)
+        {
+            ctx.Sky.Set(DateTime.UtcNow,true,true);
+            startupScreen=false;
+            Close();
+            ctx.CameraMovement.FitSelectedOrbit();
+            if (tutorial)
             {
-                string latest=store.Latest();
-                if (latest==null) { details.text="No saved scenarios yet."; return; }
-                Guard("Load latest",()=>Read(latest));
+                ctx.TutorialController.OpenTutorial();
+                ctx.UIRoot.TutorialUI.Apply();
             }
-            catch (Exception ex) { Failure(ex); }
-        });
+        }
         Option("Default simulation",()=>
         {
             if (!startupScreen) Guard("Reset simulation",()=>Switch(null,null,false));
-            else { ctx.Sky.Set(DateTime.UtcNow, true, true); startupScreen=false; Close(); }
+            else FirstFlight(false);
         });
+        if (startupScreen && ctx.TutorialController)
+            Option("Start with tutorial",()=>FirstFlight(true));
         Option("Load scenario",()=>Library());
         Pair("Save settings",Settings,"Import JSON",()=>Library(2));
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);

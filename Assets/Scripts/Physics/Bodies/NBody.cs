@@ -44,9 +44,7 @@ public partial class NBody : MonoBehaviour
     [Header("References - Scripts")]
     private TrajectoryComputeController _tcc;
     private BodyRuntimeCoordinator _bodyRuntimeCoordinator;
-    private LineVisibilityController _lineVisibilityController;
     private BodyService _bodyService;
-    private AttitudeController _attitudeController;
 
     [Header("References - Relevant Bodies")]
     private List<NBody> _relevantBodies;
@@ -102,6 +100,7 @@ public partial class NBody : MonoBehaviour
         {
             if (firing == value) return;
             firing = value;
+            if (value) deliveredThisIgnition = false;
             ThrustChanged?.Invoke(this);
         }
     }
@@ -242,7 +241,6 @@ public partial class NBody : MonoBehaviour
         _ctx = ctx;
 
         _bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
-        _lineVisibilityController = ctx.LineVisibilityController;
         _tcc = ctx.TrajectoryComputeController;
         _bodyService = ctx.BodyService;
 
@@ -283,8 +281,6 @@ public partial class NBody : MonoBehaviour
             Vector3.zero
         );
 
-        _attitudeController = GetComponent<AttitudeController>();
-
         // Build the list of attractors used by GPU prediction.
         _relevantBodies = _bodyService != null ? _bodyService.PredictionSourcesFor(this) : new List<NBody>();
     }
@@ -301,16 +297,18 @@ public partial class NBody : MonoBehaviour
 
     public void SyncAfterBatch(double3 previousPosition) => SyncAfterBatch(previousPosition, clearForce: true);
 
-    internal void SyncAfterBatch(double3 previousPosition, bool clearForce)
+    internal void SyncAfterBatch(double3 previousPosition, bool clearForce, bool firstBatch = true)
     {
-        _previousPhysicsPosition = previousPosition;
+        // Intermediate radio slices publish the physical state immediately. Only
+        // the final slice moves the render transform and clears manual force.
+        velocity = state.velocity.ToVector3();
+        if (firstBatch) _previousPhysicsPosition = previousPosition;
+        if (!clearForce) return;
         _currentPhysicsPosition = state.position;
         _hasPhysicsInterpolationState = true;
 
         transform.position = state.position.ToVector3();
-        velocity = state.velocity.ToVector3();
-
-        if (clearForce) state.force = Vector3.zero;
+        state.force = Vector3.zero;
     }
 
     private void LateUpdate()
@@ -373,23 +371,7 @@ public partial class NBody : MonoBehaviour
         return position.ToVector3();
     }
 
-    internal void StopThrust()
-    {
-        isThrusting = false;
-        if (_attitudeController == null) TryGetComponent(out _attitudeController);
-        if (_attitudeController != null) _attitudeController.lockNormalParity = false;
-    }
-
-    /// <summary>
-    /// Clean up line-visibility registration for this body.
-    /// </summary>
-    private void OnDestroy()
-    {
-        if (_lineVisibilityController != null)
-        {
-            _lineVisibilityController.DeregisterNBody(this);
-        }
-    }
+    internal void StopThrust() => isThrusting = false;
 
     /// <summary>
     /// Asynchronously samples a forward trajectory (GPU) from a given state with external bodies.

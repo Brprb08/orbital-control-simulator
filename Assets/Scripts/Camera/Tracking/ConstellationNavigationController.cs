@@ -44,9 +44,7 @@ public sealed class ConstellationNavigationController
             int rank;
             if (registry.TryGetPlaneForBody(candidate, out var constellation, out var plane))
             {
-                if (constellation != originalConstellation)
-                    continue;
-                rank = plane == originalPlane ? 0 : 1;
+                rank = plane == originalPlane ? 0 : constellation == originalConstellation ? 1 : 3;
             }
             else
             {

@@ -23,12 +23,4 @@ static class FrameUtils
     internal static Unity.Mathematics.double3 EciToSimulation(Vector3d value, double metersPerUnit) =>
         new Unity.Mathematics.double3(value.x, value.z, value.y) * (1.0 / Math.Max(1e-9, metersPerUnit));
 
-    /// <summary>
-    /// Converts an ECI velocity vector (in meters per second) to Unity world space coordinates.
-    /// </summary>
-    /// <param name="vEci_mps">Velocity in ECI frame, in meters per second.</param>
-    /// <param name="metersPerUnit">Conversion factor between meters and Unity units.</param>
-    /// <returns>Converted velocity vector in Unity space.</returns>
-    public static Vector3 VelEciToUnity(Vector3d vEci_mps, double metersPerUnit)
-        => EciToUnity(vEci_mps, metersPerUnit);
 }

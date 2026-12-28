@@ -39,30 +39,22 @@ internal readonly struct ScheduledBurn
             simTime >= node.burnTime - AttitudeLeadTime &&
             simTime < ManeuverBurnMath.GetBurnEndTime(node);
 
-        if (inBurnPhase)
+        if (!inBurnPhase) return;
+        if (node.usesVectorDirection)
         {
-            if (node.usesVectorDirection)
+            Vector3 direction = node.vectorDirectionWorld;
+            if (float.IsFinite(direction.x) && float.IsFinite(direction.y) &&
+                float.IsFinite(direction.z) && direction.sqrMagnitude > 1e-8f)
             {
-                Vector3 direction = node.vectorDirectionWorld;
-                if (float.IsFinite(direction.x) && float.IsFinite(direction.y) &&
-                    float.IsFinite(direction.z) && direction.sqrMagnitude > 1e-8f)
-                {
-                    attitude.SetInertialDirection(direction);
-                    if (attitude.mode != AttitudeController.PointingMode.Inertial)
-                        attitude.SetMode(AttitudeController.PointingMode.Inertial);
-                }
-                attitude.lockNormalParity = false;
-                return;
+                attitude.SetInertialDirection(direction);
+                if (attitude.mode != AttitudeController.PointingMode.Inertial)
+                    attitude.SetMode(AttitudeController.PointingMode.Inertial);
             }
-            AttitudeController.PointingMode desiredMode = MapBurnTypeToAttitude(node.burnType);
-            if (attitude.mode != desiredMode)
-                attitude.SetMode(desiredMode);
-
-            attitude.lockNormalParity = true;
             return;
         }
-
-        attitude.lockNormalParity = false;
+        AttitudeController.PointingMode desiredMode = MapBurnTypeToAttitude(node.burnType);
+        if (attitude.mode != desiredMode)
+            attitude.SetMode(desiredMode);
     }
 
     private static AttitudeController.PointingMode MapBurnTypeToAttitude(BurnType burnType)

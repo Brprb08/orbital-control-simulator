@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.IO;
+using System.Runtime.Serialization;
 
 internal sealed partial class FormationCorrections
 {
@@ -23,12 +25,37 @@ internal sealed partial class FormationCorrections
                 b.SpecificImpulseSeconds, b.ThrustScale, b.UnlimitedPropellant, b.isThrusting,
                 member?.slotIndex, member?.planeIndex, member?.MaintenanceExcluded,
                 clock.IsPendingRemoval(b), clock.IsImpactHeld(b), manager.NextFor(b),
-                manager.CountFor(b), network.First(b), b.J2Scale);
+                manager.CountFor(b), b.J2Scale, b.EffectiveDrag, b.DragAreaSquareUnits,
+                b.ScenarioId, member?.hasDepartedIdealSlot, b.state.force);
         });
+        // A node or packet can change in place while the planning clock is held.
+        var orders = bodies.SelectMany(b => manager.OrdersFor(b).Select(n =>
+            (b, n, n.targetBody, n.burnTime, n.duration, n.burnType, n.usesVectorDirection,
+             n.vectorDirectionWorld, n.isFinalized, n.earlyCutoff, n.deliveredMps, n.batch, n.leg,
+             n.moreInBatch, n.predictedBurnEndTime, n.predictedPostBurnPosition, n.predictedPostBurnVelocity,
+             n.predictedPostBurnMassKg, n.predictedPostBurnFuelKg)));
         var states = live.ToArray();
+        var approvedOrders = orders.ToArray();
+        var stations = network.StationRevision;
+        var recipients = network.Pending.Select(t => t.Body).ToArray();
+        var packets = Outbox();
+
+        // Reuse the save contract to include nested burn, prior and guidance payloads.
+        // This runs only at preview and approval boundaries, never during propagation.
+        byte[] Outbox()
+        {
+            if (network.Pending.Count == 0) return Array.Empty<byte>();
+            using var stream = new MemoryStream();
+            var codec = new DataContractSerializer(typeof(ScenarioData.Upload[]));
+            codec.WriteObject(stream, network.Pending.Select(t => t.Data).ToArray());
+            return stream.ToArray();
+        }
+
         return () => Epoch == clock.SimulationTimeSeconds && ground == ctx.GroundControl &&
             layout.Equals(group.Definition) && bodies.SequenceEqual(ctx.BodyService.Bodies) &&
-            bodies.All(b => b) && states.SequenceEqual(live);
+            bodies.All(b => b) && states.SequenceEqual(live) && approvedOrders.SequenceEqual(orders) &&
+            stations == network.StationRevision && recipients.SequenceEqual(network.Pending.Select(t => t.Body)) &&
+            packets.SequenceEqual(Outbox());
     }
 
     internal Result[] Recipients(Comparison comparison = null) =>

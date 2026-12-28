@@ -84,23 +84,10 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     /// </summary>
     public void Initialize(SimContext ctx)
     {
-        UnsubscribeBodyEvents();
         this.ctx = ctx;
         bodyService = ctx.BodyService;
         constellationNavigation = new ConstellationNavigationController(ctx);
-        if (bodyService != null)
-            bodyService.BodyRemoved += HandleBodyRemoved;
     }
-
-    private void HandleBodyRemoved(NBody body) => ctx?.BodyDropdownManager?.UpdateDropdownSelection();
-
-    private void UnsubscribeBodyEvents()
-    {
-        if (bodyService != null)
-            bodyService.BodyRemoved -= HandleBodyRemoved;
-    }
-
-    private void OnDestroy() => UnsubscribeBodyEvents();
 
     // Cleanup also runs while simulation time is paused or no satellites remain active.
     private void Update()
@@ -126,8 +113,12 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     public void AdvanceSimulation(float deltaTime)
     {
-        simulationStep++;
-        accumulatedSimulationTime += Mathf.Max(0f, deltaTime);
+        if (!float.IsFinite(deltaTime) || deltaTime < 0f) return;
+        // The legacy save counter has a narrower range than the flight clock.
+        if (simulationStep < int.MaxValue) simulationStep++;
+        accumulatedSimulationTime += deltaTime;
+        // Sandbox suspends transmission, but deadlines still advance with the flight clock.
+        if (ctx?.GroundControl == false && !ctx.IsMission) ctx.Uplinks.Expire();
         SimulationAdvanced?.Invoke();
     }
 
@@ -223,6 +214,11 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (earth == null || earth == body)
             return;
 
+        CheckSatellitePosition(body, earth);
+    }
+
+    internal void CheckSatellitePosition(NBody body, NBody earth)
+    {
         double3 offset = body.state.position - earth.state.position;
         double distanceSq = math.lengthsq(offset);
         if (Wgs84.Inside(offset, earth.radius, Math.Max(0, body.radius)))
@@ -244,7 +240,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
     public void QueueRemoval(NBody body)
     {
-        if (body == null)
+        if (body == null || body.isCentralBody)
             return;
 
         if (_pendingRemovalSet.Add(body))
@@ -288,16 +284,9 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             impactRemovalTimes.Remove(remove);
             removedAny = true;
 
-            Debug.Log($"[GRAVITY]: Removed {remove.name} due to collision.");
             // Edit Mode has no end-of-frame destruction queue.
             if (Application.isPlaying) Destroy(remove.gameObject);
-            else
-            {
-                // Edit Mode can skip OnDestroy. Retargeting the next body raises camera events.
-                if (remove.TryGetComponent<AttitudeController>(out var attitude))
-                    attitude.UnbindTrackingEvents();
-                DestroyImmediate(remove.gameObject);
-            }
+            else DestroyImmediate(remove.gameObject);
         }
 
         if (removedAny) ctx.BodyDropdownManager?.UpdateDropdownSelection();
@@ -307,10 +296,27 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     {
         var target = ctx.CameraTracker?.CurrentBody;
         if (!CanRemove(target)) return;
-        confirmDialog.Show($"Remove {target.name}?", () =>
+        var registry = ctx.ConstellationRegistry;
+        if (!registry || !registry.TryGetPlaneForBody(target, out var group, out var plane))
         {
-            // Impact cleanup can retarget the camera while the dialog is open.
-            if (CanRemove(target)) ActuallyRemoveSatellite(target);
+            confirmDialog.Show($"Remove {target.name}?", () =>
+            {
+                if (CanRemove(target)) RemoveConfirmed(new[] { target });
+            });
+            return;
+        }
+
+        var planeMembers = plane.Members.ToArray();
+        var allMembers = group.Planes.SelectMany(p => p.Members).ToArray();
+        confirmDialog.ShowRemoval(target.name, plane.DisplayName, planeMembers.Length, group.Name, allMembers.Length, scope =>
+        {
+            // A collision or a layout change can invalidate the displayed count while the panel is open.
+            if (!CanRemove(target) || !registry.TryGetPlaneForBody(target, out var current, out var currentPlane) ||
+                current != group || currentPlane != plane) return;
+            if (scope == RemovalScope.Satellite) RemoveConfirmed(new[] { target });
+            else if (scope == RemovalScope.Plane && plane.Members.SequenceEqual(planeMembers)) RemoveConfirmed(planeMembers);
+            else if (scope == RemovalScope.Constellation && group.Planes.SelectMany(p => p.Members).SequenceEqual(allMembers))
+                RemoveConfirmed(allMembers);
         });
     }
 
@@ -319,17 +325,14 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         target == ctx.CameraTracker?.CurrentBody && !IsPendingRemoval(target) &&
         bodyService.Bodies.Contains(target);
 
-    private void ActuallyRemoveSatellite(NBody currentBody)
+    private void RemoveConfirmed(NBody[] members)
     {
-        currentBody.StopThrust();
-        ClearNodeStateForBody(currentBody);
-
-        RetargetBeforeRemoval(currentBody);
-
-        bodyService.Deregister(currentBody);
-        Destroy(currentBody.gameObject);
-
-        ctx.BodyDropdownManager.UpdateDropdownSelection();
+        if (members.Any(b => !b || IsPendingRemoval(b))) return;
+        // Mark the entire selection before retargeting so the camera only moves once.
+        foreach (var body in members) QueueRemoval(body);
+        bodyService.BeginBulkRegistration();
+        try { FlushPendingRemovals(); }
+        finally { bodyService.EndBulkRegistration(); }
     }
 
     private void RetargetBeforeRemoval(NBody removed)

@@ -202,6 +202,35 @@ public class CameraMovement : MonoBehaviour
     // Leave space for the mission strip and orbital readouts above and below Earth.
     public float OrbitViewDistance(float radius) => FitDistance(radius, 2.4f);
 
+    internal void FitSelectedOrbit()
+    {
+        var body = simulation.CameraTracker.CurrentBody;
+        var earth = simulation.BodyService.CentralBody;
+        if (!body || !earth || body == earth || !mainCamera || !cameraPivotTransform) return;
+        var r = (body.state.position - earth.state.position).ToVector3();
+        var v = body.state.velocity - earth.state.velocity;
+        var normal = Vector3.Cross(r, v.ToVector3()).normalized;
+        if (normal == Vector3.zero) return;
+
+        var orbit = OrbitalCalculations.CalculateOrbitalParameters(earth.TotalMassKilograms,
+            earth.state.position, body.state.position, v);
+        float radius = Mathf.Max(earth.radius, r.magnitude, orbit.apogeeRadius);
+        if (!float.IsFinite(radius)) return;
+        // Favor the sunlit face without looking edge-on along the orbital plane.
+        var sun = simulation.Sky?.Sun;
+        Vector3 sunlight = sun ? -sun.transform.forward : Vector3.up;
+        if (Vector3.Dot(normal, sunlight) < 0) normal = -normal;
+        var eye = (normal + .52f * sunlight).normalized;
+        float fit = Mathf.Min(maxCameraDistance, FitDistance(radius, 1.16f));
+        simulation.CameraController.TrackEarth(earth, fit);
+        if (!inEarthFocus) return;
+        distance = fit;
+        pitch = Mathf.Clamp(Mathf.Asin(eye.y) * Mathf.Rad2Deg, -80, 80);
+        yaw = Mathf.Atan2(-eye.x, -eye.z) * Mathf.Rad2Deg;
+        cameraPivotTransform.rotation = Quaternion.Euler(pitch, yaw, 0);
+        mainCamera.transform.localPosition = new Vector3(0, CalculateEffectiveHeight(height, distance, closeZoomHeightRatio), -distance);
+    }
+
     public void FaceOrbitPlane(Vector3 normal)
     {
         if (normal == Vector3.zero) return;

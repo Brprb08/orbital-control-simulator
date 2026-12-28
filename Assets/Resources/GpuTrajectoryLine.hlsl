@@ -32,7 +32,7 @@ Varyings vert(uint vertexID : SV_VertexID)
 {
     Varyings output;
     int pointIndex = (int)(vertexID >> 1);
-    int i = pointIndex / _Subdivisions;
+    int i = (int)((uint)pointIndex / (uint)_Subdivisions);
     int slot = pointIndex - i * _Subdivisions;
     float side = (vertexID & 1u) ? 1.0 : -1.0;
 

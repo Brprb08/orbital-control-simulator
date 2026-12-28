@@ -37,6 +37,7 @@ public class TimeUI
 
     public void Initialize(UnityAction<float> onTimeScaleChanged, UnityAction onPausePressed)
     {
+        Dispose();
         onSliderChanged = position => onTimeScaleChanged(Mathf.Min(ceiling, WarpAt(position)));
         onPauseClicked = onPausePressed;
 
@@ -66,6 +67,8 @@ public class TimeUI
 
         if (refs.pauseButton != null && onPauseClicked != null)
             refs.pauseButton.onClick.RemoveListener(onPauseClicked);
+        onSliderChanged = null;
+        onPauseClicked = null;
     }
 
     public void SetSliderInteractable(bool interactable)

@@ -76,14 +76,65 @@ internal sealed class GroundStations
         return -1;
     }
 
-    internal double LimitForOutages(double now, double duration)
+    // One frozen set of site geometry and radio rules. Both flight and review
+    // retain existing reservations before assigning free channels by elevation.
+    internal sealed class ChannelPool
     {
-        foreach (var site in sites)
+        private readonly Sample[] sites;
+        private readonly int[] ids, free;
+        private readonly double[] transitions;
+        internal int Available { get; private set; }
+        internal int Count => sites.Length;
+
+        internal ChannelPool(GroundStations stations, double epoch, float radius)
         {
-            if (site.offlineFrom > now) duration = Math.Min(duration, site.offlineFrom - now);
-            if (site.offlineUntil > now) duration = Math.Min(duration, site.offlineUntil - now);
+            sites = stations.SampleAt(epoch, radius);
+            ids = new int[Count];
+            free = new int[Count];
+            for (int i = 0; i < Count; i++) ids[i] = stations.Id(i);
+            transitions = stations.sites.SelectMany(s => new[] { s.offlineFrom - epoch, s.offlineUntil - epoch })
+                .Where(t => t > 0).OrderBy(t => t).ToArray();
         }
-        return duration;
+
+        internal double Begin(double now, double duration)
+        {
+            Available = 0;
+            for (int i = 0; i < Count; i++)
+            {
+                ref readonly var rule = ref sites[i].Rule;
+                free[i] = rule.Online(now) ? rule.Capacity : 0;
+                Available += free[i];
+            }
+            foreach (double change in transitions)
+                if (change > now) return Math.Min(duration, change - now);
+            return duration;
+        }
+
+        internal bool Visible(double3 p, int id)
+        {
+            int i = Array.IndexOf(ids, id);
+            if (i < 0) return false;
+            ref readonly var s = ref sites[i];
+            return s.Rule.Mask.Linked(p, s.Normal, s.Surface);
+        }
+
+        internal int Claim(double3 p, int required = 0)
+        {
+            int best = -1;
+            double elevation = -2;
+            for (int i = 0; i < Count; i++)
+            {
+                if (free[i] == 0 || (required != 0 && ids[i] != required)) continue;
+                ref readonly var s = ref sites[i];
+                if (!s.Rule.Mask.Linked(p, s.Normal, s.Surface)) continue;
+                double score = math.dot(math.normalize(p - s.Surface), s.Normal);
+                if (score > elevation) { best = i; elevation = score; }
+            }
+            if (best < 0) return 0;
+            free[best]--;
+            Available--;
+            return ids[best];
+        }
     }
 
     internal bool TryPlace(Vector3 direction)

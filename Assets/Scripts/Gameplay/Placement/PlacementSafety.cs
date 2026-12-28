@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Mathematics;
 using UnityEngine;
 
@@ -56,6 +57,51 @@ public static class PlacementSafety
         double inverseAxis = 2 / radius - math.lengthsq(v) / muMeters;
         double e = math.length(math.cross(v, math.cross(r, v)) / muMeters - r / radius);
         return TryValidateOrbit(1 / inverseAxis, e, earthRadiusMeters, metersPerUnit, out error);
+    }
+
+    // Compare physical spheres at the placement epoch before registering or moving any member.
+    internal static bool ClearAtEpoch(IReadOnlyList<ConstellationGenerator.MemberSpawn> proposed,
+        BodyService bodies, out string error, List<NBody> replaced = null, NBody[] assigned = null)
+    {
+        return CheckLayout(proposed, bodies, out error, out _, replaced, assigned);
+    }
+
+    internal static bool CheckLayout(IReadOnlyList<ConstellationGenerator.MemberSpawn> proposed,
+        BodyService bodies, out string error, out double closestMeters, List<NBody> replaced = null, NBody[] assigned = null)
+    {
+        var radii = new double[proposed.Count];
+        for (int i = 0; i < radii.Length; i++)
+            radii[i] = assigned != null && assigned[i] ? assigned[i].radius :
+                SatelliteSizing.DefaultPhysicalRadiusMeters / SimulationUnits.MetersPerUnit;
+        var center = bodies.CentralBody.state.position;
+        int pairs = 0;
+        double closestSquared = double.PositiveInfinity;
+        string first = null;
+        void Check(int i, double3 position, double otherRadius, string name)
+        {
+            var a = proposed[i].Spawn;
+            double limit = radii[i] + otherRadius;
+            double square = math.distancesq(a.ExactPosition, position);
+            closestSquared = math.min(closestSquared, square);
+            if (square > limit * limit) return;
+            pairs++;
+            first ??= $"{a.Name} and {name}";
+        }
+        for (int i = 0; i < proposed.Count; i++)
+            for (int j = 0; j < i; j++)
+                Check(i, proposed[j].Spawn.ExactPosition, radii[j], proposed[j].Spawn.Name);
+        foreach (var existing in bodies.Bodies)
+        {
+            if (!existing || existing.isCentralBody || replaced?.Contains(existing) == true) continue;
+            var relative = existing.state.position - center;
+            string name = existing.name;
+            for (int i = 0; i < proposed.Count; i++)
+                Check(i, relative, existing.radius, name);
+        }
+        closestMeters = math.sqrt(closestSquared) * SimulationUnits.MetersPerUnit;
+        string noun = pairs == 1 ? "pair" : "pairs";
+        error = pairs == 0 ? null : $"{pairs} overlapping {noun} at launch. {first}. Change spacing or phase.";
+        return pairs == 0;
     }
 
     public static bool TryValidateOrbit(double a, double e, double earthRadiusMeters, double metersPerUnit, out string error)

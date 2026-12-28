@@ -104,6 +104,7 @@ internal sealed partial class GroundTrackMap
             map = owner;
             forecast = new FleetForecast(Ctx.BodyService, Ctx.Uplinks.Stations);
             Ctx.Uplinks.Stations.Changed += forecast.Stop;
+            Ctx.BodyService.BodyRemoved += ForgetSelection;
             shade = Box(map.root.parent,"Fleet Operations",0,0,0,0);
             shade.anchorMin = Vector2.zero;
             shade.anchorMax = Vector2.one;
@@ -246,7 +247,6 @@ internal sealed partial class GroundTrackMap
             shade.gameObject.SetActive(true);
             shade.SetAsLastSibling();
             EventSystem.current?.SetSelectedGameObject(null);
-            cache.Clear();
             var tracked=Ctx.CameraTracker.CurrentBody;
             if (!returning && !activity.gameObject.activeSelf && tracked && tracked.CompareTag("Satellite"))
             {
@@ -270,16 +270,34 @@ internal sealed partial class GroundTrackMap
             confirmRules=false;
             EventSystem.current?.SetSelectedGameObject(null);
             shade.gameObject.SetActive(false);
+            // The hidden panel can outlive an entire fleet. Rebuild from the saved
+            // selection and filters when it is opened again.
+            cache.Clear();
+            liveBodies.Clear();
+            all.Clear();
+            entries.Clear();
+            items.Clear();
+            current = null;
+            matches.Clear();
+            grid.Clear();
+            focus = null;
+            recipients = null;
+            coordination = null;
+            lastPreview = null;
         }
+
+        private void ForgetSelection(NBody body) => chosen.Remove(body);
 
         internal void Dispose()
         {
+            RestoreFlightHud();
             // The canvas may already be gone. Release the active plan without
             // navigating back through the node editor and command review.
             if (corrections != null) EndCorrections();
             else if (holding && Ctx.TimeController) Ctx.TimeController.EndPlanningHold();
             holding = false;
             Ctx.Uplinks.Stations.Changed -= forecast.Stop;
+            Ctx.BodyService.BodyRemoved -= ForgetSelection;
             forecast.Stop();
             foreach (var orbit in previewOrbits)
                 if (orbit.Line) UnityEngine.Object.Destroy(orbit.Line.gameObject);
@@ -330,16 +348,20 @@ internal sealed partial class GroundTrackMap
         {
             if (confirmRules) { SetRules(); return; }
             if (PlanLocked || current == null || !current.Body || Ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
+            var target = current.Body;
+            if (!Ctx.BodyService.IsRegistered(target)) { Refresh(); return; }
             Close();
-            Ctx.CameraController.TrackBodyPreservingCameraMode(current.Body);
+            Ctx.CameraController.TrackBodyPreservingCameraMode(target);
         }
 
         private void Locate()
         {
             if (confirmRules) { confirmRules=false; Refresh(); return; }
             if (current == null || !current.Body) return;
+            var target = current.Body;
+            if (!Ctx.BodyService.IsRegistered(target)) { Refresh(); return; }
             Close();
-            map.selected=current.Body;
+            map.selected=target;
             map.scope=Scope.Single;
             map.returnToFleet=true;
             map.Toggle();

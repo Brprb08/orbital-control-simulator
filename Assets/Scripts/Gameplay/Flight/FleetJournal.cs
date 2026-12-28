@@ -82,11 +82,12 @@ internal sealed class FleetJournal
             }
         };
         var rows=new List<FleetOperation.Result>();
+        var recipients = new HashSet<NBody>();
         int sent=0;
         foreach(var review in reviews)
         {
             var b=review.Body;
-            if (!b || review.IsLeader || review.InSlot) continue;
+            if (!b || review.IsLeader || review.InSlot || !recipients.Add(b)) continue;
             var order=assignments==null ? command : assignments[b];
             order.Batch=op.id;
             var member=b.GetComponent<ConstellationMember>();
@@ -173,7 +174,7 @@ internal sealed class FleetJournal
         double tolerance=Math.Max(.001,Math.Min(.02,target*.01));
         row.mismatch |= node.deliveredMps<=0 || Math.Abs(node.deliveredMps-target)>tolerance;
         if (node.moreInBatch) { row.state=FleetState.Onboard; return; }
-        row.ended=ManeuverBurnMath.GetBurnEndTime(node);
+        row.ended=node.CompletionTime;
         row.state=target<=0 ? FleetState.Unverified :
             !row.mismatch ? FleetState.Verified : row.actual<=0 ? FleetState.Failed : FleetState.Partial;
         if (row.state!=FleetState.Verified) row.reason=target<=0 ? "No predicted impulse was recorded." :
@@ -213,24 +214,80 @@ internal sealed class FleetJournal
         return records.Select(op=>op.Copy()).ToArray();
     }
 
+    // A two-burn transfer can be restored before departure or during the coast.
+    // The remaining legs must be consecutive and start at the next unflown leg.
+    private bool ValidOnboard(string body, ScenarioPlan.Command[] nodes)
+    {
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            var node = nodes[i];
+            if (node.batch == null) continue;
+            if (node.leg is < 0 or > 1) return false;
+            var row = Find(node.batch, body);
+            if (row != null && (row.state is not (FleetState.Onboard or FleetState.Executing) ||
+                node.leg != row.completed)) return false;
+            // There are at most four commands per spacecraft.
+            for (int j = 0; j < i; j++)
+                if (nodes[j].batch == node.batch) return false;
+            if (!node.moreInBatch) continue;
+            if (node.leg != 0 || i + 1 == nodes.Length) return false;
+            var arrival = nodes[++i];
+            if (arrival.batch != node.batch || arrival.leg != 1 || arrival.moreInBatch) return false;
+        }
+        return true;
+    }
+
     // Validation can drop invalid packets or schedules independently of history.
     // Never recreate flight orders from a history row or leave that row waiting forever.
     internal static void Reconcile(ScenarioData data,List<string> issues)
     {
         var comm=data.communications;
-        if (comm?.operations==null) return;
+        if (comm == null) return;
         var journal=new FleetJournal();
         journal.Restore(comm.operations);
-        if (journal.Records.Count!=comm.operations.Length) issues.Add("Invalid or excess fleet history skipped.");
-        var packets=new Dictionary<(string,string),ScenarioData.Upload>();
-        foreach(var p in comm.outbox ?? Array.Empty<ScenarioData.Upload>())
-            if (p.batch!=null) packets[(p.batch,p.body)]=p;
+        if (journal.Records.Count != (comm.operations?.Length ?? 0)) issues.Add("Invalid or excess fleet history skipped.");
         var onboard=new HashSet<(string,string,int)>();
         foreach(var craft in data.satellites)
         {
-            var nodes=data.plan?.body==craft.id ? data.plan.burns : craft.orders;
+            bool tracked = data.plan?.body == craft.id;
+            var nodes = tracked ? data.plan.burns : craft.orders;
             if (nodes==null) continue;
+            if (!journal.ValidOnboard(craft.id, nodes))
+            {
+                // Later burns depend on the earlier trajectory. Keep other spacecraft intact.
+                if (tracked) data.plan = null;
+                else craft.orders = null;
+                issues.Add($"Conflicting fleet orders on {craft.name}. Schedule skipped.");
+                continue;
+            }
             foreach(var n in nodes) if (n.batch!=null) onboard.Add((n.batch,craft.id,n.leg));
+        }
+        // Packet IDs identify transmissions. A fleet approval authorizes only one delivery
+        // per spacecraft, even if the file contains another copy with a different packet ID.
+        var packets=new Dictionary<(string,string),ScenarioData.Upload>();
+        if (comm.outbox != null)
+        {
+            var perBody = new Dictionary<string,int>();
+            comm.outbox = comm.outbox.Where(p =>
+            {
+                if (p.batch != null && (journal.Find(p.batch, p.body) is { Pending: false } ||
+                    onboard.Contains((p.batch, p.body, 0)) || onboard.Contains((p.batch, p.body, 1)) ||
+                    packets.ContainsKey((p.batch, p.body))))
+                {
+                    issues.Add("Duplicate or already processed fleet upload skipped.");
+                    return false;
+                }
+                // Rejected copies must not occupy a slot ahead of a genuine order.
+                perBody.TryGetValue(p.body, out int count);
+                if (count >= GroundUplinks.MaxPending)
+                {
+                    issues.Add("Excess uplink skipped.");
+                    return false;
+                }
+                perBody[p.body] = count + 1;
+                if (p.batch != null) packets.Add((p.batch, p.body), p);
+                return true;
+            }).ToArray();
         }
         var objectives=new HashSet<string>();
         if (comm.maintenance!=null)
@@ -269,7 +326,7 @@ internal sealed class FleetJournal
                 r.reason="The saved command is missing or invalid. Check the flight plan before issuing another order.";
                 r.ended=data.simulationSeconds;
             }
-        comm.operations=journal.Capture();
+        if (comm.operations != null) comm.operations=journal.Capture();
     }
 
     internal void Restore(FleetOperation[] saved)

@@ -19,8 +19,14 @@ public static class SimulationLimits
     public static bool ValidText(string text, int limit)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > limit) return false;
-        foreach (char c in text)
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
             if (char.IsControl(c) || c == '<' || c == '>') return false;
+            if (!char.IsSurrogate(c)) continue;
+            if (!char.IsSurrogatePair(text, i)) return false;
+            i++;
+        }
         return true;
     }
 

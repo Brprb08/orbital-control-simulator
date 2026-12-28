@@ -19,7 +19,7 @@ public static class OrbitalCalculations
     private const double MinimumSpeedUnits = 1e-12;
     private const double MinimumAngularMomentum = 1e-12;
     internal const double SmallEccentricity = 5e-6;
-    private const double CircularEccentricity = 1e-6;
+
     private const double TwoPi = 2.0 * Math.PI;
 
     private static double Clamp(double value, double min, double max) =>
@@ -112,6 +112,7 @@ public static class OrbitalCalculations
                 ascendingNode,
                 nodeLengthSquared
             );
+            result.trueAnomaly = (float)OrientedPhase(math.normalizesafe(eccentricityVector), relativePosition, relativeVelocity);
         }
         else
         {
@@ -215,7 +216,7 @@ public static class OrbitalCalculations
         result.apogeeRadius = (float)apogeeRadius;
 
         double3 periapsisDirection = SelectPeriapsisDirectionClosed(eccentricity, eccentricityVector, eccentricitySquared, ascendingNode, nodeLengthSquared);
-        result.isCircular = (eccentricity < CircularEccentricity);
+        result.isCircular = eccentricity < SmallEccentricity;
 
         Vector3 center = centralBodyPosition;
         Vector3 perigeeOffset = new Vector3(
@@ -268,7 +269,7 @@ public static class OrbitalCalculations
         double3 ascendingNode,
         double nodeLengthSquared)
     {
-        if (eccentricity > SmallEccentricity && eccentricitySquared > 0.0)
+        if (eccentricity >= SmallEccentricity && eccentricitySquared > 0.0)
         {
             double invE = 1.0 / Math.Sqrt(eccentricitySquared);
             return eccentricityVector * invE;
@@ -282,6 +283,17 @@ public static class OrbitalCalculations
 
         return new double3(1.0, 0.0, 0.0);
     }
+
+    // On a circle r·v vanishes everywhere. The orbit normal retains the direction of travel.
+    private static double OrientedPhase(double3 reference, double3 r, double3 v)
+    {
+        var normal = math.normalizesafe(math.cross(r, v));
+        double angle = Math.Atan2(math.dot(r, math.cross(normal, reference)), math.dot(r, reference));
+        return angle < 0 ? angle + TwoPi : angle;
+    }
+
+    internal static bool HasAscendingNode(float inclination) =>
+        inclination > .00001f && inclination < 179.99999f;
 
     private static void ComputeAnomaliesAndTimes(
         ref OrbitalParameters result,
@@ -298,22 +310,7 @@ public static class OrbitalCalculations
 
         if (eccentricity < SmallEccentricity)
         {
-            double radiusMagnitude = Math.Sqrt(radiusSquared);
-            meanAnomaly = 0.0;
-            trueAnomaly = 0.0;
-
-            if (radiusMagnitude > 0.0)
-            {
-                double cosNu = (relativePosition.x * periapsisDirection.x + relativePosition.y * periapsisDirection.y + relativePosition.z * periapsisDirection.z) / radiusMagnitude;
-                cosNu = Clamp(cosNu, -1.0, 1.0);
-                trueAnomaly = Math.Acos(cosNu);
-
-                double radialVelocityDot = relativePosition.x * relativeVelocity.x + relativePosition.y * relativeVelocity.y + relativePosition.z * relativeVelocity.z;
-                if (radialVelocityDot < 0.0)
-                    trueAnomaly = TwoPi - trueAnomaly;
-
-                meanAnomaly = trueAnomaly;
-            }
+            trueAnomaly = meanAnomaly = OrientedPhase(periapsisDirection, relativePosition, relativeVelocity);
         }
         else
         {

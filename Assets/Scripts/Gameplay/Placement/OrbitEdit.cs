@@ -10,13 +10,15 @@ internal sealed class OrbitEdit
     internal readonly NBody Target, Earth;
     internal readonly ConstellationRecord Group;
     internal readonly List<NBody> Members = new();
+    private readonly HashSet<string> memberIds = new();
     internal readonly double Mu;
     internal readonly double RadiusKm;
     internal readonly double Unit = SimulationUnits.MetersPerUnit;
     internal IReadOnlyList<ConstellationGenerator.MemberSpawn> Draft { get; private set; }
     internal ConstellationDefinition Design { get; private set; }
     internal int Focus { get; private set; }
-    internal bool ClearsPlan => Members.Exists(ctx.ManeuverNodeManager.PlanUses);
+    internal bool ClearsPlan => Members.Exists(ctx.ManeuverNodeManager.PlanUses) ||
+        ctx.Uplinks.UsesOrbit(memberIds) || ctx.Maintenance.UsesOrbit(memberIds);
     internal int Delta => Draft.Count - Members.Count;
     internal int Limit => Group == null ? 1 : Math.Min(ctx.ObjectPlacementManager.ConstellationLimit,
         Members.Count + ctx.BodyService.RemainingSatelliteSlots);
@@ -32,6 +34,7 @@ internal sealed class OrbitEdit
         RadiusKm = PhysicsConstants.EarthRadiusMeters / SimulationUnits.MetersPerKilometer;
         if (group == null) Members.Add(target);
         else foreach (var plane in group.Planes) Members.AddRange(plane.Members);
+        foreach (var body in Members) memberIds.Add(body.ScenarioId);
     }
 
     private static double Angle(double3 from, double3 to, double3 axis)
@@ -68,6 +71,11 @@ internal sealed class OrbitEdit
         Draft = null;
         if (!PlacementSafety.TryValidateOrbit(design.SemiMajorAxisMeters, design.Eccentricity,
             RadiusKm * 1000, Unit, out error)) return false;
+        if (Group != null)
+        {
+            error = design.ValidationError();
+            if (error != null) return false;
+        }
         try
         {
             var proposed = ConstellationGenerator.Generate(design, Mu, Unit, Limit);
@@ -82,6 +90,11 @@ internal sealed class OrbitEdit
             }
             Design = design;
             Draft = proposed;
+            if (Group != null && !PlacementSafety.ClearAtEpoch(proposed, ctx.BodyService, out error, Members, AssignSlots(out _)))
+            {
+                Draft = null;
+                return false;
+            }
             return true;
         }
         catch (ArgumentException ex) { error = ex.Message; return false; }
@@ -115,7 +128,8 @@ internal sealed class OrbitEdit
     internal NBody Commit()
     {
         ctx.Scenarios?.Modified();
-        ctx.Maintenance.OrbitEdited();
+        ctx.Uplinks.WithdrawForOrbitEdit(memberIds);
+        ctx.Maintenance.OrbitEdited(memberIds);
         foreach (var b in Members) ctx.ManeuverNodeManager.CancelFor(b);
         NBody focus = Target;
         if (Group == null)

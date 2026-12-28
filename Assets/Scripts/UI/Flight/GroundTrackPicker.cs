@@ -140,32 +140,6 @@ internal sealed partial class GroundTrackMap
         choices.Clear();
     }
 
-    internal void FindMember()
-    {
-        var constellation = GroupOf(ctx.CameraTracker.CurrentBody);
-        if (ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
-        PrepareFlightPicker();
-        pickerHeader.text = "Find satellite";
-        void Add(NBody body)
-        {
-            if (!body || !body.isActiveAndEnabled || body.isReferenceOrbit || !body.CompareTag("Satellite")) return;
-            choices.Add((body.name, () =>
-            {
-                if (!body || !body.isActiveAndEnabled || ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting) return;
-                ctx.CameraController.TrackBodyPreservingCameraMode(body);
-                if (ctx.TutorialController && ctx.TutorialController.inTutorialMode)
-                    ctx.TutorialController.hasSwitchedSatellites = true;
-            }));
-        }
-        if (constellation != null)
-            foreach (var plane in constellation.Planes)
-                foreach (var member in plane.Members) Add(member);
-        if (constellation == null || ctx.BodyService.SatelliteCount>5)
-            foreach (var body in ctx.BodyService.Bodies)
-                if (constellation == null || GroupOf(body)!=constellation) Add(body);
-        OpenPicker(382);
-    }
-
     private void ShowPicker(MapMenu kind, float x)
     {
         panel.gameObject.SetActive(false);

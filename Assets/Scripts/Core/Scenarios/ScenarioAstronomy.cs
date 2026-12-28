@@ -18,11 +18,8 @@ public sealed partial class ScenarioMenu
         var refs = ctx.UIRoot.References;
         utcLabel = Label(refs.timeControls.timeSlider.transform, UtcText(), 16, -39, 300, 24, 17, true);
         utcLabel.color = new Color32(154, 218, 234, 255);
-        var placement = refs.placement;
-        MakeButton(placement.placeKeplerPanel.transform, "Sun-synchronous", -106, -271, 222, 46,
-            () => OpenSunSync(false), teal);
-        MakeButton(placement.placeConstellationPanel.transform, "Sun-synchronous", 121, -213, 222, 46,
-            () => OpenSunSync(true), teal);
+        var placement = ctx.ObjectPlacementManager;
+        OrbitPresets.Build(refs, placement.EarthRadiusMeters, placement.Mu, OpenSunSync);
     }
 
     private void RefreshUtcLabel()
@@ -71,20 +68,17 @@ public sealed partial class ScenarioMenu
         Option("Back", PhysicsPage);
     }
 
-    private void OpenSunSync(bool constellation)
+    private void OpenSunSync()
     {
         if (!CanEnter()) return;
         Enter();
         var fields = ctx.UIRoot.References.placement;
-        var axis = constellation ? fields.constellationSemiMajorAxisInputField : fields.kepADegOrMetersInputField;
-        var eccentricity = constellation ? fields.constellationEccInputField : fields.kepEccInputField;
-        var inclination = constellation ? fields.constellationIncDegInputField : fields.kepIncDegInputField;
-        var node = constellation ? fields.constellationRAANStartDegInputField : fields.kepRAANDegInputField;
+        var axis = fields.kepADegOrMetersInputField;
+        var eccentricity = fields.kepEccInputField;
         var sky = ctx.Sky;
-        Page("Sun-synchronous orbit", UtcText() + (constellation ? "    /    First plane" : "    /    Kepler"),
+        Page("Sun-synchronous orbit", UtcText() + "    /    Kepler",
             "Uses the semi-major axis and eccentricity in your form. Empty fields default to a circular 600 km orbit. " +
             "The calculated inclination targets mean J2 drift. RAAN sets the northbound crossing time." +
-            (constellation ? " Other planes retain their RAAN spacing." : "") +
             (ctx.EnableJ2 ? "" : "\nJ2 is off. Enable it in Physics for orbital precession.") +
             (sky.DynamicSun ? "" : "\nDynamic sunlight is off. The calculation uses the astronomical Sun."), Close);
         Label(content, "Local mean solar time at ascending node    /    HH:MM", 0, Y(), 690, 46, 21);
@@ -96,6 +90,7 @@ public sealed partial class ScenarioMenu
         double a = PhysicsConstants.EarthRadiusMeters + 600000, e = 0, inc = 0, raan = 0;
         bool blankAxis = string.IsNullOrWhiteSpace(axis.text);
         bool blankEcc = string.IsNullOrWhiteSpace(eccentricity.text);
+        bool standardOrbit = false;
         bool Calculate()
         {
             if (!DateTime.TryParseExact(time.text.Trim(), "HH:mm", Invariant, DateTimeStyles.None, out var ltan))
@@ -103,8 +98,8 @@ public sealed partial class ScenarioMenu
                 result.text = "Enter a time from 00:00 to 23:59.";
                 return false;
             }
-            if ((!blankAxis && !PlacementValidators.TryGetDouble(axis, out a)) ||
-                (!blankEcc && !PlacementValidators.TryGetDouble(eccentricity, out e)) ||
+            if ((!standardOrbit && !blankAxis && !PlacementValidators.TryGetDouble(axis, out a)) ||
+                (!standardOrbit && !blankEcc && !PlacementValidators.TryGetDouble(eccentricity, out e)) ||
                 !PlacementSafety.TryValidateOrbit(a, e, PhysicsConstants.EarthRadiusMeters, SimulationUnits.MetersPerUnit, out _) ||
                 !SimulationSky.TryInclination(a, e, out inc))
             {
@@ -112,20 +107,28 @@ public sealed partial class ScenarioMenu
                 return false;
             }
             raan = SimulationSky.NodeLongitude(sky.Utc, ltan.TimeOfDay.TotalHours);
-            result.text = $"Inclination    {inc:F4}°         /         RAAN    {raan:F4}°";
+            result.text = (standardOrbit ? "600 km circular    /    " : "") + $"Inclination {inc:F4}°    /    RAAN {raan:F4}°";
             return true;
         }
         var apply = Option("Apply to placement", () =>
         {
             if (!Calculate()) return;
-            if (blankAxis) axis.text = a.ToString("F0", Invariant);
-            if (blankEcc) eccentricity.text = "0";
-            inclination.text = inc.ToString("F6", Invariant);
-            node.text = raan.ToString("F6", Invariant);
+            if (blankAxis || standardOrbit) axis.text = a.ToString("F0", Invariant);
+            if (blankEcc || standardOrbit) eccentricity.text = "0";
+            fields.kepIncDegInputField.text = inc.ToString("F6", Invariant);
+            fields.kepRAANDegInputField.text = raan.ToString("F6", Invariant);
+            if (string.IsNullOrWhiteSpace(fields.kepArgPDegInputField.text)) fields.kepArgPDegInputField.text = "0";
+            if (string.IsNullOrWhiteSpace(fields.kepTrueAnomDegInputField.text)) fields.kepTrueAnomDegInputField.text = "0";
             Close();
         });
         apply.interactable = Calculate();
         time.onValueChanged.AddListener(_ => apply.interactable = Calculate());
-        Option("Cancel", Close);
+        Pair("Use 600 km circular", () =>
+        {
+            standardOrbit = true;
+            a = PhysicsConstants.EarthRadiusMeters + 600000;
+            e = 0;
+            apply.interactable = Calculate();
+        }, "Cancel", Close);
     }
 }

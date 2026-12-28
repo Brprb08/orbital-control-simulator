@@ -15,9 +15,35 @@ internal sealed partial class GroundTrackMap
             internal ConstellationMember Member;
             internal AttitudeController Attitude;
             internal ManeuverNode Node;
-            internal string Group => Member ? "g:"+Member.constellationId : "solo";
-            internal string Plane => Group+":"+Member.planeIndex;
-            internal string Name => Body.name;
+            internal string Name, Group, Plane;
+            internal readonly Item Row;
+            private string groupId;
+            private int planeIndex;
+
+            internal Entry(NBody body)
+            {
+                Body = body;
+                Attitude = body.GetComponent<AttitudeController>();
+                Member = body.GetComponent<ConstellationMember>();
+                Row = new Item { Craft = this };
+            }
+
+            // Fetch the native name once per refresh. Sorting can compare a row many times.
+            internal void RefreshIdentity()
+            {
+                Name = Body.name;
+                if (!Member)
+                {
+                    Group = "solo";
+                    Plane = null;
+                    return;
+                }
+                if (Plane != null && groupId == Member.constellationId && planeIndex == Member.planeIndex) return;
+                groupId = Member.constellationId;
+                planeIndex = Member.planeIndex;
+                Group = "g:" + groupId;
+                Plane = Group + ":" + planeIndex;
+            }
             internal string Mode => Attitude ? Attitude.mode.ToString() : "-";
             internal double Fraction => Body.FuelReferenceKg>0 ? Body.FuelMassKilograms/Body.FuelReferenceKg : 0;
             internal string Fuel => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction:P0}   {Body.FuelMassKilograms:N1} kg";
@@ -41,6 +67,7 @@ internal sealed partial class GroundTrackMap
         private readonly List<Entry> entries = new();
         private readonly List<Item> items = new();
         private readonly Dictionary<NBody,Entry> cache = new();
+        private int cacheVersion = -1;
         private int pageIndex, tab, filter, sort;
         private bool flat, descending, reveal;
         private string selectedId;
@@ -144,6 +171,11 @@ internal sealed partial class GroundTrackMap
 
         private void BuildList()
         {
+            if (cacheVersion != Ctx.BodyService.MembershipVersion)
+            {
+                cache.Clear();
+                cacheVersion = Ctx.BodyService.MembershipVersion;
+            }
             all.Clear();
             scopes.Clear();
             entries.Clear();
@@ -155,7 +187,8 @@ internal sealed partial class GroundTrackMap
             {
                 if (!b || !b.isActiveAndEnabled || b.isReferenceOrbit || !b.CompareTag("Satellite")) continue;
                 if (!cache.TryGetValue(b,out var e))
-                    cache.Add(b,e=new Entry { Body=b, Attitude=b.GetComponent<AttitudeController>(), Member=b.GetComponent<ConstellationMember>() });
+                    cache.Add(b,e=new Entry(b));
+                e.RefreshIdentity();
                 all.Add(e);
                 if (!scopes.ContainsKey(e.Group)) scopes.Add(e.Group,e.Member ? e.Member.constellationName : "Independent");
                 if (e.Member && !scopes.ContainsKey(e.Plane))
@@ -229,7 +262,8 @@ internal sealed partial class GroundTrackMap
                     }
                 }
                 if (reveal && e==current) pageIndex=items.Count/rows.Length;
-                items.Add(new Item {Craft=e,Depth=flat ? 0 : e.Member ? 2 : 1});
+                e.Row.Depth = flat ? 0 : e.Member ? 2 : 1;
+                items.Add(e.Row);
             }
             reveal=false;
             pageIndex=Math.Clamp(pageIndex,0,Math.Max(0,(items.Count-1)/rows.Length));
@@ -383,8 +417,10 @@ internal sealed partial class GroundTrackMap
 
         private int ColumnFuel => tab==0 ? 2 : tab==1 ? 1 : -1;
 
+        private static readonly Unity.Profiling.ProfilerMarker RefreshMarker = new("Orbit.Fleet.Refresh");
         private void Refresh()
         {
+            using var sample = RefreshMarker.Auto();
             refresh=Time.unscaledTime+.25f;
             now=Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
             board.localScale=Vector3.one*Mathf.Min(shade.rect.width/1640,shade.rect.height/1040);

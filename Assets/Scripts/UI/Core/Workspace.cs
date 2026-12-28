@@ -7,6 +7,7 @@ public partial class UIRoot
     private RectTransform hud;
     [SerializeField] private Button inspector, dataMode;
     private TMP_Text modeLabel;
+    private Button fitOrbit;
     private int inspectorLayout=-1;
     private bool pauseOnMap;
     private TMP_Text fleetLabel;
@@ -48,6 +49,12 @@ public partial class UIRoot
             foreach (var g in detailed) Reveal(g,true);
             return;
         }
+        fitOrbit=Instantiate(dataMode,dataMode.transform.parent);
+        fitOrbit.name="Fit selected orbit";
+        var fitRect=(RectTransform)fitOrbit.transform;
+        fitRect.anchoredPosition+=Vector2.right*(fitRect.rect.width+10);
+        fitOrbit.GetComponentInChildren<TMP_Text>(true).text="Fit orbit";
+        buttons.Bind(fitOrbit,()=>ctx.CameraMovement.FitSelectedOrbit());
         buttons.Bind(inspector,()=>{folded=!folded; ctx.Scenarios?.Modified();UpdateWorkspace();});
         buttons.Bind(dataMode,()=>{telemetry=(telemetry+1)%3;ctx.Scenarios?.Modified();UpdateWorkspace();});
         TelemetryTooltip.Bind(strip, compactValues);
@@ -90,13 +97,15 @@ public partial class UIRoot
         if (fleetLabel && visible && Time.unscaledTime>=nextFleetStatus)
         {
             nextFleetStatus=Time.unscaledTime+.2f;
-            fleetLabel.text=!ctx.RequireUplink ? "Fleet Operations  [F]" :
+            fleetLabel.text=ctx.Uplinks.AwaitingGuidance(cameraTracker.CurrentBody) ? "Fleet  [F]   /   Plan uploading" :
+                !ctx.RequireUplink ? "Fleet Operations  [F]" :
                 HasContact(cameraTracker.CurrentBody) ? "Fleet  [F]    /    Uplink live" : "Fleet  [F]    /    No uplink";
         }
         UIHelpers.SetActive(findMember.gameObject,visible && !flightUI.Rendezvous.IsModeActive &&
             searchable && ctx.ManeuverNodeManager?.TrackedBurnInProgress != true);
         bool tools=visible && !flightUI.Rendezvous.IsModeActive;
         inspector.gameObject.SetActive(tools);
+        if (fitOrbit) fitOrbit.gameObject.SetActive(tools && cameraTracker.CurrentBody && !FlightPickerOpen);
         FlightHud.Disclosure(inspector,"Satellite tools",!folded);
         bool encounter=flightUI.Rendezvous.IsModeActive;
         int layout=(findMember.gameObject.activeSelf?1:0) | (commsButton.gameObject.activeSelf?2:0) |

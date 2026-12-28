@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using System.Globalization;
 
@@ -19,15 +20,16 @@ public static class ParsingUtils
     {
         result = Vector3.zero;
         if (string.IsNullOrWhiteSpace(input)) return false;
-        string[] parts = input.Split(',');
+        int first = input.IndexOf(',');
+        if (first < 0) return false;
+        int second = input.IndexOf(',', first + 1);
+        if (second < 0 || input.IndexOf(',', second + 1) >= 0) return false;
 
-        if (parts.Length != 3)
-            return false;
-
-        float x, y, z;
-        if (float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out x) && float.IsFinite(x) &&
-            float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out y) && float.IsFinite(y) &&
-            float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out z) && float.IsFinite(z))
+        static bool Number(ReadOnlySpan<char> token, out float value) =>
+            float.TryParse(token.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
+        if (Number(input.AsSpan(0, first), out float x) &&
+            Number(input.AsSpan(first + 1, second - first - 1), out float y) &&
+            Number(input.AsSpan(second + 1), out float z))
         {
             result = new Vector3(x, y, z);
             return true;

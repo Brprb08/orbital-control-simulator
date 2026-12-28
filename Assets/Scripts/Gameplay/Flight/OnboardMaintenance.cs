@@ -37,7 +37,20 @@ internal sealed class OnboardMaintenance
     private readonly Dictionary<NBody, Job> jobs = new();
     private IEnumerator work;
     private int frame = -1, orbitRevision;
-    internal void OrbitEdited() => orbitRevision++;
+    internal bool UsesOrbit(HashSet<string> ids) =>
+        jobs.Values.Any(j => ids.Contains(j.Data.body) || ids.Contains(j.Data.reference));
+
+    internal bool UsesReference(NBody body, string batch, HashSet<string> ids) =>
+        Has(body, batch) && ids.Contains(jobs[body].Data.reference);
+
+    internal void OrbitEdited(HashSet<string> ids = null)
+    {
+        orbitRevision++;
+        if (ids == null) return;
+        foreach (var j in jobs.Values.Where(j => ids.Contains(j.Data.body) || ids.Contains(j.Data.reference)).ToArray())
+            End(j, FleetState.Canceled, "Spacecraft or reference orbit edited.");
+    }
+
     private double Now => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
 
     internal OnboardMaintenance(SimContext ctx) => this.ctx = ctx;
@@ -83,19 +96,24 @@ internal sealed class OnboardMaintenance
         }
     }
 
+    // During a radio pass the planner can finish or the first leg can ignite.
+    // A cancellation is useful only until departure, and only for its own two burns.
+    internal bool CanCancel(NBody body, string batch)
+    {
+        if (!body || batch == null) return false;
+        if (jobs.TryGetValue(body, out var job)) return job.Data.batch == batch;
+        if (body.Onboard.Count != 2 || body.NextCommand.burnTime <= Now) return false;
+        foreach (var order in body.Onboard)
+            if (order.batch != batch) return false;
+        return true;
+    }
+
     internal bool Cancel(NBody body, string batch)
     {
-        if (Has(body, batch))
-        {
-            End(jobs[body], FleetState.Canceled, "Correction canceled before ignition.");
-            return true;
-        }
-        // A cancellation may have spent a pass in transit. Never clear another
-        // operation or strand a spacecraft between departure and arrival.
-        var manager = ctx.ManeuverNodeManager;
-        var orders = manager.OrdersFor(body).ToArray();
-        if (orders.Length != 2 || orders[0].burnTime <= Now || orders.Any(n => n.batch != batch)) return false;
-        manager.CancelFor(body);
+        if (!CanCancel(body, batch)) return false;
+        if (jobs.TryGetValue(body, out var job))
+            End(job, FleetState.Canceled, "Correction canceled before ignition.");
+        else ctx.ManeuverNodeManager.CancelFor(body);
         return true;
     }
 
@@ -167,6 +185,12 @@ internal sealed class OnboardMaintenance
         if (!Current(j)) return false;
         var b = j.Body;
         var leader = j.Leader;
+        // Unlimited approvals carry no finite budget. Check again after each asynchronous planning step.
+        if (!b.UnlimitedPropellant && j.Data.fuelLimit <= 0)
+        {
+            End(j, FleetState.Blocked, "No finite fuel limit was approved. Review the correction again with finite fuel.");
+            return false;
+        }
         if (FormationTransfer.Shared(ctx, leader, b, out _) && b.isActiveAndEnabled && leader.isActiveAndEnabled &&
             !b.GetComponent<ConstellationMember>().MaintenanceExcluded &&
             !leader.GetComponent<ConstellationMember>().MaintenanceExcluded &&
@@ -277,7 +301,7 @@ internal sealed class OnboardMaintenance
                 End(j, FleetState.Applied, "Already in slot. No burn needed.");
             }
             else if (review.Error != null) Retry(j, review.Error);
-            else if (!b.UnlimitedPropellant && d.fuelLimit > 0 && review.Fuel > d.fuelLimit + 1e-8)
+            else if (!b.UnlimitedPropellant && review.Fuel > d.fuelLimit + 1e-8)
                 End(j, FleetState.Blocked, "Correction exceeds the approved fuel limit.");
             else
             {

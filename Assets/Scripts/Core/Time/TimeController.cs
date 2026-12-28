@@ -20,6 +20,7 @@ public class TimeController : MonoBehaviour
     private BodyService bodyService;
     private TimeUI timeUI;
     public const float MaxWarp = 2500f;
+    public const float MinWarp = .0001f;
     private float satelliteMaxTimeScale = MaxWarp;
     private bool temporaryMaxTimeScaleActive;
     private float temporaryMaxTimeScale = float.PositiveInfinity;
@@ -48,22 +49,31 @@ public class TimeController : MonoBehaviour
         if (uiRoot == null)
             uiRoot = ctx.UIRoot;
 
-        timeUI = uiRoot != null ? uiRoot.TimeUI : null;
+        var controls = uiRoot != null ? uiRoot.TimeUI : null;
+        if (timeUI != controls) timeUI?.Dispose();
+        timeUI = controls;
         timeUI?.Initialize(OnTimeScaleChanged, TogglePause);
-
-        previousTimeScale = 1f;
-        Time.timeScale = 1f;
-        ApplyFixedDeltaTimeForScale(Time.timeScale);
 
         if (bodyService != null)
             bodyService.MembershipChanged += OnBodyMembershipChanged;
         OnBodyMembershipChanged();
+        ApplyTimeScale(previousTimeScale);
+        if (isPaused || planningHold)
+        {
+            Time.timeScale = 0f;
+            timeUI?.SetPausedLabel();
+        }
+        timeUI?.SetSliderInteractable(!isPaused && !planningHold);
+        timeUI?.SetPauseButtonInteractable(!planningHold);
+        timeUI?.SetPauseButtonText(isPaused);
+        timeUI?.SetThrustLimitVisible(temporaryMaxTimeScaleActive && hasTemporaryTimeScaleRestoreValue);
 
         Application.targetFrameRate = 60;
     }
 
     private void OnDestroy()
     {
+        timeUI?.Dispose();
         if (bodyService != null)
             bodyService.MembershipChanged -= OnBodyMembershipChanged;
     }
@@ -82,7 +92,7 @@ public class TimeController : MonoBehaviour
         satelliteMaxTimeScale = MaxTimeScaleForSatelliteCount(bodyService?.SatelliteCount ?? 0);
         float allowedMax = EffectiveMaxTimeScale;
         if (previousTimeScale > allowedMax)
-            SetTimeScale(allowedMax);
+            ApplyTimeScale(allowedMax);
 
         timeUI?.SetMaxTimeScale(allowedMax);
     }
@@ -107,6 +117,7 @@ public class TimeController : MonoBehaviour
 
     public void OnTimeScaleChanged(float newTimeScale)
     {
+        if (!ValidScale(newTimeScale)) return;
         SetTimeScale(newTimeScale);
 
         if (tutorialController != null && tutorialController.inTutorialMode)
@@ -114,6 +125,16 @@ public class TimeController : MonoBehaviour
     }
 
     public void SetTimeScale(float scale)
+    {
+        if (!ValidScale(scale)) return;
+        // A deliberate warp change during thrust supersedes the pre-burn setting.
+        hasTemporaryTimeScaleRestoreValue = false;
+        ApplyTimeScale(scale);
+    }
+
+    private static bool ValidScale(float scale) => float.IsFinite(scale) && scale >= MinWarp;
+
+    private void ApplyTimeScale(float scale)
     {
         scale = Mathf.Min(scale, EffectiveMaxTimeScale);
         previousTimeScale = scale;
@@ -146,12 +167,12 @@ public class TimeController : MonoBehaviour
         planningHold = false;
         timeUI?.SetSliderInteractable(!isPaused);
         timeUI?.SetPauseButtonInteractable(true);
-        if (!isPaused) SetTimeScale(previousTimeScale);
+        if (!isPaused) ApplyTimeScale(previousTimeScale);
     }
 
     public bool BeginTemporaryMaxTimeScale(float maxScale)
     {
-        if (!float.IsFinite(maxScale) || maxScale <= 0f)
+        if (!ValidScale(maxScale))
             return false;
 
         float currentScale = previousTimeScale;
@@ -171,7 +192,7 @@ public class TimeController : MonoBehaviour
 
         if (reducedTimeScale)
         {
-            SetTimeScale(maxScale);
+            ApplyTimeScale(maxScale);
             timeUI?.SetThrustLimitVisible(true);
         }
 
@@ -197,7 +218,7 @@ public class TimeController : MonoBehaviour
 
         timeUI?.SetThrustLimitVisible(false);
         if (shouldRestore)
-            SetTimeScale(restoreValue);
+            ApplyTimeScale(restoreValue);
     }
 
     public void TogglePause()
@@ -238,11 +259,11 @@ public class TimeController : MonoBehaviour
 
         timeUI?.SetPauseButtonText(false);
         isPaused = false;
-        SetTimeScale(previousTimeScale);
+        ApplyTimeScale(previousTimeScale);
     }
 
     private static void ApplyFixedDeltaTimeForScale(float scale)
     {
-        Time.fixedDeltaTime = BaseFixedDeltaTime * Mathf.Max(0.0001f, scale);
+        Time.fixedDeltaTime = BaseFixedDeltaTime * Mathf.Max(MinWarp, scale);
     }
 }

@@ -43,7 +43,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
         }
     }
 
-    private void LateUpdate()
+    internal void LateUpdate()
     {
         if (ctx == null) return;
         if (!viewer) viewer = Camera.main;
@@ -66,6 +66,20 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
             }
         }
         HideFrom(used);
+
+        // Keep reusable lines when the camera changes, but release their meshes,
+        // materials and GPU buffers once the fleet can no longer use them.
+        if (used == paths.Count || !ctx.ConstellationRegistry) return;
+        int keep = Mathf.Max(used, ctx.ConstellationRegistry.MemberCount - 1);
+        while (paths.Count > keep)
+        {
+            int last = paths.Count - 1;
+            var line = paths[last].line;
+            paths.RemoveAt(last);
+            if (!line) continue;
+            if (Application.isPlaying) Destroy(line.gameObject);
+            else DestroyImmediate(line.gameObject);
+        }
     }
 
     internal void Refresh(int index, NBody body, NBody earth)

@@ -162,12 +162,8 @@ public sealed class ScenarioData
         (!unit || Math.Abs(v.Sum(x => x * x) - 1) < .002);
     private static double Length(double[] v) => v?.Length == 3 ? Math.Sqrt(v.Sum(x => x*x)) : double.NaN;
 
-    private static bool Valid(Layout g) => g != null && TextOK(g.id, 100) && TextOK(g.name, 100) &&
-        g.planes > 0 && g.slots > 0 && (long)g.planes * g.slots <= SimulationLimits.MaxSatellites &&
-        SimulationLimits.ValidMasses(g.massKg, g.fuelKg) && Range(g.eccentricity, .999999999) &&
-        Range(g.axisM * (1 - g.eccentricity), 4e8, 6378000) && g.axisM * (1 + g.eccentricity) <= 4e8 &&
-        Range(g.inclinationDeg,180) && Range(Math.Abs(g.raanDeg),1e7) && Range(Math.Abs(g.spreadDeg),1e7) &&
-        Range(Math.Abs(g.anomalyDeg),1e7) && Range(Math.Abs(g.perigeeDeg),1e7);
+    private static bool Valid(Layout g) =>
+        g != null && TextOK(g.id, 100) && g.Definition().ValidationError() == null;
 
     private static string Invalid(Craft c)
     {
@@ -195,7 +191,7 @@ public sealed class ScenarioData
         if (saveVersion != 2) throw new InvalidDataException($"Unsupported scenario version {saveVersion}.");
         if (utcTicks < 0 || utcTicks > DateTime.MaxValue.Ticks)
             throw new InvalidDataException("Invalid simulation UTC.");
-        if (!TextOK(name,80) || !Range(simulationSeconds,1e13) || step < 0 || !Range(warp,TimeController.MaxWarp,.0001) ||
+        if (!TextOK(name,80) || !Range(simulationSeconds,1e13) || step < 0 || !Range(warp,TimeController.MaxWarp,TimeController.MinWarp) ||
             !Vector(earthRotation,4) || !Range(cameraMode,2) || !Vector(pivotRotation,4) ||
             !Vector(cameraRotation,4) || !Vector(cameraPosition,3,false) || !Range(distance,1e7,.001))
             throw new InvalidDataException("Invalid scenario header, clock or camera.");
@@ -257,13 +253,9 @@ public sealed class ScenarioData
         if (comm.outbox!=null)
         {
             var packets=new HashSet<string>();
-            var perBody=new Dictionary<string,int>();
             comm.outbox=comm.outbox.Where(p=>{
                 if (!GroundUplinks.Valid(p,ids,simulationSeconds) || !packets.Add(p.id))
                 { issues.Add("Invalid or duplicate uplink skipped."); return false; }
-                perBody.TryGetValue(p.body,out int count);
-                if (count>=GroundUplinks.MaxPending) { issues.Add("Excess uplink skipped."); return false; }
-                perBody[p.body]=count+1;
                 if (!sites.Contains(p.station)) p.station=0;
                 return true;
             }).ToArray();
