@@ -1,4 +1,5 @@
 using System;
+using Unity.Mathematics;
 using UnityEngine;
 
 public sealed class TrajectoryCentralBodyCache
@@ -45,60 +46,49 @@ public sealed class TrajectoryCentralBodyCache
         if (points == null || points.Length < 2 || !IsReady)
             return points;
 
-        Vector3 center = centralBodyTransform.position;
-        float radius = centralBodyRadiusWorld;
-        float radiusSquared = radius * radius;
-        float scaleY = (float)Wgs84.ContactScaleY(radius);
+        int i = FirstSurfaceContact(points, points.Length, CenterPosition, RadiusWorld, out var hit);
+        if (i < 0) return points;
+        if (i == 0) return Array.Empty<Vector3>();
 
-        for (int i = 1; i < points.Length; i++)
+        var clipped = new Vector3[i + 1];
+        Array.Copy(points, clipped, i);
+        clipped[i] = hit;
+        return clipped;
+    }
+
+    // Return the endpoint to replace, or -1 for an unobstructed path. The
+    // constellation overlay can trim its own reusable buffer without a copy.
+    internal static int FirstSurfaceContact(Vector3[] points, int count, Vector3 center, float radius,
+        out Vector3 hit)
+    {
+        hit = default;
+        if (count == 0 || radius <= 0) return -1;
+        double scaleY = Wgs84.ContactScaleY(radius);
+        double radiusSquared = (double)radius * radius;
+        var b = (points[0] - center).ToDouble3();
+        b.y *= scaleY;
+        if (math.lengthsq(b) <= radiusSquared) return 0;
+
+        for (int i = 1; i < count; i++)
         {
-            Vector3 a = points[i - 1];
-            Vector3 b = points[i];
-            Vector3 delta = b - a;
+            var a = b;
+            b = (points[i] - center).ToDouble3();
+            b.y *= scaleY;
+            var delta = b - a;
+            double approach = -math.dot(a, delta);
+            if (approach <= 0) continue;
 
-            Vector3 offset = a - center;
-            offset.y *= scaleY;
-            delta.y *= scaleY;
-            float A = Vector3.Dot(delta, delta);
-            if (A == 0f) continue;
-            float B = 2f * Vector3.Dot(offset, delta);
-            float C = Vector3.Dot(offset, offset) - radiusSquared;
+            double c = math.lengthsq(a) - radiusSquared;
+            double discriminant = approach * approach - math.lengthsq(delta) * c;
+            if (discriminant < 0) continue;
 
-            float discriminant = B * B - 4f * A * C;
-            if (discriminant < 0f)
-                continue;
-
-            float sqrt = Mathf.Sqrt(discriminant);
-            float inverse2A = 0.5f / A;
-
-            float t0 = (-B - sqrt) * inverse2A;
-            float t1 = (-B + sqrt) * inverse2A;
-
-            bool hit = false;
-            float tHit = float.PositiveInfinity;
-
-            if (t0 >= 0f && t0 <= 1f)
-            {
-                hit = true;
-                tHit = Mathf.Min(tHit, t0);
-            }
-
-            if (t1 >= 0f && t1 <= 1f)
-            {
-                hit = true;
-                tHit = Mathf.Min(tHit, t1);
-            }
-
-            if (!hit)
-                continue;
-
-            var clipped = new Vector3[i + 1];
-            Array.Copy(points, clipped, i);
-            clipped[i] = Vector3.LerpUnclamped(a, b, tHit);
-            return clipped;
+            // The first root gives entry even if both samples are outside.
+            double t = c / (approach + Math.Sqrt(discriminant));
+            if (!(t >= 0 && t <= 1)) continue;
+            hit = Vector3.LerpUnclamped(points[i - 1], points[i], (float)t);
+            return i;
         }
-
-        return points;
+        return -1;
     }
 
     public Vector3[] ClipToSingleOrbit(Vector3[] points, float fullTurnEpsilon, bool closeLoop = true)

@@ -126,8 +126,8 @@ public sealed class TrajectoryPreviewModule
         UpdateApsides(startPos, startVel, svc);
 
         // A maneuver preview is deliberately a central-body, post-burn path.
-        // Draw a closed ellipse directly when it is bound so very large orbits
-        // do not disappear at the GPU predictor's finite time horizon.
+        // Sample the full ellipse to avoid the GPU time horizon. A bound
+        // trajectory can still meet the surface before completing a lap.
         if (singleOrbit && TrajectoryConicSampler.TrySampleBoundOrbit(
                 startPos,
                 startVel,
@@ -141,7 +141,8 @@ public sealed class TrajectoryPreviewModule
                 previewRequestGeneration++;
             }
 
-            line.UpdateLine(analyticOrbit, smoothClosedLoop: true);
+            var visible = clipper(analyticOrbit);
+            line.UpdateLine(visible, smoothClosedLoop: ReferenceEquals(visible, analyticOrbit));
             previewDirty = false;
             return;
         }
@@ -178,10 +179,11 @@ public sealed class TrajectoryPreviewModule
                 }
 
                 var clipped = clipper(points);
-                if (singleOrbit)
+                bool hitSurface = !ReferenceEquals(clipped, points);
+                if (singleOrbit && !hitSurface)
                     clipped = singleOrbitClipper(clipped);
 
-                line.UpdateLine(clipped, smoothClosedLoop && singleOrbit);
+                line.UpdateLine(clipped, smoothClosedLoop && singleOrbit && !hitSurface);
                 previewDirty = false;
             },
             coalesceKey: "ManeuverPreview", j2Scale: (float)ctx.J2Scale);

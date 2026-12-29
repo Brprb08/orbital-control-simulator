@@ -6,27 +6,13 @@
         "GUID:2bafac87e7f4b9b418d9448d219b01ab",
         "GUID:d8b63aba1907145bea998dd612889d6b"
     ],
-    "includePlatforms": [],
-    "excludePlatforms": [
-        "Android",
-        "EmbeddedLinux",
-        "iOS",
+    "includePlatforms": [
+        "Editor",
+        "WindowsStandalone64",
         "LinuxStandalone64",
-        "CloudRendering",
-        "macOSStandalone",
-        "Switch",
-        "PS4",
-        "PS5",
-        "QNX",
-        "ReservedCFE",
-        "tvOS",
-        "WSA",
-        "VisionOS",
-        "WebGL",
-        "GameCoreXboxOne",
-        "XboxOne",
-        "GameCoreScarlett"
+        "macOSStandalone"
     ],
+    "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": false,
     "precompiledReferences": [],

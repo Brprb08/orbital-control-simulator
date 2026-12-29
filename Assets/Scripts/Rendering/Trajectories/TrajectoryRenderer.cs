@@ -116,6 +116,9 @@ public class TrajectoryRenderer : MonoBehaviour
     private TrajectoryCentralBodyCache centralBodyCache;
     private readonly TrajectoryPredictionState predictionState = new();
     private readonly TrajectoryPredictionRunner predictionRunner = new();
+    private readonly SatelliteContactForecast contacts = new();
+    private Vector3[] normalOrbit;
+    private bool smoothOrbit;
 
     private List<Vector3> preManeuverSnapshot;
     private float uiNextTick;
@@ -184,6 +187,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void OnDestroy()
     {
+        InvalidatePredictionWork();
         UnbindListeners();
         DisposeLineSet();
     }
@@ -432,6 +436,13 @@ public class TrajectoryRenderer : MonoBehaviour
             return;
         }
 
+        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsPendingRemoval(trackedBody))
+        {
+            InvalidatePredictionWork();
+            ClearAllLines();
+            return;
+        }
+
         UpdateTrackedBodyFrameState();
         UpdateBurnTrace();
         UpdateDeltaVUi();
@@ -439,6 +450,8 @@ public class TrajectoryRenderer : MonoBehaviour
         bool cameraOnTrackedBody = IsCameraOnTrackedBody();
         UpdateTrackedPredictionOwnership(cameraOnTrackedBody);
         TryScheduleTrackedPrediction(cameraOnTrackedBody);
+        if (cameraOnTrackedBody && predictionState.HasSourceState)
+            UpdateSatelliteContacts();
 
         RefreshOrbitUIIfNeeded();
     }
@@ -533,7 +546,7 @@ public class TrajectoryRenderer : MonoBehaviour
                 }
                 var clipper = new TrajectoryCentralBodyCache(central);
                 Vector3[] clipped = clipper.ClipTrajectorySphere(points);
-                rendezvousOrbitLine.UpdateLine(clipped, smoothClosedLoop: clipped.Length == points.Length);
+                rendezvousOrbitLine.UpdateLine(clipped, smoothClosedLoop: ReferenceEquals(clipped, points));
                 RendezvousOrbitStatus = "Target orbit: current two-body geometry, not a timed rendezvous prediction.";
             }
         }
@@ -577,6 +590,8 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void ClearLatestPrediction()
     {
+        contacts.Reset();
+        normalOrbit = null;
         ShowingKeplerOrbit = false;
         latestPrediction.Clear();
         latestPredictionBody = null;
@@ -770,7 +785,8 @@ public class TrajectoryRenderer : MonoBehaviour
             return false;
         }
 
-        predictionLine?.UpdateLine(orbit, smoothClosedLoop: true);
+        var visible = ClipTrajectorySphere(orbit);
+        DisplayOrbit(visible, ReferenceEquals(visible, orbit));
         return true;
     }
 
@@ -975,7 +991,7 @@ public class TrajectoryRenderer : MonoBehaviour
         latestPredictionBody = body;
         latestPredictionStartTime = request.Epoch;
         latestPredictionDeltaTime = 0f; // Nonuniform geometry, never a timed snapshot.
-        predictionLine?.UpdateLine(orbit, smoothClosedLoop: true);
+        DisplayOrbit(orbit, true);
         CachePredictionSourceState(body, request);
         ballisticOrbitDisplayPreferred = false;
         orbitIsDirty = false;
@@ -985,7 +1001,29 @@ public class TrajectoryRenderer : MonoBehaviour
     private void InvalidatePredictionWork()
     {
         predictionRunner.Invalidate();
+        contacts.Reset();
         forceFastSwitchPreview = false;
+    }
+
+    // Keep the normal prediction available if the other spacecraft changes
+    // course. Only the visible line stops at contact, never the guidance data.
+    private void DisplayOrbit(Vector3[] points, bool smooth)
+    {
+        normalOrbit = points;
+        smoothOrbit = smooth;
+        if (contacts.Line == null) predictionLine?.UpdateLine(points, smooth);
+    }
+
+    private void UpdateSatelliteContacts()
+    {
+        var previous = contacts.Line;
+        contacts.Update(trackedBody, bodyService, bodyRuntimeCoordinator,
+            predictionState.LastRequest, clipToSingleOrbit);
+        if (ReferenceEquals(previous, contacts.Line)) return;
+        if (contacts.Line != null)
+            predictionLine?.UpdateLine(ClipTrajectorySphere(contacts.Line));
+        else
+            predictionLine?.UpdateLine(normalOrbit, smoothOrbit);
     }
 
     private void ApplyPredictionResult(
@@ -1017,18 +1055,13 @@ public class TrajectoryRenderer : MonoBehaviour
         }
         Vector3[] clippedPoints = ClipTrackedPrediction(rawPoints);
 
-        // Keep the immediate post-burn ellipse if the capped numerical
-        // result has not made a complete revolution yet. A completed numerical
-        // path still wins, preserving the predictor's drag/third-body model.
-        bool numericalPathClosed = clippedPoints.Length < rawPoints.Length;
-        if (ballisticOrbitDisplayPreferred && !numericalPathClosed)
-            RenderBallisticOrbit();
-        else
-        {
-            predictionLine?.UpdateLine(clippedPoints, smoothClosedLoop: true);
-            if (numericalPathClosed)
-                ballisticOrbitDisplayPreferred = false;
-        }
+        // Both clippers return the input unchanged until they find an endpoint.
+        // A hit on the final segment replaces only the last point, so comparing
+        // lengths would let the post-burn ellipse overwrite a real impact.
+        bool horizonLimited = ReferenceEquals(clippedPoints, rawPoints);
+        ballisticOrbitDisplayPreferred = ballisticOrbitDisplayPreferred && horizonLimited && RenderBallisticOrbit();
+        if (!ballisticOrbitDisplayPreferred)
+            DisplayOrbit(clippedPoints, true);
 
         CachePredictionSourceState(body, request);
         orbitIsDirty = false;
@@ -1110,14 +1143,14 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         // The live orbit and pre-burn snapshot describe unpowered flight.
         // Only ShowRendezvousPlan ends at the predicted intercept time.
-        points = ClipTrajectorySphere(points);
+        var clipped = ClipTrajectorySphere(points);
 
         if (clipToSingleOrbit && centralBodyCache != null)
-            points = centralBodyCache.ClipToSingleOrbit(points, fullTurnEpsilon,
-                closeLoop: trackedBody == null ||
-                    (trackedBody.J2Scale == 0 && !dragRefreshPolicy.DragRefreshOrbitActive));
+            clipped = centralBodyCache.ClipToSingleOrbit(clipped, fullTurnEpsilon,
+                closeLoop: ReferenceEquals(clipped, points) && (trackedBody == null ||
+                    (trackedBody.J2Scale == 0 && !dragRefreshPolicy.DragRefreshOrbitActive)));
 
-        return points;
+        return clipped;
     }
 
     private Vector3[] ClipPreviewToSingleOrbit(Vector3[] points)

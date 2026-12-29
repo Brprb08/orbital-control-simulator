@@ -188,6 +188,236 @@ public class TrajectoryRenderer_EditModeTests
         return body;
     }
 
+    private NBody SetUpDescendingOrbit(float perigee = 500)
+    {
+        BuildRenderer();
+        var body = CreateBodyWithState("Descending", new double3(700, 0, 0),
+            new double3(0, 0, ComputeApoapsisSpeed(perigee, 700)), 0);
+        InvokePrivateMethod(tr, "RefreshCentralBodyCache", true);
+        tr.SetTrackedBody(body);
+        return body;
+    }
+
+    private void AssertEndsAtEarth(ProceduralLineRenderer line)
+    {
+        var points = line.GetWorldPointsCopy();
+        Assert.GreaterOrEqual(points.Length, 2);
+        Assert.AreEqual(Vector3.right * 700, points[0]);
+        Assert.AreEqual(rig.Earth.radius, points[^1].magnitude, .001f);
+        Assert.Greater(points[^1].z, 0, "Must end at entry, not exit.");
+        for (int i = 0; i + 1 < points.Length; i++)
+            Assert.GreaterOrEqual(points[i].magnitude, rig.Earth.radius - .001f);
+    }
+
+    [Test]
+    public void EarthImpact_placement_and_planned_maneuver_stop_at_first_contact()
+    {
+        var body = SetUpDescendingOrbit();
+        tr.QuickPreviewOnceLong(body.transform.position, body.velocity, body.mass);
+        AssertEndsAtEarth(tr.previewLine);
+        tr.CommitPreviewAsPlannedManeuver();
+        AssertEndsAtEarth(tr.plannedManeuverLine);
+    }
+
+    [Test]
+    public void EarthImpact_immediate_post_burn_orbit_stops_at_first_contact()
+    {
+        SetUpDescendingOrbit();
+        InvokePrivateMethod(tr, "HandleThrustStopped");
+        AssertEndsAtEarth(tr.predictionLine);
+    }
+
+    [Test]
+    public void EarthImpact_on_final_display_segment_overrides_a_safe_ballistic_orbit()
+    {
+        var body = SetUpDescendingOrbit(670);
+        InvokePrivateMethod(tr, "HandleThrustStopped");
+        var orbit = tr.predictionLine.GetWorldPointsCopy();
+        Assert.Greater(orbit.Length, 2);
+        Assert.AreEqual(orbit[0], orbit[^1]);
+        var timed = new[] { new Vector3(650, 0, 10) };
+        var display = new[] { body.transform.position, timed[0], new Vector3(625, 0, 20) };
+        var request = new TrajectoryPredictionRequest(2, 5, 0, 1, false,
+            TrajectoryPredictionBackend.NativeMatched, 2);
+        InvokePrivateMethod(tr, "ApplyPredictionResult", body, timed, request, 5f, display);
+        AssertEndsAtEarth(tr.predictionLine);
+        CollectionAssert.AreEqual(timed, tr.latestPrediction);
+    }
+
+    [Test]
+    public void EarthImpact_safe_preview_still_draws_a_closed_orbit()
+    {
+        var body = SetUpDescendingOrbit(670);
+        tr.QuickPreviewOnceLong(body.transform.position, body.velocity, body.mass);
+        var points = tr.previewLine.GetWorldPointsCopy();
+        Assert.Greater(points.Length, 2);
+        Assert.AreEqual(points[0], points[^1]);
+    }
+
+    [Test]
+    public void EarthImpact_crossing_between_two_exterior_samples_stops_at_polar_surface()
+    {
+        SetUpDescendingOrbit();
+        var center = new Vector3(12, -24, 8);
+        rig.Earth.transform.position = center;
+        var cache = new TrajectoryCentralBodyCache(rig.Earth);
+        var path = new[] { center + Vector3.up * 700, center - Vector3.up * 700 };
+        var clipped = cache.ClipTrajectorySphere(path);
+        Assert.AreNotSame(path, clipped);
+        Assert.AreEqual(2, clipped.Length);
+        Assert.AreEqual(rig.Earth.radius * Wgs84.AxisRatio, clipped[1].y - center.y, .001);
+        Assert.AreEqual(center - Vector3.up * 700, path[1]);
+    }
+
+    [Test]
+    public void EarthImpact_no_outbound_arc_when_prediction_starts_inside_Earth()
+    {
+        SetUpDescendingOrbit();
+        var cache = new TrajectoryCentralBodyCache(rig.Earth);
+        Assert.IsEmpty(cache.ClipTrajectorySphere(new[] { Vector3.right * 620, Vector3.right * 700 }));
+    }
+
+    private double SetUpCrossing(double phase, bool prograde = false)
+    {
+        BuildRenderer();
+        rig.Earth.trueMass = 5.972e24;
+        double mu = PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms;
+        double speed = math.sqrt(mu / 700);
+        var ship = rig.Satellites[0];
+        var target = rig.Satellites[1];
+        ship.radius = target.radius = .001f; // 10 m each
+        ship.dragCoefficient = target.dragCoefficient = 0;
+        ship.state.position = new double3(700, 0, 0);
+        ship.state.velocity = new double3(0, 0, speed);
+        target.state.position = new double3(math.cos(phase), 0, math.sin(phase)) * 700;
+        target.state.velocity = new double3(-math.sin(phase), 0, math.cos(phase)) * (prograde ? speed : -speed);
+        tr.SetTrackedBody(ship);
+        return mu;
+    }
+
+    private SatelliteContactForecast.Coast CoastOf(NBody body) =>
+        new SatelliteContactForecast.Coast(body, rig.Earth, 0);
+
+    [Test]
+    public void SatelliteImpact_stops_at_first_contact_between_samples_even_if_the_later_target_is_first()
+    {
+        double mu = SetUpCrossing(.01);
+        var ship = rig.Satellites[0];
+        var target = rig.Satellites[1];
+        var nearTarget = CoastOf(target);
+        var first = SatelliteContactForecast.Predict(CoastOf(ship), new[] { nearTarget },
+            double3.zero, mu, rig.Earth.radius, 60, default);
+        double expected = (.005 - math.asin(.001 / 700)) * 700 / math.sqrt(mu / 700);
+        Assert.AreEqual(expected, first.Seconds, .00001);
+        Assert.Less(first.Seconds, 5);
+        Assert.AreEqual(2, first.Points.Length);
+        Assert.AreEqual(700 * math.sin(.005) - .001, first.Points[^1].z, .0001);
+
+        target.state.position = new double3(math.cos(.02), 0, math.sin(.02)) * 700;
+        target.state.velocity = new double3(math.sin(.02), 0, -math.cos(.02)) * math.sqrt(mu / 700);
+        var result = SatelliteContactForecast.Predict(CoastOf(ship), new[] { CoastOf(target), nearTarget },
+            double3.zero, mu, rig.Earth.radius, 60, default);
+        Assert.AreEqual(1, result.Index);
+        Assert.AreEqual(expected, result.Seconds, .00001);
+    }
+
+    [Test]
+    public void SatelliteImpact_shared_orbit_at_different_times_does_not_produce_a_collision()
+    {
+        double mu = SetUpCrossing(.01, prograde: true);
+        var result = SatelliteContactForecast.Predict(CoastOf(rig.Satellites[0]),
+            new[] { CoastOf(rig.Satellites[1]) }, double3.zero, mu, rig.Earth.radius, 6000, default);
+        Assert.IsNull(result.Points);
+    }
+
+    [TestCase(0)]
+    [TestCase(1)]
+    public void SatelliteImpact_cannot_assume_a_coast_beyond_either_ships_next_burn(int index)
+    {
+        double mu = SetUpCrossing(.01);
+        rig.Satellites[index].Onboard.Enqueue(new ManeuverNode { burnTime = 2 });
+        var result = SatelliteContactForecast.Predict(CoastOf(rig.Satellites[0]),
+            new[] { CoastOf(rig.Satellites[1]) }, double3.zero, mu, rig.Earth.radius, 60, default);
+        Assert.IsNull(result.Points);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void SatelliteImpact_clips_only_the_display_and_restores_it_if_the_target_burns(bool kepler)
+    {
+        SetUpCrossing(.01);
+        var ship = rig.Satellites[0];
+        var request = new TrajectoryPredictionRequest(3000, 5, 0, 1, false,
+            kepler ? TrajectoryPredictionBackend.GpuGravity : TrajectoryPredictionBackend.NativeMatched, 2500);
+        if (kepler)
+            Assert.IsTrue((bool)InvokePrivateMethod(tr, "TryDisplayKeplerOrbit", ship, request));
+        else
+        {
+            var points = new[] { new Vector3(700, 0, 4), new Vector3(700, 0, 8), new Vector3(700, 0, 12) };
+            var display = new[] { ship.state.position.ToVector3(), points[0], points[1], points[2] };
+            InvokePrivateMethod(tr, "ApplyPredictionResult", ship, points, request, 5f, display);
+        }
+        var original = tr.predictionLine.GetWorldPointsCopy();
+        var guidance = tr.latestPrediction.ToArray();
+        var forecast = GetPrivateField<SatelliteContactForecast>(tr, "contacts");
+        Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
+        {
+            InvokePrivateMethod(tr, "UpdateSatelliteContacts");
+            return forecast.Line != null;
+        }, 3000));
+        var visible = tr.predictionLine.GetWorldPointsCopy();
+        Assert.AreEqual(3.49899f, visible[^1].z, .0001f);
+        CollectionAssert.AreEqual(guidance, tr.latestPrediction);
+        rig.Satellites[1].isThrusting = true;
+        InvokePrivateMethod(tr, "UpdateSatelliteContacts");
+        CollectionAssert.AreEqual(original, tr.predictionLine.GetWorldPointsCopy());
+    }
+
+    [Test]
+    public void SatelliteImpact_clears_a_published_orbit_while_removal_is_pending()
+    {
+        SetUpCrossing(.01);
+        tr.predictionLine.UpdateLine(new[] { Vector3.right * 700, Vector3.forward * 700 });
+        rig.Ctx.BodyRuntimeCoordinator.HandleSatelliteCollision(rig.Satellites[0], rig.Satellites[1], double3.zero);
+        InvokePrivateMethod(tr, "Update");
+        Assert.IsFalse(tr.predictionLine.HasPoints);
+    }
+
+    [Test]
+    public void SatelliteImpact_high_speed_near_miss_keeps_the_orbit()
+    {
+        double mu = SetUpCrossing(.01);
+        // Thirty metres between orbit planes at the crossing, with 20 m combined radii.
+        rig.Satellites[1].state.position.y += .003;
+        var result = SatelliteContactForecast.Predict(CoastOf(rig.Satellites[0]),
+            new[] { CoastOf(rig.Satellites[1]) }, double3.zero, mu, rig.Earth.radius, 10, default);
+        Assert.IsNull(result.Points);
+    }
+
+    [Test]
+    public void SatelliteImpact_already_touching_leaves_no_future_line()
+    {
+        double mu = SetUpCrossing(0);
+        var hit = SatelliteContactForecast.Predict(CoastOf(rig.Satellites[0]),
+            new[] { CoastOf(rig.Satellites[1]) }, double3.zero, mu, rig.Earth.radius, 60, default);
+        Assert.IsEmpty(hit.Points);
+    }
+
+    [Test]
+    public void SatelliteImpact_cannot_follow_an_earlier_Earth_impact()
+    {
+        double mu = SetUpCrossing(.01);
+        var ship = rig.Satellites[0];
+        var other = rig.Satellites[1];
+        ship.state.position = new double3(638, 0, 0);
+        other.state.position = new double3(640, 0, 0);
+        ship.state.velocity = new double3(-.5, 0, 0);
+        other.state.velocity = new double3(-1, 0, 0);
+        var hit = SatelliteContactForecast.Predict(CoastOf(ship), new[] { CoastOf(other) },
+            double3.zero, mu, rig.Earth.radius, 6, default);
+        Assert.IsNull(hit.Points);
+    }
+
     private static float ComputePerigeeSpeed(float perigeeRadiusUnits, float apogeeRadiusUnits)
     {
         float mu = PhysicsConstants.G * 5.972e24f;

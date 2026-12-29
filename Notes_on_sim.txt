@@ -1,0 +1,4 @@
+1. There is a weird click bug with the time slider in fleet management, clicking the left ~80% of it does not register? 
+2. Draft says ISS misses when i do the nasa near space sample, yet within 24 hours it links with one of the stations? so is the dealine less than that or something? Sat2 as well? Like what is the deadline i guess? Honestly i dont understand these draft vs current really idk.
+
+The rest you handled seems good. 

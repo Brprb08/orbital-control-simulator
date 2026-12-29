@@ -128,7 +128,14 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
                    math.length(p) <= SimulationLimits.MaxBodyDistanceUnits)
             {
                 path.points[n++] = (p + center).ToVector3();
-                if (math.length(p) <= earth.radius) break;
+                if (Wgs84.Inside(p, earth.radius)) break;
+            }
+            int entry = TrajectoryCentralBodyCache.FirstSurfaceContact(
+                path.points, n, center.ToVector3(), earth.radius, out var hit);
+            if (entry >= 0)
+            {
+                path.points[entry] = hit;
+                n = entry + 1;
             }
             path.valid = n > 1;
             if (path.valid) path.line.UpdateLine(path.points, n);

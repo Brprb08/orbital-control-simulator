@@ -39,6 +39,12 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         minutes=PlayerPrefs.GetInt(prefs+"Minutes",Application.isEditor ? 0 : 5);
         slots=PlayerPrefs.GetInt(prefs+"Slots",3);
         startup=PlayerPrefs.GetInt(prefs+"Startup",Application.isEditor ? 1 : 0);
+        if (PlayerSmokeTest.Requested)
+        {
+            // Never resume or autosave a user's flight during a packaging check.
+            startup=1;
+            minutes=0;
+        }
         if (startup < 0 || startup >= startChoices.Length) startup=Application.isEditor ? 1 : 0;
         if (Array.IndexOf(intervalChoices,minutes)<0) minutes=0;
         if (Array.IndexOf(slotChoices,slots)<0) slots=3;
@@ -58,6 +64,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private void Start()
     {
         if (restoring) return;
+        if (PlayerSmokeTest.Requested) StartCoroutine(PlayerSmokeTest.Run(ctx));
         if (startup != 1)
         {
             startupScreen=true;

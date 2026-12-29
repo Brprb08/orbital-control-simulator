@@ -8,6 +8,9 @@ public class QuitOnEscape : MonoBehaviour
 
     private void Update()
     {
+        if (!Application.isEditor && Input.GetKeyDown(KeyCode.F11))
+            Screen.fullScreenMode = Screen.fullScreen ? FullScreenMode.Windowed : FullScreenMode.FullScreenWindow;
+
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
         if (FindFirstObjectByType<ScenarioMenu>()) return;
         var selected = EventSystem.current?.currentSelectedGameObject;

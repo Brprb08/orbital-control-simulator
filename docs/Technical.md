@@ -56,6 +56,8 @@ The line drawn for an orbit depends on the calculation.
 - A numerical gravity preview can use RK4 on the GPU, including J2.
 - For drag-sensitive coasts and finite burns, [`TrajectoryMatchedPredictor`](../Assets/Scripts/Rendering/Trajectories/Utils/TrajectoryMatchedPredictor.cs) and [`ManeuverBurnPredictor`](../Assets/Scripts/Gameplay/Maneuvers/Prediction/ManeuverBurnPredictor.cs) use the native flight solver.
 
+The tracked orbit stops at Earth or the first predicted [satellite collision](../Assets/Scripts/Rendering/Trajectories/Utils/SatelliteContactForecast.cs). Crossing orbits only count if both spacecraft get there at the same time, within their combined radii. The check runs up to the next burn on either craft and resumes once both are coasting.
+
 The next node starts from the position, velocity, mass and remaining fuel predicted at the previous cutoff. Once a node is committed, the editor can release the samples used to position it. The onboard queue holds up to four burns.
 
 [`FleetCommand`](../Assets/Scripts/Gameplay/Flight/FleetCommand.cs) works through the existing schedule for each recipient. **Target altitude** solves for the inspected spacecraft and applies that delta-v to the selection. Differences in starting orbit, mass or thrust can give different burn durations and final altitudes.
@@ -150,8 +152,33 @@ These results came from a Windows Edit Mode run in Unity 6000.0.28f1.
 
 Open **Window → General → Test Runner → EditMode** to run the checks. [Flight accuracy tests](../Assets/Tests/EditMode/GameplayTests/FlightExecution_Accuracy.cs) also include `Warp_matches_one_speed_four_burn_flight`, which compares a four-burn flight at different warp settings. The [fleet test](../Assets/Scripts/Core/Scenarios/Tests/FleetOperationsTests.cs), `StaggeredAntiNormalBurnsMatchEachAscendingNodePreview`, checks agreement between the plan and the flown trajectory using the same force model.
 
-## Building on Windows
+## Desktop builds
 
-For a standalone player, open **File → Build Profiles**, choose Windows x86-64, include `Assets/Scenes/OrbitSimulation.unity` and select **Build And Run**. Keep the data folder and libraries beside the executable.
+To build all three ZIPs, save your changes in Unity and run this from the project root. On Windows you can also double-click [Build Desktop.cmd](../Build%20Desktop.cmd).
 
-To rebuild the native plugin, follow the [C++ build instructions](../Assets/Plugins/Source/SourceAndBuildInfo.md). Close Unity before replacing `Assets/Plugins/x86_64/PhysicsPlugin.dll`. Reopen it to load the new binary.
+```sh
+python tools/build_desktop.py
+```
+
+You'll need Python 3.10 or newer and an activated **Unity 6000.0.85f2** editor with the Mono build modules for the platforms you select. The [build script](../tools/build_desktop.py) looks under Unity Hub's default install path and, on Windows, `%LOCALAPPDATA%\Unity\Editors`. Use `--unity` or `UNITY_EDITOR` to point at a different editor executable. The release editor includes [Unity's desktop security fix](https://unity.com/security/sept-2025-01/remediation).
+
+The script copies the saved Assets, Packages and ProjectSettings into a temporary project. That includes local changes, even files you haven't committed. Unity can stay open. Package upgrades and platform switches happen in the copy. Only the shader cache is reused from `Builds/DesktopLibrary` for the next build.
+
+| What you want | Command |
+| --- | --- |
+| ZIPs named after the current Git tag or commit | `python tools/build_desktop.py` |
+| A release with your own label | `python tools/build_desktop.py --label v0.2.0` |
+| A Windows build only | `python tools/build_desktop.py --targets windows` |
+| Linux and macOS | `python tools/build_desktop.py --targets linux macos` |
+
+Look in `Builds/Releases` for the ZIPs and SHA-256 checksums. Reusing a label replaces that platform's ZIP. Labels only affect the package, leaving Unity's product version and save location alone. Nothing gets uploaded.
+
+| Target | Open after extraction |
+| --- | --- |
+| Windows x64 | `OrbitalControlSimulator.exe` |
+| Linux x64 | `OrbitalControlSimulator.x86_64` |
+| macOS, Intel and Apple silicon | `OrbitalControlSimulator.app` |
+
+Each archive includes the player, its data, the [native physics plugin](../Assets/Plugins/Source/SourceAndBuildInfo.md) and a short getting-started note. The script checks for the game assembly, scene bootstrap and target plugin, tests the archive and runs the host platform's player in batch mode when it's among the selected targets. That test advances the sandbox for a simulated second and checks that a satellite moved. It skips the user's startup save and disables autosaves. Logs are under `Builds`.
+
+Before publishing, test the graphics and controls on each OS. For Mac downloads, [sign and notarize the application](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) with your Apple Developer ID. The build script has no publishing or Developer ID credentials.

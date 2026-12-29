@@ -197,7 +197,7 @@ public sealed partial class ScenarioMenu
 
     private void Main()
     {
-        Page("Orbital Control Simulator","Choose a starting point",status ?? "",
+        Page("Orbital Control Simulator","Choose a starting point",status ?? (Application.isEditor ? "" : "F11    Toggle fullscreen"),
             startupScreen ? null : (Action)Home);
         Landing();
         if (!startupScreen) Option("Return to sandbox",Close);

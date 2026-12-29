@@ -160,9 +160,14 @@ public partial class FlightExecution_EditModeTests
         int collisions = 0;
         double impactFuel = 0, impactDv = 0;
         nodes.RendezvousEnded += (result, message) => { outcome = result; reason = message; };
-        rig.Ctx.BodyRuntimeCoordinator.SatellitesCollided += (x, y, _) =>
+        double3? predictedContact = null;
+        rig.Ctx.BodyRuntimeCoordinator.SatellitesCollided += (x, y, contact) =>
         {
             Assert.IsTrue((x == body && y == target) || (x == target && y == body));
+            Assert.IsTrue(predictedContact.HasValue, "Missing coast prediction before intercept.");
+            double miss = math.distance(predictedContact.Value, contact) * Metres;
+            TestContext.WriteLine($"Coast line endpoint vs. live contact: {miss:F3} m");
+            Assert.Less(miss, 5);
             impactFuel = body.FuelMassKilograms;
             impactDv = body.DeliveredDeltaVMetersPerSecond;
             collisions++;
@@ -173,6 +178,17 @@ public partial class FlightExecution_EditModeTests
         for (int i = 0; i <= plan.ArrivalSeconds / 5 + 2 && outcome == null; i++)
         {
             double remaining = plan.ArrivalSeconds - runtime.SimulationTimeSeconds;
+            // Check the line from the final coast against the actual live collision.
+            if (mode == Mode.Intercept && !predictedContact.HasValue && remaining <= 240 && body.NextCommand == null)
+            {
+                var earth = rig.Earth;
+                var ship = new SatelliteContactForecast.Coast(body, earth, runtime.SimulationTimeSeconds);
+                var other = new SatelliteContactForecast.Coast(target, earth, runtime.SimulationTimeSeconds);
+                var hit = SatelliteContactForecast.Predict(ship, new[] { other }, earth.state.position,
+                    Mu, earth.radius, remaining + 5, default);
+                Assert.NotNull(hit.Points);
+                predictedContact = hit.Points[^1].ToDouble3();
+            }
             step((float)Math.Clamp(remaining, .00001, 5));
         }
         Assert.AreEqual(ManeuverNodeManager.RendezvousOutcome.Succeeded, outcome, reason);

@@ -1,12 +1,12 @@
 # Orbital Control Simulator
 
-Fly a satellite by hand, plan a rendezvous or run a whole constellation from the ground. Built in Unity for Windows.
+Fly a satellite by hand, plan a rendezvous or run a whole constellation from the ground. Built in Unity for Windows, Linux and macOS.
 
 I used to watch SpaceX launches for the booster landings. At some point I realized I had no idea what the payload was doing by then.
 
 So I put a gray sphere in orbit around another gray sphere, and then never really stopped working on this.
 
-[Watch the demo](https://youtu.be/w0mEL8PJFN0) · [Run it](#run-it) · [User guide](docs/User-Guide.md) · [Gallery](docs/Gallery.md) · [Technical notes](docs/Technical.md)
+[Watch the demo](https://youtu.be/w0mEL8PJFN0) · [Download and run](#run-it) · [User guide](docs/User-Guide.md) · [Gallery](docs/Gallery.md) · [Technical notes](docs/Technical.md)
 
 Five circular orbits, ten satellites on each. I told all 50 to speed up by 640 m/s.
 
@@ -44,6 +44,10 @@ To [check the math](docs/Technical.md#validation), I turned off drag and Earth's
 
 ## Run it
 
-You'll need **64-bit Windows** and **Unity 6000.0.28f1**. The compiled physics plugin is included.
+Grab the ZIP for your system from [Releases](https://github.com/Brprb08/orbital-control-simulator/releases). Under **Assets**, look for `-windows.zip`, `-linux.zip` or `-macos.zip`. GitHub's **Source code** ZIP is the Unity project.
 
-Open the project in Unity Hub, load `Assets/Scenes/OrbitSimulation.unity` and press **Play**. The Editor starts in the sandbox by default. **Open Tutorial** covers the controls.
+Extract the whole ZIP and open **OrbitalControlSimulator**. You don't need Unity. Pick **Start with tutorial** or **Default simulation**. **F11** toggles fullscreen.
+
+I've tested the Windows build and tried Linux in WSL. The Mac build is untested and hasn't been notarized yet.
+
+From source, open the project in Unity Hub, load `Assets/Scenes/OrbitSimulation.unity` and press **Play**. The project uses **Unity 6000.0.28f1**. I use a [separate build command](docs/Technical.md#desktop-builds) for the standalone players.

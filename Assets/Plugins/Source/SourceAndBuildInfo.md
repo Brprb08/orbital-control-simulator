@@ -1,27 +1,36 @@
-### N-Body Simulation Source Code
+# Desktop physics plugin
 
-This folder contains the C++ source file (`Dopri54Physics.cpp`) used to build the native plugin (`PhysicsPlugin.dll`) for the Unity simulation. The compiled DLL is located in `Assets/Plugins/x86_64`.
+Unity calls the C++17 solver in [Dopri54Physics.cpp](Dopri54Physics.cpp) through [NativePhysics](../../Scripts/Physics/Integration/NativePhysics.cs). The import name is `PhysicsPlugin` on all three platforms.
 
-### Purpose
+| Target | Library relative to Assets/Plugins |
+| --- | --- |
+| Windows x64 | `x86_64/PhysicsPlugin.dll` |
+| Linux x64 | `x86_64/libPhysicsPlugin.so` |
+| macOS Intel and Apple silicon | `libPhysicsPlugin.dylib` |
 
-This code handles the native gravity, force accumulation, and Dormand-Prince integration used by the runtime physics plugin. Included here for transparency and to allow modification or rebuilding if needed.
+## Building a player
 
-### How to Build the DLL
+[Desktop builds](../../../docs/Technical.md#desktop-builds) reuse the included binaries while the solver source matches the recorded SHA-256. If the source changes, [the native build helper](../../../tools/desktop_physics.py) compiles fresh binaries for the requested platforms in the temporary project. To force that step, run this at the repository root.
 
-1. Use any C++ compiler that supports dynamic linking.
-2. Compile the source into a Windows DLL using a command like:
-
-```text
-g++ -std=c++17 -O2 -shared -static-libgcc -static-libstdc++ -o PhysicsPlugin.dll Dopri54Physics.cpp
+```sh
+python tools/build_desktop.py --rebuild-physics
 ```
 
-### Replacing the DLL in Unity
+On Windows the helper uses MinGW-w64 `g++` for Windows, WSL with `g++` for Linux, and Zig 0.14.1 with `llvm-lipo` for the two Mac architectures. It checks `ZIG`, then PATH, then `Builds/_tools/zig-x86_64-windows-0.14.1/zig.exe`. Linux can build its own library with `g++`. On macOS the helper uses Apple's `clang++` for a universal library. Pass `--targets windows`, `--targets linux` or `--targets macos` to limit the build.
 
-- Save your scene and close Unity Editor first; Windows locks loaded native plugins.
-- Go to `Assets/Plugins/x86_64/`
-- Replace the existing `PhysicsPlugin.dll` with your newly compiled version
-- Reopen Unity to load the replacement plugin. A project refresh does not unload the old DLL.
+## Updating the libraries used by the Editor
 
-### Notes
+Close Unity before replacing a loaded plugin. From the project root run the command for your system.
 
-Unity does not directly use the `.cpp` file, only the compiled DLL. This file is included for review, debugging, or extending the physics logic.
+```sh
+# Windows (MinGW-w64)
+g++ -std=c++17 -O2 -static -shared Assets/Plugins/Source/Dopri54Physics.cpp -o Assets/Plugins/x86_64/PhysicsPlugin.dll
+
+# Linux
+g++ -std=c++17 -O2 -fvisibility=hidden -fPIC -shared -static-libgcc -static-libstdc++ Assets/Plugins/Source/Dopri54Physics.cpp -o Assets/Plugins/x86_64/libPhysicsPlugin.so
+
+# macOS
+clang++ -std=c++17 -O2 -fvisibility=hidden -arch x86_64 -arch arm64 -mmacosx-version-min=11.0 -dynamiclib -Wl,-install_name,@rpath/libPhysicsPlugin.dylib Assets/Plugins/Source/Dopri54Physics.cpp -o Assets/Plugins/libPhysicsPlugin.dylib
+```
+
+Keep each library's `.meta` file. Only update `PREBUILT_SOURCE` in the helper once all three binaries have been rebuilt and checked. It uses the SHA-256 of the UTF-8 source with LF line endings. Windows uses a thread pool for larger batches. Linux and macOS currently use the serial loop.

@@ -393,14 +393,21 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private bool TrySweptContact(int a, int b, double duration, double radius,
         out double fraction, out double3 position)
     {
-        // Relative Hermite motion expressed as cubic Bezier controls for recursive contact checks.
-        double3 r0 = stepStartPositionBuffer[a] - stepStartPositionBuffer[b];
-        double3 r3 = positionBuffer[a] - positionBuffer[b];
-        double3 r1 = r0 + (stepStartVelocityBuffer[a] - stepStartVelocityBuffer[b]) * (duration / 3);
-        double3 r2 = r3 - (velocityBuffer[a] - velocityBuffer[b]) * (duration / 3);
-        bool hit = ContactOnCurve(r0, r1, r2, r3, radius, 0, 1, out fraction);
+        bool hit = RelativeContact(stepStartPositionBuffer[a] - stepStartPositionBuffer[b],
+            stepStartVelocityBuffer[a] - stepStartVelocityBuffer[b],
+            positionBuffer[a] - positionBuffer[b], velocityBuffer[a] - velocityBuffer[b],
+            duration, radius, out fraction);
         position = hit ? Hermite(stepStartPositionBuffer[a], stepStartVelocityBuffer[a], positionBuffer[a], velocityBuffer[a], duration, fraction) : default;
         return hit;
+    }
+
+    // Flight and the unpowered orbit preview use the same first-entry test.
+    internal static bool RelativeContact(double3 r0, double3 v0, double3 r3, double3 v3,
+        double duration, double radius, out double fraction)
+    {
+        double3 r1 = r0 + v0 * (duration / 3);
+        double3 r2 = r3 - v3 * (duration / 3);
+        return ContactOnCurve(r0, r1, r2, r3, radius, 0, 1, out fraction);
     }
 
     private static bool ContactOnCurve(double3 p0, double3 p1, double3 p2, double3 p3,
@@ -554,7 +561,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return false;
     }
 
-    private static double3 Hermite(double3 p0, double3 v0, double3 p1, double3 v1,
+    internal static double3 Hermite(double3 p0, double3 v0, double3 p1, double3 v1,
         double duration, double t)
     {
         // Cubic Hermite interpolation matches positions and velocities at both endpoints.

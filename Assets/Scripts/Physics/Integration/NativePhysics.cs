@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using Unity.Mathematics;
@@ -74,28 +73,16 @@ public static class NativePhysics
     internal static extern double PreviewDragCoast(ref double3 position, ref double3 velocity,
         double mu, double seconds, double mass, float cd, float area, double j2Scale, double nextStep);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LoadLibrary(string dllToLoad);
-
     static NativePhysics()
     {
-        string unityPluginsPath = Path.Combine(Application.dataPath, "Plugins/x86_64/PhysicsPlugin.dll");
-        Debug.Log("[NATIVE PHYSICS]: Checking for DLL");
-        if (File.Exists(unityPluginsPath))
-            Debug.Log("[NATIVE PHYSICS]: DLL exists at expected path!");
-        else
-            Debug.LogError("[NATIVE PHYSICS]: DLL NOT FOUND! Check file path.");
-
-        IntPtr handle = LoadLibrary(unityPluginsPath);
-        if (handle != IntPtr.Zero)
+        // Unity resolves the extensionless import for the current editor or player.
+        try { SupportsOrbitalSteering = OrbitalSteeringVersion() >= 1; }
+        catch (EntryPointNotFoundException) { Debug.LogWarning("Restart Unity to enable continuous orbital steering."); }
+        catch (DllNotFoundException)
         {
-            try { SupportsOrbitalSteering = OrbitalSteeringVersion() >= 1; }
-            catch (EntryPointNotFoundException) { Debug.LogWarning("Restart Unity to enable continuous orbital steering."); }
+            Debug.LogError("PhysicsPlugin could not load. Check the native library and its dependencies for this OS and CPU.");
+            throw;
         }
-        if (handle == IntPtr.Zero)
-            Debug.LogError($"[NATIVE PHYSICS]: DLL load failed! Error Code: {Marshal.GetLastWin32Error()}");
-        else
-            Debug.Log("[NATIVE PHYSICS]: DLL loaded successfully");
     }
 
     /// <summary>Explicit fixed-step reference and fallback for display integration.</summary>
