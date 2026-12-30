@@ -22,6 +22,27 @@ public static class OrbitalCalculations
 
     private const double TwoPi = 2.0 * Math.PI;
 
+    // Target direction projected into the observer's orbital plane. A positive
+    // angle is ahead in the direction of travel, including retrograde orbits.
+    internal static double PhaseDegrees(double3 position, double3 velocity, double3 target)
+    {
+        var normal = math.normalizesafe(math.cross(position, velocity));
+        if (math.lengthsq(normal) == 0) return double.NaN;
+        double x = math.dot(position, target);
+        double y = math.dot(math.cross(normal, position), target);
+        return x == 0 && y == 0 ? double.NaN : math.degrees(math.atan2(y, x));
+    }
+
+    // Instantaneous two-body period for a relative state. Perturbations can
+    // change the orbit during this interval. Open orbits have no period.
+    internal static double OsculatingPeriod(double3 position, double3 velocity, double mu)
+    {
+        double inverseAxis = 2 / math.length(position) - math.lengthsq(velocity) / mu;
+        if (!(inverseAxis > 0 && mu > 0)) return double.NaN;
+        double a = 1 / inverseAxis;
+        return TwoPi * Math.Sqrt(a * a * a / mu);
+    }
+
     private static double Clamp(double value, double min, double max) =>
         value < min ? min : (value > max ? max : value);
 

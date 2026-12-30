@@ -31,7 +31,7 @@ public class NodeDragHandle : MonoBehaviour
 
     private void OnMouseDown()
     {
-        if (manager != null && manager.timeController?.IsPlanningHeld != true &&
+        if (manager != null && manager.CanDragNode &&
             manager.EditingNode?.marker == gameObject && !UIHelpers.PointerOverUI(Input.mousePosition))
             BeginDrag();
     }
@@ -48,7 +48,7 @@ public class NodeDragHandle : MonoBehaviour
 
     private void Update()
     {
-        var node = manager != null && manager.timeController?.IsPlanningHeld != true ? manager.EditingNode : null;
+        var node = manager != null && manager.CanDragNode ? manager.EditingNode : null;
         if (node == null || node.isFinalized || node.marker != gameObject ||
             node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2)
         {

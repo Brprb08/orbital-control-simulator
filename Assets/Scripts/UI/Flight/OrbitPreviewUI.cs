@@ -9,16 +9,19 @@ public class OrbitPreviewUI : MonoBehaviour
     public TMP_Text previewApoapsisLabel;
     public TMP_Text previewPeriodLabel;
     public TMP_Text previewInclinationLabel;
+    public TMP_Text previewEccentricityLabel;
     public TMP_Text previewCountdown;
 
     private double lastSecond = -1;
+    private double? draftDeltaV;
 
     [SerializeField] private RectTransform panel;
 
     private void Awake() => Clear();
 
     public void Show(OrbitalParameters before, OrbitalParameters after, float radius,
-        double? fuelLimitSeconds = null, bool queued = false, double? fuelRemainingKg = null)
+        double? fuelLimitSeconds = null, bool queued = false, double? fuelRemainingKg = null,
+        double? deltaVMps = null)
     {
         if (!after.isValid)
         {
@@ -27,6 +30,8 @@ public class OrbitPreviewUI : MonoBehaviour
         }
 
         if (panel) UIHelpers.SetActive(panel.gameObject, true);
+        if (draftDeltaV != deltaVMps) lastSecond = -1;
+        draftDeltaV = queued ? null : deltaVMps;
         if (queued && previewCountdown)
         {
             previewCountdown.text = fuelRemainingKg is double kg
@@ -50,10 +55,14 @@ public class OrbitPreviewUI : MonoBehaviour
             previewApoapsisLabel.text = "Escape trajectory";
 
         if (previewInclinationLabel != null)
-            previewInclinationLabel.text = Row("Inclination", $"{after.inclination:0.0}\u00b0",
+            previewInclinationLabel.text = Row("Inclination", $"{after.inclination:0.00}\u00b0",
                 before.isValid ? Change(after.inclination - before.inclination, "\u00b0") : "");
+        if (previewEccentricityLabel != null)
+            previewEccentricityLabel.text = Row("Eccentricity", $"{after.eccentricity:0.00000}",
+                before.isValid ? (after.eccentricity - before.eccentricity).ToString("+0.00000;-0.00000;—") : "");
         if (previewPeriodLabel != null)
-            previewPeriodLabel.text = bound ? Row("Period", Duration(after.orbitalPeriod),
+            previewPeriodLabel.text = bound ? Row("Period", after.orbitalPeriod < 86400
+                    ? $"{after.orbitalPeriod:N1} s" : Duration(after.orbitalPeriod),
                 wasBound ? Change(after.orbitalPeriod - before.orbitalPeriod, " s") : "") : "";
 
         void Altitude(TMP_Text label, string name, float next, float previous, bool compare)
@@ -69,7 +78,7 @@ public class OrbitPreviewUI : MonoBehaviour
         $"{name}<pos=124>{value}<pos=272><color=#A6BBCF>{change}</color>";
 
     private static string Distance(float km) => km >= 1000000
-        ? $"{km / 1000000:0.###}M km" : $"{km:N0} km";
+        ? $"{km / 1000000:0.###}M km" : Mathf.Abs(km) < 10000 ? $"{km:N1} km" : $"{km:N0} km";
 
     private static string Duration(float seconds)
     {
@@ -81,6 +90,7 @@ public class OrbitPreviewUI : MonoBehaviour
     private static string Change(float value, string unit)
     {
         float amount = Mathf.Abs(value);
+        if (unit == "\u00b0") return value.ToString("+0.00°;-0.00°;—");
         if (amount < .05f) return "\u2014";
         string sign = value > 0 ? "+" : "-";
         if (unit == " s" && amount >= 60) return sign + Duration(amount);
@@ -94,18 +104,23 @@ public class OrbitPreviewUI : MonoBehaviour
         double remaining = System.Math.Max(0, UIHelpers.BurnCountdown(seconds));
         if (remaining == lastSecond) return;
         lastSecond = remaining;
-        previewCountdown.text = $"<color=#67D5F0>Ignition in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}";
+        string cost = draftDeltaV is double dv
+            ? dv < 10000 ? $"<pos=272>Δv {dv:0.00} m/s" : $"<pos=272>Δv {dv / 1000:0.00} km/s"
+            : string.Empty;
+        previewCountdown.text = $"<color=#67D5F0>Ignition in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}{cost}";
     }
 
     public void Clear()
     {
         if (panel) UIHelpers.SetActive(panel.gameObject, false);
         lastSecond = -1;
+        draftDeltaV = null;
         if (previewHeading != null) previewHeading.text = "";
         if (previewPeriapsisLabel != null) previewPeriapsisLabel.text = "";
         if (previewApoapsisLabel != null) previewApoapsisLabel.text = "";
         if (previewPeriodLabel != null) previewPeriodLabel.text = "";
         if (previewInclinationLabel != null) previewInclinationLabel.text = "";
+        if (previewEccentricityLabel != null) previewEccentricityLabel.text = "";
         if (previewCountdown != null) previewCountdown.text = "";
     }
 }

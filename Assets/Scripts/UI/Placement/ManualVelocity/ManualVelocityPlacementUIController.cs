@@ -60,6 +60,8 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     public event Action<float> SpeedSliderChanged;
     public event Action<string> VelocityTextChanged;
 
+    internal RectTransform OrbitReadout => _manualOrbitReadoutRefs?.Panel
+        ? (RectTransform)_manualOrbitReadoutRefs.Panel.transform : null;
     private ManualOrbitReadout _manualOrbitReadout;
     private ManualVelocityControlsView _controlsView;
     private ManualVelocityButtonBinder _buttonBinder;

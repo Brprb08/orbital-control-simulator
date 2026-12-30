@@ -13,6 +13,7 @@ public sealed partial class MissionConsole : MonoBehaviour
     public Button missions, fold, hint, menu;
     public GameObject tracker, expanded;
     public TMP_Text headline, live, notice;
+    [SerializeField] private TMP_Text relayReadout;
     public Image progress;
     [Header("Mission sheet")]
     public GameObject modal, levels;
@@ -35,6 +36,8 @@ public sealed partial class MissionConsole : MonoBehaviour
     private MissionPicker picker;
     private Canvas overlayCanvas;
     internal bool Browsing => modal && modal.activeSelf;
+    internal GameObject TrackerBottom => !expanded.activeInHierarchy ? tracker :
+        relayReadout && relayReadout.isActiveAndEnabled ? relayReadout.transform.parent.gameObject : expanded;
 
     private const string Good = "#77E6AE", Warning = "#FF916E";
     private static string Key(Objective task, Difficulty level) => $"Missions.{task}.{level}.";
@@ -46,7 +49,7 @@ public sealed partial class MissionConsole : MonoBehaviour
     {
         ctx = context;
         spawner = satelliteSpawner;
-        if (ctx.CanCommandFleet) watch = new ConjunctionMonitor(ctx);
+        watch = ctx.Approaches;
         overlayCanvas = modal.GetComponentInParent<Canvas>(true).rootCanvas;
         if (ctx.IsMission) MissionSession.Bind(this);
         missions.onClick.AddListener(Browse);
@@ -174,6 +177,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         ctx.BodyRuntimeCoordinator.SimulationAdvanced += SampleFlight;
         ctx.UIRoot.RefreshAllUi();
         tracker.SetActive(true);
+        SetRelayReadout(mission.IsRendezvous);
         if (mission.IsEncounter)
         {
             ctx.TimeController.SetTimeScale(100);
@@ -208,7 +212,6 @@ public sealed partial class MissionConsole : MonoBehaviour
     private void OnDestroy()
     {
         planner?.CancelForecast();
-        watch?.Dispose();
         flight?.Disconnect();
         if (flight != null && ctx.BodyRuntimeCoordinator)
             ctx.BodyRuntimeCoordinator.SimulationAdvanced -= SampleFlight;
@@ -245,6 +248,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         }
 
         expanded.SetActive(true);
+        SetRelayReadout(false);
         fold.GetComponentInChildren<TMP_Text>().text = "−";
         hint.GetComponentInChildren<TMP_Text>().text = "Exit mission";
         menu.GetComponentInChildren<TMP_Text>().text = "Flight report";
@@ -377,7 +381,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         }
         circle[^1] = circle[0];
         line.UpdateLine(circle, true);
-        line.SetVisibility(true);
+        line.SetVisibility(!ctx.UIRoot.HudHidden);
     }
 
     private void RefreshFlight()
@@ -396,6 +400,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         progress.fillAmount = Progress();
         progress.color = flight.OnTarget ? FlightTheme.Good : FlightTheme.Accent;
         if (!expanded.activeSelf) return;
+        if (flight.Hold != null && relayReadout) relayReadout.text = RelayReadout();
         string fuel = ship.UnlimitedPropellant ? "Unlimited fuel" : $"{ship.AvailableDeltaVMetersPerSecond:F1} m/s left";
         string status = flight.OnTarget ? "On target • stop thrust" : !flight.Bound ? "Return to a bound orbit" :
             definition.Task == Objective.Recovery && flight.Perigee < MissionDefinition.Floor ? "Stay above 250 km" :
@@ -433,7 +438,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         title.text = "Flight controls";
         summary.text = "Right-drag to rotate. Scroll to zoom. Use Fit orbit to get the whole path back in view.";
         flightBand.text = "Pause freezes time. You can still look around and plan.";
-        stats.text = "R    Set 1× speed          Esc    Back or mission menu";
+        stats.text = "R    Set 1× speed        H    Hide HUD        Esc    Back or mission menu";
         if (definition.IsCoverage)
         {
             detailTitle.text = "WATCH THE SURVEY";
@@ -445,6 +450,12 @@ public sealed partial class MissionConsole : MonoBehaviour
             detailTitle.text = "AVOID A CLOSE APPROACH";
             detail.text = "Choose Inspect on the warning. Change direction, delta-v or timing and check the predicted distance. Send burn commits your choice.";
             history.text = "M opens Ground Track. F opens Fleet Operations.";
+        }
+        else if (definition.IsRendezvous)
+        {
+            detailTitle.text = "MEETING RELAY";
+            detail.text = "The top row shows relative speed. Closing measures how fast the gap shrinks. Draft a burn to preview the closest pass within four hours of cutoff.";
+            history.text = "If both limits hold from cutoff, the forecast shows the end of the 30 s hold.";
         }
         else
         {
@@ -564,20 +575,26 @@ public sealed partial class MissionConsole : MonoBehaviour
         ? $"{definition.Level}    /    Personal bests    {PlayerPrefs.GetFloat(RecordKey + "dv"):F1} m/s     {Clock(PlayerPrefs.GetFloat(RecordKey + "time"))}     {(definition.IsRendezvous ? "Gap " : "±")}{PlayerPrefs.GetFloat(RecordKey + "error"):0.0###} {definition.Unit}"
         : $"{definition.Level}    /    No completed flights yet";
 
+    internal void RefreshRingVisibility()
+    {
+        bool visible = !Browsing && !ctx.UIRoot.HudHidden;
+        if (ring) ring.SetVisibility(visible);
+        if (innerRing) innerRing.SetVisibility(visible);
+    }
+
     private void Open()
     {
         approach?.Hide();
         notice.gameObject.SetActive(false);
         restoreTracker = tracker.activeSelf;
         if (restoreTracker) tracker.SetActive(false);
-        if (ring) ring.SetVisibility(false);
-        if (innerRing) innerRing.SetVisibility(false);
         cameraEnabled = ctx.CameraMovement.enabled;
         freeEnabled = ctx.FreeCamera.enabled;
         ctx.CameraMovement.enabled = ctx.FreeCamera.enabled = false;
         ctx.TimeController.BeginPlanningHold();
         EventSystem.current?.SetSelectedGameObject(null);
         modal.SetActive(true);
+        RefreshRingVisibility();
         transform.SetAsLastSibling();
     }
 
@@ -586,8 +603,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         transitioning = false;
         modal.SetActive(false);
         if (restoreTracker) tracker.SetActive(true);
-        if (ring) ring.SetVisibility(true);
-        if (innerRing) innerRing.SetVisibility(true);
+        RefreshRingVisibility();
         restoreTracker = false;
         ctx.CameraMovement.enabled = cameraEnabled;
         ctx.FreeCamera.enabled = freeEnabled;

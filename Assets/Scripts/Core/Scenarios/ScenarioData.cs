@@ -13,10 +13,26 @@ public sealed class ScenarioData
     public bool enableJ2, disableDrag;
     public ScenarioPlan plan;
     public Workspace workspace;
+    public Formation formation;
+    public sealed class Formation
+    {
+        public string controlled, target;
+        public double arrival;
+    }
     public sealed class Workspace
     {
         public bool folded, overlays, trajectory, origin, apsides, vectors;
         public int telemetry, panel;
+        public string rendezvousTarget;
+        public bool framePair;
+        public PairCamera pairCamera;
+        public int plotView, plotSpan;
+    }
+    // Optional in v2. The ordinary orbit camera remains the return pose.
+    public sealed class PairCamera
+    {
+        public float yaw, pitch, zoom;
+        public float[] side;
     }
     public string name, createdUtc, modifiedUtc, gameVersion, selectedId;
     public double simulationSeconds;
@@ -40,7 +56,7 @@ public sealed class ScenarioData
         public double dryKg, fuelKg, fuelReferenceKg, deltaVMps;
         public float radiusM, thrustN, ispS, throttle, dragAreaM2, dragCoefficient, density;
         public bool unlimited, departed, snap;
-        public int plane, slot, pointing;
+        public int plane, slot, pointing, resumePointing;
         public SpacingTimer spacing;
         public bool maintenanceExcluded;
         public float[] rotation, direction;
@@ -141,6 +157,44 @@ public sealed class ScenarioData
         internal GroundReport Snapshot() => (GroundReport)MemberwiseClone();
     }
 
+    // One-based sample numbers. Zero means that a cell has never been observed.
+    public sealed class Survey
+    {
+        public double epoch, latitude, longitude, lastReceipt;
+        public int window, first, lastStation;
+        public long[] ground;
+        public long sample, deliveries, interruptions;
+        public string lastSender, priority;
+        public Recorder[] recorders;
+
+        internal bool Valid(double now, HashSet<string> ids, HashSet<int> sites)
+        {
+            // New scenario templates may start exactly at the first sample.
+            if (!Range(epoch, now) || sample < 0 || sample > 1 + 1e13 / SurfaceSurvey.Cadence ||
+                (sample == 0 && (now != epoch || deliveries != 0 || interruptions != 0)) ||
+                (sample > 0 && (epoch + (sample - 1) * (double)SurfaceSurvey.Cadence > now ||
+                    epoch + sample * (double)SurfaceSurvey.Cadence <= now)) ||
+                !Range(Math.Abs(latitude), SurveyRegion.LatitudeLimit) || !Range(Math.Abs(longitude), 180) ||
+                window is not (900 or 3600 or 21600) || recorders == null || recorders.Length > ids.Count ||
+                !Range(first, Math.Max(0, recorders.Length - 1)) || deliveries < 0 || interruptions < 0 ||
+                !Range(lastReceipt, now) || lastStation < 0 || lastStation >= 100000000 ||
+                (deliveries > 0 && (lastStation == 0 || !TextOK(lastSender, 128)))) return false;
+
+            bool ValidStamps(long[] stamps) => stamps?.Length == SurveyRegion.Cells && stamps.All(t => t >= 0 && t <= sample);
+            var seen = new HashSet<string>();
+            return ValidStamps(ground) && recorders.All(r => r != null && ids.Contains(r.body) && seen.Add(r.body) &&
+                (r.station == 0 || sample > 0 && sites.Contains(r.station)) && ValidStamps(r.images)) &&
+                (string.IsNullOrEmpty(priority) || seen.Contains(priority));
+        }
+    }
+
+    public sealed class Recorder
+    {
+        public string body;
+        public int station;
+        public long[] images;
+    }
+
     public sealed class Communications
     {
         public float beamDeg = 180, elevationDeg;
@@ -154,6 +208,7 @@ public sealed class ScenarioData
         public string lastBatch;
         public int batchSize, batchDelivered, batchCompleted;
         public FleetView fleet;
+        public Survey survey;
         public string selectedId;
         public Site[] stations = Array.Empty<Site>();
     }
@@ -191,7 +246,7 @@ public sealed class ScenarioData
         if (!Range(c.thrustN,NBody.MaxThrustNewtons) || !Range(c.ispS,SimulationLimits.MaxIspSeconds,SimulationLimits.MinIspSeconds) ||
             !Range(c.throttle,SimulationLimits.MaxThrustScale) || !Range(c.thrustN*c.throttle,NBody.MaxThrustNewtons)) return "invalid engine";
         if (!Vector(c.rotation,4) || !Vector(c.direction,3,false) || !Range(c.pointing,8) ||
-            !Range(c.slew,1e6) || !Range(c.roll,1)) return "invalid attitude";
+            !Range(c.resumePointing,7) || !Range(c.slew,1e6) || !Range(c.roll,1)) return "invalid attitude";
         return null;
     }
 
@@ -246,6 +301,18 @@ public sealed class ScenarioData
             selectedId = null;
             issues.Add("Tracked satellite unavailable. Camera selection reset.");
         }
+        if (workspace?.rendezvousTarget != null &&
+            (selectedId == null || selectedId == workspace.rendezvousTarget || !ids.Contains(workspace.rendezvousTarget)))
+            workspace.rendezvousTarget = null;
+        if (workspace?.pairCamera is { } view && (!workspace.framePair || workspace.rendezvousTarget == null ||
+            !float.IsFinite(view.yaw) || !float.IsFinite(view.pitch) || !float.IsFinite(view.zoom) ||
+            view.zoom <= 0 || (view.side != null && !Vector(view.side, 3))))
+            workspace.pairCamera = null;
+        if (formation != null && (formation.controlled == formation.target ||
+            !ids.Contains(formation.controlled) || !ids.Contains(formation.target) ||
+            !Range(formation.arrival, simulationSeconds) ||
+            simulationSeconds - formation.arrival >= RendezvousPlanner.SafeCoastSeconds))
+            formation = null;
         var comm = communications;
         if (comm == null || comm.stations == null || comm.stations.Length > 64 || !Range(comm.beamDeg,180,1) ||
             !Range(comm.elevationDeg,89) || !Range(comm.cones,2) || !Range(comm.links,2) ||
@@ -261,6 +328,11 @@ public sealed class ScenarioData
         }).ToArray();
         if (!sites.Contains(comm.focus)) comm.focus = comm.stations.FirstOrDefault()?.id ?? -1;
         comm.nextId = Math.Max(sites.Count == 0 ? 1 : sites.Max()+1, Math.Clamp(comm.nextId,1,100000000));
+        if (comm.survey != null && !comm.survey.Valid(simulationSeconds, ids, sites))
+        {
+            comm.survey = null;
+            issues.Add("Invalid survey record skipped.");
+        }
         if (comm.outbox!=null)
         {
             var packets=new HashSet<string>();

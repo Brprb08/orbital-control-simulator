@@ -27,6 +27,9 @@ public class ManeuverNode
     public Vector3 deltaV;
     public double predictedPropulsiveDeltaVMetersPerSecond;
     internal double deliveredMps;
+    internal ScheduledBurn guidance;
+    internal double ignitionErrorDegrees;
+    internal double3 predictionSeedForward, predictedPostBurnForward;
     // Preserve the requested duration for plan comparisons and transfer validation.
     internal double? earlyCutoff;
     internal double CompletionTime => earlyCutoff ?? ManeuverBurnMath.GetBurnEndTime(this);

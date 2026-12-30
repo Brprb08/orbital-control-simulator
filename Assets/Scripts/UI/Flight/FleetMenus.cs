@@ -129,7 +129,7 @@ internal sealed partial class GroundTrackMap
             menuNote.text=note;
             menuRoot.gameObject.SetActive(true);
             menuSearch.gameObject.SetActive(searchable);
-            ((TMP_Text)menuSearch.placeholder).text=caption=="Quick find" ?
+            ((TMP_Text)menuSearch.placeholder).text=caption=="Quick find" || caption.StartsWith("Assign to P") ?
                 "Search all spacecraft by name or slot" : "Search constellations and planes";
             menuSearch.SetTextWithoutNotify("");
             FilterMenu("");

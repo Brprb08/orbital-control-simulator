@@ -27,7 +27,7 @@ internal static class FormationClearance
         private int index;
         private CoastPath coast;
         private double origin, mass, fuel;
-        private double3 p, v, from, initialVelocity, min, max;
+        private double3 p, v, from, initialVelocity, min, max, forward;
 
         internal Path(NBody body, ManeuverNode[] orders, double epoch, Result proposal = null)
         {
@@ -69,9 +69,11 @@ internal static class FormationClearance
                 targetBody = Body, burnType = node.burnType, usesVectorDirection = node.usesVectorDirection,
                 vectorDirectionWorld = node.vectorDirectionWorld, hasPredictionSeed = true,
                 predictionSeedPosition = p, predictionSeedVelocity = v,
-                predictionSeedMassKg = mass, predictionSeedFuelKg = fuel
+                predictionSeedMassKg = mass, predictionSeedFuelKg = fuel, predictionSeedForward = forward
             };
-            var prediction = predictor.Predict(seed, inputs, centralMass, center, now, now, to - now, true, false);
+            var prediction = predictor.Predict(seed, inputs, centralMass, center, now, now, to - now, true, false,
+                now == node.burnTime ? now - origin : 0);
+            forward = prediction.Forward;
             p = prediction.Position;
             v = prediction.Velocity;
             mass = prediction.MassKg;
@@ -133,7 +135,7 @@ internal static class FormationClearance
             // live mass and velocity even when ignition was before this sweep.
             bool firing = orders.Length > 0 && orders[0].burnTime <= epoch &&
                 ManeuverBurnMath.GetBurnEndTime(orders[0]) > epoch;
-            if (body.isThrusting && !firing || ctx.BodyRuntimeCoordinator.IsImpactHeld(body) ||
+            if (body.isThrusting && !firing ||
                 ctx.Uplinks.Pending.Any(t => t.Body == body && Uncertain(t)))
             {
                 Stop($"Cannot predict the path of {body.name}");

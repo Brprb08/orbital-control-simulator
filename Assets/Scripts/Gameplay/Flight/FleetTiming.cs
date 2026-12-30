@@ -5,6 +5,10 @@ internal enum FleetTiming { Simultaneous, Position, Ascending, Descending, Apoge
 
 internal static class FleetEvents
 {
+    internal const string Circular = "Circular orbit has no distinct apsides";
+    internal const string Equatorial = "Equatorial orbit has no distinct nodes";
+    internal const string NoCrossing = "No crossing within the available coast.";
+
     // Argument of latitude, measured in the direction of flight from the ascending node.
     // Equatorial orbits use the projection of +X as their origin.
     internal static double3 Origin(double3 normal)
@@ -29,10 +33,25 @@ internal static class FleetEvents
         var h = math.cross(r,v);
         if (!(a > 0 && math.lengthsq(h) > 1e-12)) return "Requires a bound orbit";
         bool apsis = mode == FleetTiming.Apogee || mode == FleetTiming.Perigee;
-        if (apsis && math.length(math.cross(v,h)/mu - math.normalize(r)) < 5e-6)
-            return "Circular orbit has no distinct apsides";
+        double period = 2 * Math.PI * Math.Sqrt(a*a*a / mu);
+        if (apsis)
+        {
+            double eccentricity = math.length(math.cross(v, h) / mu - math.normalize(r));
+            if (CoastApsides.NeedsScan(a, eccentricity, body.J2Scale))
+            {
+                var path = new CoastPath(r, v, body, mass);
+                if (!CoastApsides.TryFind(path, mu, earth.radius, period, out var turns))
+                    return "Coast ends before event";
+                if (!turns.Resolved) return Circular;
+                double offset = mode == FleetTiming.Apogee ? turns.HighTime : turns.LowTime;
+                start = earliest + offset;
+                if (start > deadline) return NoCrossing;
+                return path.At(mu, offset, out point, out speed) ? null : "Event prediction failed";
+            }
+            if (eccentricity < OrbitalCalculations.SmallEccentricity) return Circular;
+        }
         if ((mode == FleetTiming.Ascending || mode == FleetTiming.Descending) &&
-            math.lengthsq(h.xz) <= 1e-12 * math.lengthsq(h)) return "Equatorial orbit has no distinct nodes";
+            math.lengthsq(h.xz) <= 1e-12 * math.lengthsq(h)) return Equatorial;
         double angle = degrees * Math.PI / 180;
         double sin = Math.Sin(angle), cos = Math.Cos(angle);
         double Signal(double3 p, double3 u)
@@ -45,7 +64,6 @@ internal static class FleetEvents
             return math.dot(p,math.cross(normal,x)) * cos - math.dot(p,x) * sin;
         }
 
-        double period = 2 * Math.PI * Math.Sqrt(a*a*a / mu);
         limit = Math.Min(limit,t + 1.25 * period);
         double left = Signal(r,v);
         // Restrict angular travel near periapsis and refine only a rising crossing.
@@ -74,6 +92,6 @@ internal static class FleetEvents
             t=next;
             left=right;
         }
-        return "No crossing found within 48 h";
+        return NoCrossing;
     }
 }

@@ -63,7 +63,7 @@ internal sealed class FleetCommand
         bool manualCancel = Action == Kind.Cancel && ctx.GroundControl && ctx.CameraTracker?.CurrentBody == b;
         if (!b || !b.isActiveAndEnabled || b.isCentralBody || b.isReferenceOrbit || ctx.IsMissionReview ||
             (!receiving && !manualCancel && !ctx.CanCommandFleet) ||
-            ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || ctx.BodyRuntimeCoordinator.IsImpactHeld(b)) return "Unavailable";
+            ctx.BodyRuntimeCoordinator.IsPendingRemoval(b)) return "Unavailable";
         var manager=ctx.ManeuverNodeManager;
         if (!receiving && ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
         // A fixed packet can append to a known schedule without changing the firing engine.
@@ -77,7 +77,7 @@ internal sealed class FleetCommand
         if (Action==Kind.Point)
         {
             if (!b.GetComponent<AttitudeController>()) return "No attitude controller";
-            if (manager.NextFor(b)?.burnTime<=Epoch+ScheduledBurn.AttitudeLeadTime) return "Preparing for burn";
+            if (ScheduledBurn.ControlsAttitude(manager.NextFor(b), Epoch)) return "Preparing for burn";
         }
         if (Action==Kind.Engine && !ctx.CanEditEngines) return "Engine settings are fixed for this mission";
         if (Action==Kind.Engine && (!b.CanEditFlightConfiguration || manager.PlanUses(b))) return "Schedule locked";
@@ -139,7 +139,8 @@ internal sealed class FleetCommand
         bool relative=ctx.GroundControl && Flexible;
         double delay=Timing==FleetTiming.Coordinated ? CoordinatedDelay : Timing==FleetTiming.Receipt ? 0 : Delay;
         double estimated=0;
-        bool forecast=relative && !receiving && EstimatedReceipts!=null && EstimatedReceipts.TryGetValue(b,out estimated);
+        bool forecast=ctx.GroundControl && !receiving && EstimatedReceipts!=null && EstimatedReceipts.TryGetValue(b,out estimated);
+        double readyAt = Epoch + (ctx.GroundControl && !receiving ? forecast ? estimated : GroundUplinks.Seconds : 0);
         double start=Epoch+delay+(relative && !receiving ? forecast ? estimated : GroundUplinks.Seconds : 0);
         double earliestStart=start;
         if (!(delay>=0 && (relative || delay>0) && delay<=172800 && start>=Epoch && (IsTransfer || Amount>0 && double.IsFinite(Amount))))
@@ -152,14 +153,15 @@ internal sealed class FleetCommand
         double time=Epoch, mass=b.TotalMassKilograms, fuel=b.FuelMassKilograms;
         ManeuverNode previous=null;
         // Recompute from the held state, including earlier commands. Never mutate a live preview.
-        bool Predict(ManeuverNode n)
+        bool Predict(ManeuverNode n, bool proposed = false)
         {
             if (previous!=null) ManeuverNodeManager.SeedAfter(n,previous);
             if (n.duration>3600) { r.Error="Fleet preview limited to one hour per burn"; return false; }
             if (!inputs.Unlimited && n.duration*inputs.Flow>fuel+1e-8)
             { r.Error="Insufficient remaining fuel"; return false; }
             predictor.ResetDirectionCaches();
-            var result=predictor.Predict(n,inputs,centralMass,center,time,n.burnTime,n.duration,true,true);
+            double turnStart = proposed ? Math.Max(time, readyAt) : time;
+            var result=predictor.Predict(n,inputs,centralMass,center,time,n.burnTime,n.duration,true,true,n.burnTime-turnStart);
             if (!math.all(math.isfinite(result.Position)) || !math.all(math.isfinite(result.Velocity)) ||
                 !double.IsFinite(result.PropulsiveDeltaVWorld) || result.PropulsiveDeltaVWorld<=0)
             { r.Error="Prediction unavailable"; return false; }
@@ -170,6 +172,8 @@ internal sealed class FleetCommand
             n.predictedPostBurnFuelKg=fuel=result.FuelKg;
             n.predictedPostBurnPosition=result.Position;
             n.predictedPostBurnVelocity=result.Velocity;
+            n.predictedPostBurnForward=result.Forward;
+            n.ignitionErrorDegrees=result.IgnitionErrorDegrees;
             n.predictedPropulsiveDeltaVMetersPerSecond=result.PropulsiveDeltaVWorld*SimulationUnits.MetersPerUnit;
             previous=n;
             return true;
@@ -206,7 +210,7 @@ internal sealed class FleetCommand
                 usesVectorDirection=vector!=default,vectorDirectionWorld=vector,
                 isFinalized=true,isPinned=true };
             double before=fuel;
-            if (!Predict(burn)) return false;
+            if (!Predict(burn, proposed: true)) return false;
             r.Fuel+=burn.predictedFuelUsedKg=before-fuel;
             r.Cost+=burn.predictedPropulsiveDeltaVMetersPerSecond;
             if (belowMinimum)

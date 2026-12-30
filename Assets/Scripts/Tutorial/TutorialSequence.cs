@@ -24,8 +24,9 @@ public static class TutorialSequence
             (SwitchSatelliteTrack, "Change satellite"), (SwitchToEarthCam, "Use Earth Cam")),
 
         new(View, "Watch a lap",
-            "Move the <b>Time scale</b> slider to speed up the entire simulation. Press <b>R</b> to return to 1x.\n\n" +
-            "On a circular orbit, speed stays nearly constant. On an ellipse, watch the craft speed up as it approaches Earth.",
+            "Move the <b>Time scale</b> slider while the clock runs. Press <b>R</b> to return to 1×.\n\n" +
+            "Tracking <b>Elliptical</b>? Choose <b>Warp to</b> and then <b>Perigee</b>. Check your speed when you return to 1×.\n\n" +
+            "Try <b>Apogee</b> next. Where do you fly faster?",
             (ChangedTimeScale, "Adjust the time slider")),
 
         new(Orbit, "Read the blue line",
@@ -49,6 +50,12 @@ public static class TutorialSequence
             "Press <b>M</b> to open Ground Track. Click an empty spot to add a station. Right-click it to remove it. Press <b>M</b> again to return.\n\n" +
             "Open <b>Satellite tools</b> and choose <b>Communications</b> to adjust beamwidth, station elevation and globe links.",
             "In flight, press C to cycle between a single antenna cone, constellation cones and off."),
+
+        new(Orbit, "Bring an image home",
+            "In <b>Ground Track</b>, place a station near a satellite. Choose <b>Survey</b> and click near the station to center the grid.\n\n" +
+            "Select <b>Start survey</b> and let time run. Amber cells have images aboard. Green cells reached a station.\n\n" +
+            "Press <b>M</b> to return. The survey continues.",
+            (SurveyStarted, "Start survey"), (SurveyDelivered, "Receive a packet")),
 
         new(Launch, "Explore in Free Cam",
             "Select <b>Free Cam</b> at the bottom right. Click outside any text field before moving.\n\n" +
@@ -86,7 +93,7 @@ public static class TutorialSequence
             (Engine, "Open Engine")),
 
         new(Flight, "Raise the far side",
-            "Set the clock to <b>1x</b>. Resume if paused.\nOpen <b>Attitude</b> at the bottom left.\n\n" +
+            "Press <b>R</b> for 1×. Resume if paused.\nOpen <b>Attitude</b> at the bottom left.\n\n" +
             "Choose <b>Prograde</b> and let the craft align.\n" +
             "<b>Circle</b>   Burn anywhere.\n<b>Ellipse</b>   Burn near perigee to raise apogee.\n\n" +
             "Press <b>Hold to thrust</b> briefly. Skip this step to keep the orbit unchanged.",
@@ -98,21 +105,21 @@ public static class TutorialSequence
             "Nadir points toward Earth. Zenith points away. Check that your new path clears Earth before committing."),
 
         new(Plan, "Preview before committing",
-            "In Track Cam, open <b>Maneuvers</b>. Choose <b>Prograde</b> and click <b>Plan burn</b>.\n\n" +
-            "On a circular orbit you can burn anywhere. On an ellipse, try near perigee.\n\n" +
-            "Increase <b>Duration</b> slightly. Watch the predicted apogee change.",
+            "Pause in Track Cam. Open <b>Maneuvers</b>, choose <b>Prograde</b> and click <b>Plan burn</b>.\n\n" +
+            "On an ellipse, choose <b>Perigee</b> to center the burn at the low point. On a circle, start anywhere.\n\n" +
+            "Change <b>Duration</b>. Watch apogee and Δv change together.",
             (ClickSetupForNode, "Create a preview")),
 
         new(Plan, "Fine-tune the burn time",
             "Drag the draft marker along the orbit. Hold a key while dragging for finer control.\n\n" +
             "<b>Shift + drag</b>   10% speed\n<b>Ctrl + drag</b>   1% speed\n\n" +
             "Hover over the marker and scroll to nudge the time by one second per wheel step.",
-            "Offset counts from when you opened the draft. Pause to enter an exact delay."),
+            "Changing Offset or dragging releases the center. Choose Perigee or Apogee to center it again."),
 
         new(Plan, "Fly a two-burn transfer",
-            "<b>Schedule burn</b> queues the maneuver. It fires automatically when the clock reaches it.\n\n" +
-            "Choose <b>Add next burn</b>. <b>Wait</b> starts at the end of the first burn. Aim for the new apogee.\n\n" +
-            "Raise perigee toward apogee to make the orbit round again. Check fuel before committing.",
+            "Click <b>Schedule burn</b>, then <b>Add next burn</b>. Choose <b>Apogee</b> on the new orbit.\n\n" +
+            "Tune the second Prograde burn until both altitudes match. Check fuel, then schedule it.\n\n" +
+            "Choose <b>Warp to</b> and <b>Ignition −10 s</b>. Watch the automatic burn at 1×.",
             (PlaceManeuverNode, "Commit a node")),
 
         new(Meet, "Choose a target",
@@ -122,14 +129,14 @@ public static class TutorialSequence
             (Rendezvous, "Open rendezvous"), (Target, "Choose a target")),
 
         new(Meet, "Read the closest pass",
-            "Check the gap and relative speed at closest approach. A fast pass can bring the ships close for only a moment.\n\n" +
-            "<b>Safe rendezvous</b> aims to fly alongside the target. <b>Waypoint</b> lets you choose a direction and distance from it.",
-            "A lower orbit takes less time per lap. Drop lower temporarily to catch a target ahead on the same orbit."),
+            "Choose <b>Range</b> on the right. The low point shows when the ships come closest. Try another <b>Span</b> to see later passes.\n\n" +
+            "Compare the gap with relative speed. How long will the ships stay close?",
+            "Try View Target. A lower orbit takes less time per lap, so the lower craft gains ground."),
 
         new(Meet, "Review the transfer",
-            "Open <b>Settings</b>, choose <b>Balanced</b> under Priority, then <b>Build Plan</b>. Compare arrival time, fuel and relative speed.\n\n" +
-            "<b>Save fuel</b> favors economy.\n<b>Start sooner</b> favors earlier departures.\n<b>What Budget?</b> needs unlimited fuel.",
-            "Start Plan commits the flight. Cancel Plan discards the plan. Cancel Target clears your selection."),
+            "Finish or remove earlier burns first. Choose <b>Safe rendezvous</b> to match motion with some clearance.\n\n" +
+            "Open <b>Settings</b> and try <b>Balanced</b> under Priority. Select <b>Build Plan</b>. Compare arrival time, fuel and relative speed.",
+            "Start Plan commits the flight. Cancel Plan discards it. Waypoint lets you choose an arrival offset."),
 
         new(Meet, "Practice in Missions",
             "Select <b>Rendezvous</b> again to close it. This cancels the current plan. Then open <b>Missions</b> at the top.\n\n" +

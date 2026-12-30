@@ -6,6 +6,7 @@ using Objective = MissionDefinition.Objective;
 internal sealed class EncounterFlight
 {
     internal const double PassTime = 915;
+    internal const double CoastMeters = 80;
     private const double OrbitRadius = 700;
     private readonly SimContext ctx;
     private readonly MissionDefinition mission;
@@ -15,7 +16,11 @@ internal sealed class EncounterFlight
     internal double Duration => Survey == null ? 1050 : CoverageSurvey.Hour;
     internal double Minimum { get; private set; } = double.PositiveInfinity;
     internal double ClosestTime { get; private set; }
-    internal bool Received { get; private set; }
+    // Delivery completes after the sample at the radio boundary. Retain the
+    // ticket so a pause there and even a burn on receipt see the actual ACK.
+    internal readonly GroundUplinks.Ticket Routine;
+    internal GroundUplinks.Ticket Avoidance { get; private set; }
+    internal bool Received => Avoidance?.Result?.state == FleetState.Onboard;
     private double last;
     private double3 offset, velocity;
 
@@ -66,7 +71,7 @@ internal sealed class EncounterFlight
     // then rewind that circular orbit to the start of the mission.
     internal static (double3 position, double3 velocity) Crossing(double3 p, double3 v, double mu)
     {
-        double a = math.length(p), b = a + 80 / SimulationUnits.MetersPerUnit;
+        double a = math.length(p), b = a + CoastMeters / SimulationUnits.MetersPerUnit;
         double angle = Math.Sqrt(mu / (a*a*a)) * PassTime;
         var x = p / a;
         var z = math.normalize(v);
@@ -101,13 +106,51 @@ internal sealed class EncounterFlight
         Ship = ship;
         Relay = relay;
         fleet = ctx.BodyService.GetSatellites().Where(b => b != relay).ToArray();
+        if (definition.Task == Objective.LastWindow)
+            Routine = ctx.Uplinks.Pending.FirstOrDefault(t => t.Body != ship && t.Action == FleetCommand.Kind.Burn);
         if (definition.Task != Objective.KnockOnEffect) return;
         Survey = new CoverageSurvey(mission.Rules, ctx.Uplinks.Stations, ctx.BodyService.CentralBody.radius);
         if (fleet.Length != Survey.Total) throw new InvalidOperationException("Incomplete survey fleet.");
     }
 
-    private bool Lost(NBody body) => !body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body) ||
-        ctx.BodyRuntimeCoordinator.IsImpactHeld(body);
+    private bool Lost(NBody body) => !body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body);
+
+    // Only a lone avoidance proposal has a known coast on every other
+    // survey vessel. Never give a reassuring score over unknown follow-up burns.
+    internal int? ProjectSurvey(ManeuverNode proposed)
+    {
+        if (Survey == null || last >= Duration || proposed is not { hasPredictedPostBurnState: true } ||
+            proposed.burnTime < last || proposed.targetBody != Ship) return null;
+
+        var earth = ctx.BodyService.CentralBody;
+        double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
+        var coasts = new CoastPath[fleet.Length];
+        for (int i = 0; i < fleet.Length; i++)
+        {
+            var body = fleet[i];
+            if (Lost(body) || body.isThrusting || body.NextCommand != null) return null;
+            coasts[i] = new CoastPath(body.state.position - earth.state.position,
+                body.state.velocity - earth.state.velocity, body);
+        }
+        var after = new CoastPath(proposed.predictedPostBurnPosition - earth.state.position,
+            proposed.predictedPostBurnVelocity - earth.state.velocity, Ship, proposed.predictedPostBurnMassKg);
+        return Survey.ProjectCurrentHour(PositionAt);
+
+        bool PositionAt(int member, int second, out double3 p)
+        {
+            if (fleet[member] != Ship || second <= proposed.burnTime)
+                return coasts[member].At(mu, second - last, out p);
+            if (second >= proposed.predictedBurnEndTime)
+                return after.At(mu, second - proposed.predictedBurnEndTime, out p);
+
+            // A sample inside a finite burn must use only the impulse delivered
+            // up to that time. No interpolation across ignition or cutoff.
+            var partial = new ManeuverBurnPredictor().Predict(proposed, earth, last,
+                proposed.burnTime, second - proposed.burnTime, true, true);
+            p = partial.Position - earth.state.position;
+            return math.all(math.isfinite(p));
+        }
+    }
 
     internal string Sample(double time)
     {
@@ -125,8 +168,8 @@ internal sealed class EncounterFlight
         offset = p;
         velocity = v;
         last = time;
-        if (ctx.GroundControl && !Received && Ship.NextCommand != null &&
-            ctx.Uplinks.LastReport(Ship.ScenarioId)?.state == FleetState.Onboard) Received = true;
+        if (ctx.GroundControl && !Received && ctx.Uplinks.First(Ship) is { Action: FleetCommand.Kind.Burn } packet)
+            Avoidance = packet;
         var earth = ctx.BodyService.CentralBody;
         for (int i = 0; i < fleet.Length; i++)
         {

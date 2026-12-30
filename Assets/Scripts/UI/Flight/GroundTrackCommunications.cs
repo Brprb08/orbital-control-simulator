@@ -105,8 +105,9 @@ internal sealed partial class GroundTrackMap
 
     private void BuildCommunications()
     {
-        Button("Communications", 261, 531, 206, () =>
+        Button("Communications", 275, 531, 178, () =>
         {
+            CloseSurvey();
             CloseAnalysis();
             panel.gameObject.SetActive(!panel.gameObject.activeSelf);
             if (panel.gameObject.activeSelf && plot.Selected >= 0 && plot.Selected < plot.Positions.Count)

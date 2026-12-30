@@ -48,7 +48,7 @@ internal sealed class TransferProgress
             var leader=bodies[i];
             if (!leader || leader.ScenarioId!=row.reference) continue;
             if (!FormationTransfer.Shared(ctx,leader,body,out var group) ||
-                ctx.BodyRuntimeCoordinator.IsPendingRemoval(leader) || ctx.BodyRuntimeCoordinator.IsImpactHeld(leader))
+                ctx.BodyRuntimeCoordinator.IsPendingRemoval(leader))
                 return false;
             var target=new FormationTransfer(leader,body,ctx.BodyService.CentralBody,time,group.Definition,true);
             if (!Measure(target,positions[i],velocities[i],positions[index],velocities[index],out var meters,out var speed))

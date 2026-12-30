@@ -3,13 +3,15 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-public sealed class ConstellationRegistry : MonoBehaviour
+public sealed partial class ConstellationRegistry : MonoBehaviour
 {
     private readonly List<ConstellationRecord> constellations = new();
     private readonly Dictionary<NBody, ConstellationPlaneRecord> planeByBody = new();
     private readonly Dictionary<string, ConstellationRecord> constellationById = new();
 
+    private SimContext context;
     private BodyService bodyService;
+    internal int LayoutVersion { get; private set; }
     internal FormationMonitor Monitor { get; private set; }
 
     // Membership and layout changes invalidate the tracking dropdown. A burn
@@ -22,6 +24,7 @@ public sealed class ConstellationRegistry : MonoBehaviour
     public void Initialize(SimContext ctx)
     {
         Unsubscribe();
+        context = ctx;
         bodyService = ctx.BodyService;
         if (bodyService != null)
             bodyService.BodyRemoved += HandleBodyRemoved;
@@ -39,6 +42,12 @@ public sealed class ConstellationRegistry : MonoBehaviour
             bodyService.BodyRemoved -= HandleBodyRemoved;
     }
 
+    private void LayoutChanged()
+    {
+        LayoutVersion++;
+        Changed?.Invoke();
+    }
+
     private void HandleBodyRemoved(NBody body)
     {
         if (ReferenceEquals(body, null) || !planeByBody.TryGetValue(body, out var plane))
@@ -47,14 +56,17 @@ public sealed class ConstellationRegistry : MonoBehaviour
         planeByBody.Remove(body);
         plane.RemoveMember(body);
         // Preserve empty plane slots while the design still has live members.
-        if (plane.Members.Count == 0 && constellationById.TryGetValue(plane.ConstellationId, out var group) &&
-            group.Planes.All(p => p.Members.Count == 0))
+        if (constellationById.TryGetValue(plane.ConstellationId, out var group))
         {
-            constellationById.Remove(group.Id);
-            constellations.Remove(group);
+            if (group.Planes.All(p => p.Members.Count == 0))
+            {
+                constellationById.Remove(group.Id);
+                constellations.Remove(group);
+            }
+            else Monitor?.Sample(group, plane);
         }
         if (body && body.TryGetComponent<ConstellationMember>(out var member)) member.Spacing = default;
-        Changed?.Invoke();
+        LayoutChanged();
     }
 
     public ConstellationRecord RegisterConstellation(
@@ -117,7 +129,7 @@ public sealed class ConstellationRegistry : MonoBehaviour
         }
         Monitor?.Sample(record);
 
-        Changed?.Invoke();
+        LayoutChanged();
         return record;
     }
 

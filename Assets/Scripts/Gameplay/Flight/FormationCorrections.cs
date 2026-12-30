@@ -196,7 +196,7 @@ internal sealed partial class FormationCorrections
             EstimatedReceipts = receipts, PreferEarlier = early, MaintainSpacing = true };
 
     private double Period(ManeuverNode end) =>
-        FormationTransfer.Period(end.predictedPostBurnPosition, end.predictedPostBurnVelocity, mu);
+        OrbitalCalculations.OsculatingPeriod(end.predictedPostBurnPosition, end.predictedPostBurnVelocity, mu);
 
     private sealed partial class Plane
     {

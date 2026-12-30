@@ -50,6 +50,11 @@ internal sealed class SatelliteContactForecast
         }
     }
 
+    // Both contact forecasts can run together. Leave capacity for the
+    // renderer and mission planning, and keep small fleets on one worker.
+    internal static int WorkerCount(int tracks) =>
+        Math.Clamp(Math.Min(Environment.ProcessorCount / 3, tracks / 16), 1, 4);
+
     // Only value snapshots enter the worker. The array belongs to this pass.
     internal static Hit Predict(Coast ship, Coast[] others, double3 center, double mu,
         double earthRadius, double horizon, CancellationToken cancel)
@@ -57,6 +62,27 @@ internal sealed class SatelliteContactForecast
         horizon = Math.Min(horizon, ship.Until);
         if (!(horizon > 0) || !(mu > 0) || others.Length == 0) return default;
 
+        // Independent target ranges use the same ship epochs.
+        int workers = WorkerCount(others.Length);
+        if (workers < 2)
+            return PredictRange(ship, others, 0, others.Length, center, mu, earthRadius, horizon, cancel);
+        var hits = new Hit[workers];
+        var options = new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = cancel };
+        Parallel.For(0, workers, options, i =>
+        {
+            hits[i] = PredictRange(ship, others, i * others.Length / workers, (i + 1) * others.Length / workers,
+                center, mu, earthRadius, horizon, cancel);
+        });
+        // Registration order wins exact ties, independent of worker completion.
+        Hit first = default;
+        foreach (var hit in hits)
+            if (hit.Points != null && (first.Points == null || hit.Seconds < first.Seconds)) first = hit;
+        return first;
+    }
+
+    private static Hit PredictRange(Coast ship, Coast[] others, int start, int end, double3 center,
+        double mu, double earthRadius, double horizon, CancellationToken cancel)
+    {
         var points = new List<Vector3>(512) { (center + ship.Position).ToVector3() };
         double maxStep = Math.Max(30, horizon / 2048);
         for (double t = 0; t < horizon;)
@@ -72,7 +98,7 @@ internal sealed class SatelliteContactForecast
             double earthEntry = SurfaceEntry(p, v, ship, dt, earthRadius);
             double first = earthEntry;
             int target = -1;
-            for (int i = 0; i < others.Length; i++)
+            for (int i = start; i < end; i++)
             {
                 ref Coast other = ref others[i];
                 if (other.Radius <= 0 || other.Until <= t) continue;
@@ -117,7 +143,10 @@ internal sealed class SatelliteContactForecast
     private readonly List<(NBody body, double delivered)> targets = new();
     private Task<Hit> task;
     private CancellationTokenSource cancellation;
-    private int membership = -1;
+    private int revision = -1;
+    private NBody tracked;
+    private double requestedSeconds;
+    private bool single;
     private double epoch, delivered, contactTime;
     private float nextRefresh;
     private (NBody body, double delivered) partner;
@@ -130,7 +159,8 @@ internal sealed class SatelliteContactForecast
         cancellation = null;
         task = null;
         targets.Clear();
-        membership = -1;
+        revision = -1;
+        tracked = null;
         Line = null;
         partner = default;
     }
@@ -146,14 +176,16 @@ internal sealed class SatelliteContactForecast
     internal void Update(NBody ship, BodyService service, BodyRuntimeCoordinator runtime,
         TrajectoryPredictionRequest request, bool singleOrbit)
     {
-        if (!service || !service.CentralBody || !runtime || !CanCoast(ship, runtime))
+        double horizon = request.Steps * (double)request.DeltaTime;
+        if (!(horizon > 0) || !service || !service.CentralBody || !runtime || !CanCoast(ship, runtime))
         {
             Reset();
             return;
         }
 
         double now = runtime.SimulationTimeSeconds;
-        if (membership != service.MembershipVersion || now < epoch ||
+        if (revision != service.CoastRevision || tracked != ship || now < epoch ||
+            single != singleOrbit || (now == epoch && requestedSeconds != horizon) ||
             delivered != ship.DeliveredDeltaVMetersPerSecond ||
             (Line != null && (now > contactTime || !Unchanged(partner, runtime, contactTime) ||
                 !Unchanged((ship, delivered), runtime, contactTime))))
@@ -182,8 +214,11 @@ internal sealed class SatelliteContactForecast
 
         // Don't rescan a paused fleet. At high warp, a half-second of wall
         // time can move the craft a substantial fraction of an orbit.
-        if (membership >= 0 && (now == epoch || (Time.unscaledTime < nextRefresh && now - epoch < 300))) return;
-        membership = service.MembershipVersion;
+        if (revision >= 0 && (now == epoch || (Time.unscaledTime < nextRefresh && now - epoch < 300))) return;
+        revision = service.CoastRevision;
+        tracked = ship;
+        single = singleOrbit;
+        requestedSeconds = horizon;
         epoch = now;
         delivered = ship.DeliveredDeltaVMetersPerSecond;
         nextRefresh = Time.unscaledTime + .5f;
@@ -196,7 +231,6 @@ internal sealed class SatelliteContactForecast
                 targets.Add((other, other.DeliveredDeltaVMetersPerSecond));
         }
         if (targets.Count == 0) return;
-        double horizon = request.Steps * (double)request.DeltaTime;
         if (singleOrbit)
         {
             double period = OrbitalCalculations.TryParams(ship, service).orbitalPeriod;

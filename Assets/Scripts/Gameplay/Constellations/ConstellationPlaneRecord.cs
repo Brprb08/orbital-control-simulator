@@ -25,7 +25,7 @@ public sealed class ConstellationPlaneRecord
             members.Add(body);
     }
 
-    // Only removal from the simulation changes membership; maneuvering does not.
+    // A maneuver changes spacing, never the assigned slot.
     internal void RemoveMember(NBody body)
     {
         if (members.Remove(body)) Spacing = default;

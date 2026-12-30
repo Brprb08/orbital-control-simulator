@@ -26,6 +26,7 @@ public sealed class SimulationBootstrap : MonoBehaviour
         if (mission == null) ScenarioTransition.Prepare(gameObject.scene);
         ctx = SimContextFactory.Create(references);
         if (mission != null) ctx.ConfigureMission(mission.Rules);
+        if (ctx.CanCommandFleet) ctx.Approaches = new ConjunctionMonitor(ctx);
         BootstrapSequence.Initialize(ctx, references, gameObject);
         references.uIRoot.References.Missions?.Initialize(ctx, references.satelliteSpawner);
         if (mission == null)
@@ -33,5 +34,11 @@ public sealed class SimulationBootstrap : MonoBehaviour
             ctx.Scenarios = gameObject.AddComponent<ScenarioMenu>();
             ctx.Scenarios.Initialize(ctx, references.satelliteSpawner);
         }
+    }
+
+    private void OnDestroy()
+    {
+        ctx?.Approaches?.Dispose();
+        ctx?.SetSurvey(null);
     }
 }

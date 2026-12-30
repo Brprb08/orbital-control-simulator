@@ -30,17 +30,6 @@ public class TutorialController : MonoBehaviour
     private bool browsing = true;
     private bool started;
     private bool watching;
-    private bool rightSide;
-    private Vector2 otherPosition = new(404, 171);
-
-    // Preserve the user's drag position independently in each workspace.
-    public void SetRightSide(bool active)
-    {
-        if (!tutorialPanel || active == rightSide) return;
-        var rect = (RectTransform)tutorialPanel.transform;
-        (rect.anchoredPosition, otherPosition) = (otherPosition, rect.anchoredPosition);
-        rightSide = active;
-    }
 
     public bool IsOpen => tutorialPanel && tutorialPanel.activeInHierarchy;
 
@@ -182,6 +171,8 @@ public class TutorialController : MonoBehaviour
         SwitchSatelliteTrack => hasSwitchedSatellites,
         SwitchToEarthCam => hasSwitchedToEarthCam,
         ChangedTimeScale => hasChangedTimeScale,
+        SurveyStarted => ctx.Survey != null,
+        SurveyDelivered => ctx.Survey?.Deliveries > 0,
         EnterPosition => hasPositionBeenEnteredForSatellite,
         EnterMass => hasMassBeenEnteredForSatellite,
         EnterRadius => hasRadiusBeenEnteredForSatellite,
@@ -194,7 +185,7 @@ public class TutorialController : MonoBehaviour
         PlaceManeuverNode => hasPlacedNode,
         Rendezvous => ctx.UIRoot.FlightUI.Rendezvous.IsModeActive,
         Target => ctx.UIRoot.FlightUI.Rendezvous.TargetBody != null,
-        _ => TutorialProgress.CameraAction(action, ctx.CameraMovement)
+        _ => TutorialProgress.CameraAction(action, ctx.CameraMovement, ctx.FreeCamera)
     };
 
     private void DrawPractice()

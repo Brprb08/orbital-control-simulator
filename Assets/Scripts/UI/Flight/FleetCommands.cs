@@ -101,6 +101,9 @@ internal sealed partial class GroundTrackMap
             if (Ctx.GroundControl) burnCells[i,0].text="";
             burnCells[i,1].text=row.AwaitPass ? "Await pass" :
                 (row.Estimated ? "~" : "")+IgnitionTime(row.Node)+(row.Second!=null ? " & "+IgnitionTime(row.Second) : "");
+            double error = Math.Max(row.Node.ignitionErrorDegrees, row.Second?.ignitionErrorDegrees ?? 0);
+            if (error >= .05 && !row.AwaitPass)
+                burnCells[i,1].text = $"<color=#FFC166>{IgnitionTime(row.Node)}  /  {error:0.#}° off</color>";
             burnCells[i,2].text=$"{row.Node.duration+(row.Second?.duration ?? 0):0.0###} s";
             burnCells[i,3].text=$"{row.Cost:N3} m/s";
             burnCells[i,4].text=row.Body && row.Body.UnlimitedPropellant ? "Unlimited" : $"{row.Fuel:N3} kg";
@@ -726,6 +729,9 @@ internal sealed partial class GroundTrackMap
                 { commandSummary.text="Enter an upload lifetime over 6 seconds and at most one year."; return; }
                 if (proposal.Flexible && proposal.EstimatedReceipts==null)
                     coordination=new GroundUplinks.Coordination(Ctx.Uplinks,recipients.Where(b=>proposal.Blocked(Ctx,b)==null && (!proposal.IsTransfer || b!=proposal.Reference)).ToArray(), proposal.Lifetime);
+                if (proposal.Timing == FleetTiming.Simultaneous && proposal.Delay > GroundUplinks.Seconds)
+                    coordination = new GroundUplinks.Coordination(Ctx.Uplinks,
+                        recipients.Where(b => proposal.Blocked(Ctx, b) == null).ToArray(), proposal.Delay);
                 if (proposal.Timing==FleetTiming.Coordinated)
                 {
                     if (proposal.Delay<=0 || proposal.Delay>86400)
@@ -756,7 +762,8 @@ internal sealed partial class GroundTrackMap
             double deadline=Time.realtimeSinceStartupAsDouble+.006;
             if (coordination!=null)
             {
-                while ((!proposal.Flexible || coordination.Completion<5400) && coordination.Step())
+                bool common = proposal.Timing == FleetTiming.Coordinated;
+                while ((common || coordination.Completion < 5400) && coordination.Step())
                     if (Time.realtimeSinceStartupAsDouble>=deadline)
                     {
                         commandSummary.text=$"Checking station coverage   /   {coordination.Missing} left   /   +{FleetClock(coordination.Completion)}";
@@ -764,15 +771,15 @@ internal sealed partial class GroundTrackMap
                     }
                 int missing=coordination.Missing;
                 forecastEnd=coordination.Completion;
-                if (proposal.Flexible) proposal.EstimatedReceipts=coordination.Receipts;
+                proposal.EstimatedReceipts=coordination.Receipts;
                 coordination=null;
-                if (!proposal.Flexible && missing>0)
+                if (common && missing>0)
                 {
                     computing=false;
                     commandSummary.text=$"No common plan. {missing} lack predicted delivery within 24 h. Add stations or use Fixed time for best effort.";
                     return;
                 }
-                if (!proposal.Flexible) proposal.CoordinatedDelay=forecastEnd+proposal.Delay;
+                if (common) proposal.CoordinatedDelay=forecastEnd+proposal.Delay;
             }
             do
             {

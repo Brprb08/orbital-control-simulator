@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>
 /// Handles camera positioning, rotation, and zoom for a focus supplied by CameraController.
@@ -11,6 +12,8 @@ public class CameraMovement : MonoBehaviour
     [SerializeField] private NBody earthFocusBody;
     public Transform cameraPivotTransform;
     public Transform cameraTransform;
+    [Tooltip("Earth-centred scenery outside the moving bodies, including the atmosphere.")]
+    [SerializeField] private Transform environment;
 
     [Header("Camera Distance + Zoom")]
     public float distance = 100f;
@@ -19,29 +22,34 @@ public class CameraMovement : MonoBehaviour
     public float maxCameraDistance = 50000f;
     [SerializeField, Min(0f)] private float closeZoomHeightRatio = 0.25f;
     private float minCameraDistance = 0.1f;
+    private float trackedHullRadius;
+    private float? savedNearPlane;
 
     [Header("Camera State")]
     [SerializeField] private bool inEarthFocus = false;
     [SerializeField] private bool isFreeCamMode = false;
     private Camera mainCamera;
-    private NBody rendezvousTarget;
-    private float distanceBeforeRendezvous;
-    public bool IsRendezvousView => rendezvousTarget != null;
+    private RendezvousView pair;
+    internal readonly CloseUpFrame CloseUp = new();
+    public bool IsRendezvousView => pair?.Target != null;
 
-    // A visual focus only: focusBody and CameraController.CurrentBody stay controlled.
-    public bool FrameRendezvousTarget(NBody controlled, NBody target)
+    internal ScenarioData.PairCamera CapturePairCamera() => IsRendezvousView ? pair.Capture() : null;
+
+    public bool FrameRendezvousTarget(NBody controlled, NBody target, ScenarioData.PairCamera saved = null)
     {
-        if (mainCamera == null || isFreeCamMode || inEarthFocus || focusBody != controlled ||
-            controlled == null || target == null || target == controlled) return false;
-        if (!IsRendezvousView) distanceBeforeRendezvous = distance;
-        rendezvousTarget = target;
+        if (!mainCamera || isFreeCamMode || inEarthFocus || focusBody != controlled ||
+            !controlled || !target || target == controlled || flightView.HasValue) return false;
+        ClearRendezvousFocus();
+        pair = new RendezvousView(mainCamera, controlled, target, saved);
         return true;
     }
 
     public void ClearRendezvousFocus()
     {
-        if (!ReferenceEquals(rendezvousTarget, null)) distance = distanceBeforeRendezvous;
-        rendezvousTarget = null;
+        CloseUp.Clear();
+        pair?.Restore();
+        pair = null;
+        RestoreTrackingLens();
     }
 
     public Camera MainCamera => mainCamera;
@@ -82,19 +90,70 @@ public class CameraMovement : MonoBehaviour
     /// <summary>Initializes references from the simulation context.</summary>
     public void Initialize(SimContext ctx)
     {
+        if (simulation?.BodyRuntimeCoordinator)
+            simulation.BodyRuntimeCoordinator.SatellitesCollided -= FollowImpact;
         simulation = ctx;
         mainCamera = GetComponentInChildren<Camera>();
+        if (simulation?.BodyRuntimeCoordinator)
+            simulation.BodyRuntimeCoordinator.SatellitesCollided += FollowImpact;
+    }
+
+    // A tracked impact gets a brief, skippable shot. Only the point in
+    // space survives the collision. Tracking has already moved to a survivor.
+    private Vector3 impactPosition;
+    private double impactUntil;
+    internal bool ShowingImpact => Time.realtimeSinceStartupAsDouble < impactUntil &&
+        !isFreeCamMode && !inEarthFocus && !flightView.HasValue;
+
+    private void FollowImpact(NBody a, NBody b, Unity.Mathematics.double3 point)
+    {
+        if (!Application.isPlaying || !isActiveAndEnabled || !mainCamera || inEarthFocus || isFreeCamMode ||
+            (focusBody != a && focusBody != b) || simulation.UIRoot?.FlightViewCovered == true) return;
+        impactPosition = point.ToVector3();
+        impactUntil = Time.realtimeSinceStartupAsDouble + 2;
     }
 
     // Tutorial checks run in LateUpdate, after the camera accepts or rejects input.
     internal bool RotatedThisFrame { get; private set; }
     internal bool ZoomedThisFrame { get; private set; }
 
-    private void OnDisable() => isRightMouseHeld = false;
+    private void OnEnable()
+    {
+        RenderPipelineManager.beginCameraRendering += BeforeRendering;
+        RenderPipelineManager.endCameraRendering += AfterRendering;
+    }
+
+    private void BeforeRendering(ScriptableRenderContext context, Camera camera)
+    {
+        if (camera == mainCamera && CloseUp.Active) CloseUp.Begin(simulation?.BodyService?.Bodies, environment);
+    }
+
+    private void AfterRendering(ScriptableRenderContext context, Camera camera)
+    {
+        if (camera == mainCamera) CloseUp.Restore();
+    }
+
+    // Menus disable input temporarily. Keep the observed pair while saving.
+    private void OnDisable()
+    {
+        RenderPipelineManager.beginCameraRendering -= BeforeRendering;
+        RenderPipelineManager.endCameraRendering -= AfterRendering;
+        CloseUp.Clear();
+        isRightMouseHeld = RotatedThisFrame = ZoomedThisFrame = false;
+        impactUntil = 0;
+    }
+
+    private void OnDestroy()
+    {
+        if (simulation?.BodyRuntimeCoordinator)
+            simulation.BodyRuntimeCoordinator.SatellitesCollided -= FollowImpact;
+        ClearRendezvousFocus();
+    }
 
     void Update()
     {
         RotatedThisFrame = ZoomedThisFrame = false;
+        if (ShowingImpact && (Input.anyKeyDown || Input.mouseScrollDelta.y != 0)) impactUntil = 0;
         if (simulation?.UIRoot?.GroundTrackOpen == true || (simulation?.UIRoot?.FlightPickerOpen == true && !simulation.UIRoot.ViewingFleetNodes))
         {
             isRightMouseHeld = false;
@@ -122,12 +181,15 @@ public class CameraMovement : MonoBehaviour
                 float x = Input.GetAxis("Mouse X");
                 float y = Input.GetAxis("Mouse Y");
                 RotatedThisFrame = x != 0 || y != 0;
-                yaw += x * sensitivity * 0.01f;
-                pitch -= y * sensitivity * 0.01f;
-                pitch = Mathf.Clamp(pitch, -80f, 80f);
-
-                Quaternion targetRotation = Quaternion.Euler(pitch, yaw, 0f);
-                cameraPivotTransform.rotation = targetRotation;
+                float degrees = sensitivity * .01f;
+                if (pair != null && !flightView.HasValue)
+                    pair.Rotate(x * degrees, y * degrees);
+                else
+                {
+                    yaw += x * degrees;
+                    pitch = Mathf.Clamp(pitch - y * degrees, -80f, 80f);
+                    cameraPivotTransform.rotation = Quaternion.Euler(pitch, yaw, 0f);
+                }
             }
 
             HandleZoom();
@@ -139,10 +201,29 @@ public class CameraMovement : MonoBehaviour
     /// </summary>
     void LateUpdate()
     {
+        CloseUp.Clear();
+        if (ShowingImpact && mainCamera)
+        {
+            RestoreTrackingLens();
+            transform.position = impactPosition;
+            mainCamera.transform.SetLocalPositionAndRotation(Vector3.back * 3, Quaternion.identity);
+            return;
+        }
         if (flightView.HasValue && mainCamera)
         {
             PositionBurnView();
             return;
+        }
+
+        if (pair != null)
+        {
+            if (pair.Position(simulation?.BodyService?.CentralBody, transform, simulation?.Sky?.Sun,
+                    simulation?.UIRoot?.FlightViewport()))
+            {
+                CloseUp.Focus(mainCamera, transform, pair.Center);
+                return;
+            }
+            ClearRendezvousFocus();
         }
 
         bool usingEarthTarget = inEarthFocus && earthFocusBody != null;
@@ -158,21 +239,6 @@ public class CameraMovement : MonoBehaviour
             ? earthFocusBody.RenderPosition
             : (usingPlaceholder ? focusPlaceholder.position : focusBody.RenderPosition);
 
-        if (!ReferenceEquals(rendezvousTarget, null))
-        {
-            if (rendezvousTarget == null || !rendezvousTarget.isActiveAndEnabled || usingEarthTarget || usingPlaceholder)
-                ClearRendezvousFocus();
-            else
-            {
-                Vector3 targetPosition = rendezvousTarget.RenderPosition;
-                float radius = Vector3.Distance(focusPosition, targetPosition) * 0.5f +
-                    Mathf.Max(focusBody.cameraDistanceRadius, rendezvousTarget.cameraDistanceRadius);
-                focusPosition = (focusPosition + targetPosition) * 0.5f;
-                float fitDistance = FitDistance(radius, 1.15f);
-                distance = Mathf.Max(distance, fitDistance, radius + mainCamera.nearClipPlane);
-            }
-        }
-
         transform.position = focusPosition;
 
         if (usingPlaceholder)
@@ -184,16 +250,77 @@ public class CameraMovement : MonoBehaviour
             ? CameraZoomSettingsFactory.GetPlaceholderMinDistance(focusPlaceholder)
             : CalculateMinCameraDistance(cameraDistanceRadius);
 
+        // The orbit view enlarges spacecraft. Their physical contact radius does
+        // not cover the displayed hull, and a saved zoom can predate this limit.
+        float hull = !usingEarthTarget && !usingPlaceholder && !isFreeCamMode ? trackedHullRadius : 0f;
+        float clearanceRange = hull * 1.1f;
+        minCameraDistance = Mathf.Max(minCameraDistance, clearanceRange);
+        if (hull > 0) distance = Mathf.Max(distance, clearanceRange);
+
         float effectiveHeight = CalculateEffectiveHeight(height, distance, closeZoomHeightRatio);
         Vector3 targetLocalPos = new Vector3(0f, effectiveHeight, -distance);
+        if (!usingEarthTarget && !usingPlaceholder) KeepTrackedBodyVisible(focusPosition, targetLocalPos);
 
-        mainCamera.transform.localPosition = Vector3.Lerp(
+        var offset = Vector3.Lerp(
             mainCamera.transform.localPosition,
             targetLocalPos,
-            0.2f
+            Application.isPlaying ? 1 - Mathf.Exp(-13.4f * Time.unscaledDeltaTime) : .2f
         );
 
-        mainCamera.transform.LookAt(focusPosition);
+        if (hull > 0)
+        {
+            // A switch from a smaller craft can start the interpolation inside
+            // the new model. Use the actual eye position throughout the zoom.
+            if (offset.sqrMagnitude < clearanceRange * clearanceRange)
+                offset = targetLocalPos.normalized * clearanceRange;
+            // Keep the near plane halfway into the available gap until the
+            // configured plane fits again, preserving depth precision at range.
+            savedNearPlane ??= mainCamera.nearClipPlane;
+            float near = Mathf.Min(savedNearPlane.Value, (offset.magnitude - hull) * .5f);
+            if (mainCamera.nearClipPlane != near) mainCamera.nearClipPlane = near;
+        }
+        mainCamera.transform.localPosition = offset;
+
+        if (!usingEarthTarget && !usingPlaceholder && focusBody && !isFreeCamMode)
+            CloseUp.Focus(mainCamera, transform, focusBody.RenderPositionDouble);
+        if (CloseUp.Active)
+            mainCamera.transform.rotation = Quaternion.LookRotation(-transform.TransformVector(mainCamera.transform.localPosition));
+        else
+            mainCamera.transform.LookAt(focusPosition);
+    }
+
+    private void RestoreTrackingLens()
+    {
+        if (savedNearPlane is not { } near) return;
+        if (mainCamera) mainCamera.nearClipPlane = near;
+        savedNearPlane = null;
+    }
+
+    // A tracking camera can emerge on the far side of Earth after loading
+    // or skipping half an orbit. Respect a deliberate drag until the vehicle
+    // has moved well away from that viewing angle.
+    private Vector3 manualRadial;
+
+    private void KeepTrackedBodyVisible(Vector3 focus, Vector3 localOffset)
+    {
+        var earth = simulation?.BodyService?.CentralBody;
+        if (!earth || earth == focusBody || !cameraPivotTransform || !focusBody) return;
+        Vector3 radial = (focus - earth.RenderPosition).normalized;
+        if (RotatedThisFrame) manualRadial = radial;
+        if (isRightMouseHeld || Vector3.Dot(manualRadial, radial) > .97f) return;
+        manualRadial = default;
+        var eye = focus + cameraPivotTransform.rotation * localOffset;
+        if (!CameraVisibilityPolicy.IsOccludedByCentralBody(eye, focus, earth)) return;
+
+        // A view near the orbit normal keeps the spacecraft onscreen through
+        // the next arc. Prefer the hemisphere closest to the incoming view.
+        var normal = Vector3.Cross(radial, (focusBody.state.velocity - earth.state.velocity).ToVector3()).normalized;
+        if (Vector3.Dot(normal, eye - focus) < 0) normal = -normal;
+        Vector3 outward = (.42f * radial + normal).normalized;
+        if (outward == Vector3.zero) return;
+        float tilt = Mathf.Asin(Mathf.Clamp(outward.y, -1, 1)) * Mathf.Rad2Deg;
+        float heading = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
+        cameraPivotTransform.rotation = Quaternion.Euler(Mathf.Clamp(tilt, -78, 78), heading, 0);
     }
 
     // The fleet editor holds physics time. Its view is temporary, and the pilot's
@@ -213,6 +340,7 @@ public class CameraMovement : MonoBehaviour
         if (sun && Vector3.Dot(normal, sun.transform.forward) > 0) normal = -normal;
         // Put the selected ignition on the near side of Earth, even for polar orbits.
         var eye = (normal + radial.normalized * .7f).normalized;
+        RestoreTrackingLens();
         var camera = mainCamera.transform;
         flightView ??= (new Pose(cameraPivotTransform.position, cameraPivotTransform.rotation),
             new Pose(camera.localPosition, camera.localRotation), distance, minCameraDistance, maxCameraDistance);
@@ -354,8 +482,7 @@ public class CameraMovement : MonoBehaviour
         // Keep the existing pivot and viewing direction. Satellite view puts the
         // ellipse off centre, so its distance to each frustum plane matters.
         var focus = inEarthFocus ? Vector3.zero : r;
-        if (rendezvousTarget)
-            focus = (focus + (rendezvousTarget.state.position - earth.state.position).ToVector3()) * .5f;
+        ClearRendezvousFocus();
         Rect area = viewport ?? new Rect(0, 0, 1, 1);
         float fit = OrbitFitDistance(-focus, earth.radius, area);
         if (orbit.apogeeRadius > 0) Include(orbit);
@@ -376,20 +503,8 @@ public class CameraMovement : MonoBehaviour
 
     private float OrbitFitDistance(Vector3 offset, float radius, Rect area)
     {
-        Vector3 local = Quaternion.Inverse(cameraPivotTransform.rotation) * offset;
-        float vertical = Mathf.Tan(mainCamera.fieldOfView * Mathf.Deg2Rad * .5f);
-        float horizontal = vertical * mainCamera.aspect;
-        // Each edge defines a different frustum plane when panels cover one side.
-        float ToPlane(float slope, float side)
-        {
-            slope = Mathf.Max(.01f, slope);
-            return (radius * Mathf.Sqrt(1 + slope * slope) + side) / slope;
-        }
-        float width = Mathf.Max(ToPlane(horizontal * (1 - 2 * area.xMin), -local.x),
-            ToPlane(horizontal * (2 * area.xMax - 1), local.x));
-        float height = Mathf.Max(ToPlane(vertical * (1 - 2 * area.yMin), -local.y),
-            ToPlane(vertical * (2 * area.yMax - 1), local.y));
-        return 1.16f * (Mathf.Max(width, height) - local.z);
+        var local = Quaternion.Inverse(cameraPivotTransform.rotation) * offset;
+        return 1.16f * CameraCalculations.RangeToFit(mainCamera, local, radius, area);
     }
 
     public void FaceOrbitPlane(Vector3 normal)
@@ -410,6 +525,7 @@ public class CameraMovement : MonoBehaviour
     {
         ClearRendezvousFocus();
         focusBody = body;
+        manualRadial = default;
         focusPlaceholder = null;
         inEarthFocus = false;
         earthFocusBody = null;
@@ -417,6 +533,12 @@ public class CameraMovement : MonoBehaviour
         if (focusBody == null)
             return;
 
+        // Measure only on selection. A pivot-centred sphere keeps zoom stable
+        // as long panels rotate toward or away from the lens.
+        var hull = SatelliteModel.Measure(body);
+        var scale = body.transform.lossyScale;
+        trackedHullRadius = hull.size == Vector3.zero ? 0f : SatelliteModel.Radius(hull) *
+            Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
         ApplyZoomSettings(CameraZoomSettingsFactory.ForBody(focusBody, defaultDistanceOverride));
         ApplyFocusPosition(focusBody);
     }
@@ -512,7 +634,11 @@ public class CameraMovement : MonoBehaviour
         float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (Mathf.Abs(scroll) <= 0.01f || NodeDragHandle.ConsumedWheel ||
             UIHelpers.PointerOverUI(Input.mousePosition)) return;
-        ZoomedThisFrame = true;
+        if (pair != null && !flightView.HasValue)
+        {
+            ZoomedThisFrame = pair.Zoom(scroll);
+            return;
+        }
 
         NBody zoomBody = inEarthFocus ? earthFocusBody : focusBody;
         float sizeMultiplier = Mathf.Clamp(zoomBody != null ? zoomBody.cameraDistanceRadius / 20f : 0.4f, 1f, 15f);
@@ -520,7 +646,9 @@ public class CameraMovement : MonoBehaviour
         float zoomSpeed = baseZoomSpeed * distanceFactor * 3f;
 
         // No Time.deltaTime so zoom works at timeScale = 0
-        distance = Mathf.Clamp(distance - scroll * zoomSpeed, minCameraDistance, maxCameraDistance);
+        float next = Mathf.Clamp(distance - scroll * zoomSpeed, minCameraDistance, maxCameraDistance);
+        ZoomedThisFrame = next != distance;
+        distance = next;
     }
 
     /// <summary>

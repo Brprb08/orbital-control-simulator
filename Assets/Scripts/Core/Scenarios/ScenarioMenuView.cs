@@ -8,7 +8,7 @@ using UnityEngine.UI;
 
 public sealed partial class ScenarioMenu
 {
-    private RectTransform shade, sheet, content;
+    private RectTransform shade, sheet, content, toastPanel;
     private TMP_Text toast, titleText, subtitle, details;
     private Button launcher;
     private Action back;
@@ -87,8 +87,13 @@ public sealed partial class ScenarioMenu
         details.color=FlightTheme.Muted;
         details.textWrappingMode=TextWrappingModes.Normal;
         shade.gameObject.SetActive(false);
-        toast=Label(canvas.transform,"",0,389,760,48,20,true);
-        toast.gameObject.SetActive(false);
+        toastPanel=Rect(canvas.transform,"Flight notification",0,-172,760,46);
+        toastPanel.anchorMin=toastPanel.anchorMax=new Vector2(.5f,1);
+        var backing=toastPanel.gameObject.AddComponent<Image>();
+        backing.color=new Color32(7,15,24,222);
+        backing.raycastTarget=false;
+        toast=Label(toastPanel,"",0,0,760,44,20,true);
+        toastPanel.gameObject.SetActive(false);
     }
 
     private void Page(string title,string sub,string info,Action previous)
@@ -114,7 +119,7 @@ public sealed partial class ScenarioMenu
 
     private float Y()
     {
-        if (landing) return 64-68*row++;
+        if (landing) return 76-64*row++;
         float y=220-65*row++;
         // Short forms and confirmations keep the same header and footer insets as the library.
         float inset=Mathf.Max(0,7-row)*32.5f;
@@ -176,7 +181,7 @@ public sealed partial class ScenarioMenu
         brand.gameObject.SetActive(false);
         titleText.gameObject.SetActive(false);
         subtitle.gameObject.SetActive(false);
-        FlightPanelStyle.Place(details,0,-404,600,88);
+        FlightPanelStyle.Place(details,0,-453,600,88);
         var mark=Rect(content,"Orbital mark",0,366,600,64);
         FlightGlyph.Add(mark,FlightGlyph.Symbol.Orbit,33,68,FlightTheme.Accent);
         var title=Label(content,"Orbital Control",0,270,604,92,80);
@@ -236,9 +241,30 @@ public sealed partial class ScenarioMenu
             if (ctx.TutorialController) Option("Start with tutorial",()=>FirstFlight(true));
         }
         else Option("Reset simulation",()=>Guard("Reset simulation",()=>Switch(null,null,false)));
+        Option("Atlantic Watch    /    Sandbox flight", WatchBrief);
         Option("Load scenario",()=>Library());
         Pair("Save settings",Settings,"Import JSON",()=>Library(2));
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
+    }
+
+    private void WatchBrief()
+    {
+        Page("Atlantic Watch", "12 survey satellites    /    1 spare    /    3 stations",
+            "Press M to see which observations reached the ground. Goose Bay goes offline in 30 minutes. Burns need a radio link.\n\n" +
+            "Try Warp to → One period and watch for traffic. Press F to check drifting satellites or assign the spare to an open slot.", Main);
+        void StartWatch()
+        {
+            try
+            {
+                var watch = AtlanticWatch.Create(PhysicsConstants.MuMeters(ctx.BodyService.CentralBody));
+                var issues = watch.Validate();
+                if (issues.Count > 0) throw new InvalidDataException(issues[0]);
+                Switch(watch, null, false);
+            }
+            catch (Exception error) { Failure(error); }
+        }
+        Option("Start paused", () => Guard("Start Atlantic Watch", StartWatch, cancel: WatchBrief));
+        Option("Back", Main);
     }
 
     private void PhysicsPage()
@@ -331,7 +357,7 @@ public sealed partial class ScenarioMenu
             int pages=Math.Max(1,(files.Length+3)/4);
             page=Math.Clamp(page,0,pages-1);
             Page(tab==0?"Saved scenarios":tab==1?"Autosaves":"Import JSON",
-                $"{files.Length} files     /     Page {page+1} of {pages}",
+                $"{files.Length} {(files.Length == 1 ? "file" : "files")}     /     Page {page+1} of {pages}",
                 tab==2?"Place a .json scenario in the Import-Export folder. Imports open as untitled scenarios.":
                 "Select a file to load or manage it. Manual saves are shared with the Editor. Autosaves are separate.",Home);
             float y=Y();

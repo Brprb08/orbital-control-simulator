@@ -6,48 +6,64 @@ I used to watch SpaceX launches for the booster landings. At some point I realiz
 
 So I put a gray sphere in orbit around another gray sphere, and then never really stopped working on this.
 
-[Watch the demo](https://youtu.be/w0mEL8PJFN0) · [Download and run](#run-it) · [User guide](docs/User-Guide.md) · [Gallery](docs/Gallery.md) · [Technical notes](docs/Technical.md)
+[Demo](https://youtu.be/w0mEL8PJFN0) · [Download](https://github.com/Brprb08/orbital-control-simulator/releases) · [Controls](docs/User-Guide.md) · [Gallery](docs/Gallery.md) · [Technical notes](docs/Technical.md)
 
-Five circular orbits, ten satellites on each. I told all 50 to speed up by 640 m/s.
+![A satellite above a sunlit bank of clouds at the edge of night](docs/screenshots/orbital-flight.png)
+
+## Flying a satellite
+
+In the sandbox you can fly by hand or plan up to four burns ahead. Drag a burn along the orbit to see how the timing changes your path. Warp to → Ignition −10 s skips ahead and returns to normal speed ten seconds before the engine fires. You can also start from a real satellite’s orbit by importing tracking data in TLE or GP format.
+
+The first two of 26 missions cover raising an orbit. On Easy, A Little Higher starts you in a circular orbit 400 km above Earth. Firing the engine in the direction you’re moving raises the far side of the orbit. The goal is to get the highest point (apogee) up to 1,000 km. In Round It Out, you fire at apogee to raise the lowest point (perigee) and make the orbit circular. The planner can center a burn on either point.
+
+For a rendezvous, you need to get close to another satellite and match its velocity. In one run the planner used three burns to close a 12,398 km gap. The satellites finished 136 m apart with a relative speed of 0.14 m/s.
+
+## Burn timing across a constellation
+
+Both runs started from the same save. Ten satellites shared each of five circular orbits. The goal was to raise all five orbits and keep each group of ten together. Each satellite sped up by 640 m/s.
 
 | All 50 fire at once | Each fires as it crosses the equator heading north |
 | --- | --- |
 | ![Fifty different orbits around Earth](docs/screenshots/atlas-constellation.png) | ![The same 50 satellites sharing five orbits](docs/screenshots/atlas-northbound.png) |
 
-Speeding up raises the opposite side of your orbit. Trouble is, everybody's got a different idea of where the opposite side is.
+When all 50 fired at once, they were at different points along their orbits. Each raised a different part of its orbit, producing 50 distinct paths.
 
-I got 50 different orbits. I reloaded the save and set [Burn timing → Ascending node](docs/Gallery.md#burn-timing) so they'd fire at the same spot on each orbit. Back to five orbits. Ellipses this time.
+The point where a satellite crosses the equator heading north is its ascending node. When each satellite waited until it reached that point to fire, all ten in each group raised the same side of their orbit. That left five elliptical orbits.
 
-## Flying one satellite
+## Managing a constellation
 
-There are 26 missions. I'd start with [A Little Higher](docs/User-Guide.md#first-flight) on Easy. Raise one end of your orbit from 400 to 1,000 km. **Round It Out** gives you the other end to deal with. Want to skip straight to building a constellation? Try [Fill the Gaps](docs/User-Guide.md#fill-the-gaps).
+You choose how many satellites go in each orbit and how far apart to space them. In Fill the Gaps on Normal, you have up to 12 satellites to cover at least 90% of the North Atlantic grid every hour for a day.
 
-In the sandbox you can [import real orbits](docs/User-Guide.md#place-a-satellite), fly by hand or [queue up to four burns](docs/Gallery.md#maneuvers). Drag a burn around your orbit and watch the path change. You plan the next burn on that new orbit.
+If one satellite takes a little longer to orbit Earth, it falls farther behind on each lap. The station keeping planner shows which satellites have drifted and works out how to move them back. In a separate test with 50 satellites, 24 burns used 7.893 kg of fuel to get every satellite within 0.001° of its assigned position.
 
-I had the [rendezvous planner](docs/Gallery.md#rendezvous) catch a satellite 12,398 km away. Three burns later we were 136 m apart, moving at 0.14 m/s relative to each other.
+## Ground control
 
-## Flying 50
+In the sandbox, orders go straight onto the satellite’s flight plan. In Ground control, you place radio stations on Earth and choose how many channels each has. Each channel can send one order at a time while the satellite is in range.
 
-Each satellite keeps its own flight plan. When they drift apart, the sim works out who needs to move. [Fixing the spacing here](docs/Gallery.md#station-keeping) took 24 burns and just under 8 kg of fuel.
+It takes five seconds to send an order and one more for the satellite to confirm it got the message. For a timed burn, that confirmation has to arrive before ignition. The satellite can then fire even if it’s out of range.
 
-Now try firing all 50 at once in **Ground control**. How do you get the order to everybody in time?
+In Last Window, two satellites are about to pass dangerously close to each other. You have about eight seconds of radio contact to tell one of them to move. A routine correction is already waiting on the only channel. You can hold the routine order so the course change goes through first.
 
-You place the ground stations and decide how many radio channels each gets. A satellite can be right overhead and still be waiting in line. In [Last Window](docs/User-Guide.md#close-approaches) you get eight seconds of contact, two orders and one channel. Each order takes six seconds.
+In one test, 49 of 50 satellites got their orders in time to fire at 18:00 UTC. Moving the burn to 18:02 left 26 seconds between the last confirmation and ignition. All 50 fired.
 
-I [tried it at 18:00](docs/Gallery.md#ground-control). Only 49 fired. I reloaded the save and tried 18:02. All 50 fired, with 26 seconds to spare on the last upload.
+## Atlantic Watch
 
-## A bit about the physics
+In Atlantic Watch, 12 satellites photograph the North Atlantic. You have one spare satellite and three ground stations. Your job is to keep the map on Earth up to date. An image starts aging as soon as the satellite takes it, even if it’s still waiting for a free radio channel.
 
-The same C++ solver previews your burns and flies them. At 2,500× speed a satellite can receive an order, fire its engine and shut it off again between frames.
+After 30 minutes the Goose Bay station goes offline. The map shows where the images are getting old. You can check what each satellite has stored and choose which one sends its images next.
 
-To [check the math](docs/Technical.md#validation), I turned off drag and Earth's equatorial bulge and flew 100 laps of a circular orbit. I ended up 5.48 mm from where Kepler's equation put me.
+## Physics and validation
+
+At 2,500× speed, a 20 ms simulation step covers 50 seconds of flight. A satellite can finish receiving an order, fire its engine and shut it off between frames. The simulator splits the step at each of those events so the timing stays accurate.
+
+Burn previews and live flight use the same double-precision C++ solver with adaptive Dormand–Prince 5(4) integration. One test tracked a satellite for 100 laps of a circular orbit with a 7,000 km radius. With atmospheric drag and Earth’s oblateness (J2) turned off, the final position was 5.48 mm from an independent solution of Kepler’s equation. The technical notes explain what this two-body test (`Accuracy_CircularLEO`) measures.
 
 ## Run it
 
-Grab the ZIP for your system from [Releases](https://github.com/Brprb08/orbital-control-simulator/releases). Under **Assets**, look for `-windows.zip`, `-linux.zip` or `-macos.zip`. GitHub's **Source code** ZIP is the Unity project.
+Download the `-windows.zip`, `-linux.zip` or `-macos.zip` file under **Assets** on the Releases page. GitHub’s Source code ZIP contains the Unity project.
 
-Extract the whole ZIP and open **OrbitalControlSimulator**. You don't need Unity. Pick **Start sandbox**, **Missions** or **Start with tutorial**. **F11** toggles fullscreen.
+Extract the whole ZIP and open **OrbitalControlSimulator**. You don’t need Unity. The main menu has Start sandbox, Atlantic Watch, Missions and Start with tutorial. **F11** toggles fullscreen.
 
 I've tested the Windows build and tried Linux in WSL. The Mac build is untested and hasn't been notarized yet.
 
-From source, open the project in Unity Hub, load `Assets/Scenes/OrbitSimulation.unity` and press **Play**. The project uses **Unity 6000.0.28f1**. I use a [separate build command](docs/Technical.md#desktop-builds) for the standalone players.
+To run from source, open the project in Unity Hub with Unity 6000.0.28f1, load `Assets/Scenes/OrbitSimulation.unity` and press **Play**. For standalone builds, see Desktop builds in the technical notes.

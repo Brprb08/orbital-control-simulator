@@ -9,13 +9,30 @@ using System.Text;
 public partial class ManeuverNodeUIController : MonoBehaviour
 {
     private bool insufficientFuel;
+    private int offAxisTenths;
+    private string turnWarning;
+    private string uploadHint;
     private string baseFeedback = "";
 
-    public void SetInsufficientFuelWarning(bool insufficient)
+    internal void SetBurnWarnings(ManeuverNode node, string upload = null)
     {
-        if (insufficientFuel == insufficient) return;
+        bool insufficient = node != null && node.insufficientPropellant;
+        int tenths = node == null || node.isFinalized ? 0 : (int)Math.Round(node.ignitionErrorDegrees * 10);
+        if (node == null || node.isFinalized) upload = null;
+        if (insufficientFuel == insufficient && offAxisTenths == tenths && upload == uploadHint) return;
+        uploadHint = upload;
         insufficientFuel = insufficient;
+        offAxisTenths = tenths;
+        turnWarning = tenths > 0 ? TurnWarning(node) : null;
         SetManeuverFeedback(baseFeedback);
+    }
+
+    internal static string TurnWarning(ManeuverNode burn)
+    {
+        var attitude = burn.targetBody.GetComponent<AttitudeController>();
+        double rate = attitude ? attitude.maxSlewRateDegPerSec : 0;
+        string advice = rate > 0 ? $"Allow {Math.Ceiling(180 / rate):N0} s for a full turn." : "Slew rate is zero.";
+        return $"<color=#FFC166>{burn.ignitionErrorDegrees:0.#}° off at ignition. {advice}</color>";
     }
     [Header("Node UI")]
     public Slider nodeTimeSlider;
@@ -30,6 +47,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public TMP_Text burnDurationLabel;
     public TMP_Text thrustScaleLabel;
     [SerializeField] private TMP_Text timeLabel;
+    [SerializeField] private TMP_Text panelHeading;
+    [SerializeField] private Button centerPerigee, centerApogee;
     [SerializeField] private GameObject feedbackPanel;
     [SerializeField] private TMP_Text maneuverFeedbackText;
     [SerializeField] private TMP_Text burnTimeline;
@@ -43,6 +62,41 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     private readonly StringBuilder timelineText = new(640);
     private int visibleBurns;
     private bool showingActiveBurn;
+    private ManeuverNode promptNode;
+    private int displayedAngle;
+    private bool displayedFiring;
+    private int displayedCount;
+    private int displayedIgnition;
+    private float nextPointingReadout;
+
+    private void RefreshPointing(ManeuverNode node, double now, bool firing, int count)
+    {
+        if (!burnPrompt || !burnPrompt.isActiveAndEnabled || !node.targetBody) return;
+        bool changed = promptNode != node || displayedFiring != firing || count != displayedCount;
+        if (!changed && Time.unscaledTime < nextPointingReadout) return;
+        nextPointingReadout = Time.unscaledTime + .1f;
+        var body = node.targetBody;
+        int error = -1;
+        if (ScheduledBurn.ControlsAttitude(node, now))
+        {
+            var target = BurnAxis.Target(node, body.state.position, body.state.velocity).ToVector3();
+            error = Mathf.RoundToInt(10 * Vector3.Angle(body.transform.forward, target));
+        }
+        int ignition = (int)Math.Round(10 * node.ignitionErrorDegrees);
+        if (!changed && displayedAngle == error && displayedIgnition == ignition) return;
+        promptNode = node;
+        displayedAngle = error;
+        displayedIgnition = ignition;
+        displayedCount = count;
+        displayedFiring = firing;
+        string caption = error < 0 ? PlanCaption(count) : error == 0 ? "Auto · Aligned" :
+            $"Auto · {error / 10f:0.#}° off";
+        if (firing)
+            caption = error > 0 ? $"<color=#FFC166>Firing · {error / 10f:0.#}° off</color>" : "Firing · Aligned";
+        else if (ignition > 0)
+            caption += $"\n<color=#FFC166>{ignition / 10f:0.#}° at ignition</color>";
+        burnPrompt.text = caption;
+    }
 
     public void UpdateTimeline(Queue<ManeuverNode> plan, double now, bool firing)
     {
@@ -52,12 +106,14 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             if (visibleBurns > 0) burnTimeline.text = string.Empty;
             if (scheduledBurns) UIHelpers.SetActive(scheduledBurns.gameObject, false);
             visibleBurns = 0;
+            promptNode = null;
             return;
         }
 
         int count = 0;
         bool changed = showingActiveBurn != firing;
         foreach (var node in plan) Read(node);
+        RefreshPointing(plan.Peek(), now, firing, count);
         if (!changed && visibleBurns == count) return;
         if (scheduledBurns && count != visibleBurns)
         {
@@ -153,6 +209,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public event Action<BurnType> BurnDirectionChanged;
     public event Action<float> BurnDurationChanged;
     public event Action<float> ThrustScaleChanged;
+    internal event Action<FleetTiming> CenterRequested;
 
     public void Initialize(float defaultBurnDuration, float defaultThrustScale, bool allowNodeSlider)
     {
@@ -160,6 +217,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         nodeTimeSampleDelta = 0f;
 
         PopulateBurnDropdown();
+        if (centerPerigee) centerPerigee.onClick.AddListener(CenterPerigee);
+        if (centerApogee) centerApogee.onClick.AddListener(CenterApogee);
         if (burnDropdown) burnDropdown.onValueChanged.AddListener(SelectBurnDirection);
         SetupControls(defaultBurnDuration, defaultThrustScale);
         burnDurationControl.BindPrecision(durationPrecision, 2f, BodyRuntimeCoordinator.BaseSimulationStep);
@@ -180,10 +239,30 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     public void Dispose()
     {
+        if (centerPerigee) centerPerigee.onClick.RemoveListener(CenterPerigee);
+        if (centerApogee) centerApogee.onClick.RemoveListener(CenterApogee);
         if (burnDropdown) burnDropdown.onValueChanged.RemoveListener(SelectBurnDirection);
         nodeTimeControl?.Dispose();
         burnDurationControl?.Dispose();
         thrustScaleControl?.Dispose();
+    }
+
+    private void CenterPerigee() => CenterRequested?.Invoke(FleetTiming.Perigee);
+    private void CenterApogee() => CenterRequested?.Invoke(FleetTiming.Apogee);
+
+    internal void ShowTimingFeedback(string message) => SetManeuverFeedback(message);
+
+    internal void ShowCenter(FleetTiming? apsis)
+    {
+        if (centerPerigee) centerPerigee.image.color = apsis == FleetTiming.Perigee ? FlightTheme.Primary : FlightTheme.Control;
+        if (centerApogee) centerApogee.image.color = apsis == FleetTiming.Apogee ? FlightTheme.Primary : FlightTheme.Control;
+    }
+
+    internal void ResetBurnChoice(float defaultDuration)
+    {
+        if (burnDropdown) burnDropdown.SetValueWithoutNotify(0);
+        BurnDuration = Mathf.Clamp(defaultDuration, minBurnDuration, maxBurnDuration);
+        burnDurationControl?.SetValueWithoutNotify(BurnDuration);
     }
 
     private void PopulateBurnDropdown()
@@ -267,6 +346,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     public void SetupNodeSlider(ManeuverNode node)
     {
+        ShowCenter(null);
         if (!allowNodeSlider || node == null || nodeTimeSlider == null)
             return;
 
@@ -336,6 +416,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     {
         // Thrust scale belongs to the satellite. Changing it invalidates every later burn.
         bool followsBurn = editingDraft && count > 1;
+        if (panelHeading) panelHeading.text = editingDraft && allowNodeSlider ? "CENTER BURN" : "MANEUVERS";
         if (followsBurn) thrustScaleControl?.SetInteractable(false);
         if (timeLabel) timeLabel.text = followsBurn ? "Wait (s)" : "Offset (s)";
         if (maneuverPanel && draftSettings && burnPrompt)
@@ -347,8 +428,9 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             UIHelpers.SetActive(removeNodeButton?.gameObject, count > 0);
             maneuverPanel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
                 editingDraft ? draftSettings.sizeDelta.y : 164);
+            promptNode = null;
             planningHint ??= burnPrompt.text;
-            burnPrompt.text = count == 0 ? planningHint : count == 1 ? "1 burn scheduled" : $"{count} burns scheduled";
+            burnPrompt.text = count == 0 ? planningHint : PlanCaption(count);
             FlightPanelStyle.Place(burnPrompt, count == 0 ? 0 : -114, 36, count == 0 ? 440 : 212, 52);
         }
         TMP_Text setupLabel = setupNodeButton ? setupNodeButton.GetComponentInChildren<TMP_Text>(true) : null;
@@ -367,8 +449,12 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         }
     }
 
+    private static string PlanCaption(int count) => count == 1 ? "1 burn scheduled" : $"{count} burns scheduled";
+
     public void SetNodeTimeSliderInteractable(bool active)
     {
+        if (centerPerigee) centerPerigee.interactable = active && allowNodeSlider;
+        if (centerApogee) centerApogee.interactable = active && allowNodeSlider;
         nodeTimeControl?.SetInteractable(active);
     }
 
@@ -564,11 +650,11 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     private void SetManeuverFeedback(string message)
     {
         baseFeedback = message ?? string.Empty;
-        if (feedbackPanel) UIHelpers.SetActive(feedbackPanel, insufficientFuel || baseFeedback.Length > 0);
+        if (feedbackPanel) UIHelpers.SetActive(feedbackPanel, insufficientFuel || turnWarning != null || uploadHint != null || baseFeedback.Length > 0);
         if (maneuverFeedbackText != null)
             maneuverFeedbackText.text = insufficientFuel
-                ? "<color=#FF916E>Insufficient fuel. Extra burn time adds no thrust.</color>\n" + baseFeedback
-                : baseFeedback;
+                ? "<color=#FF916E>Insufficient fuel. Extra burn time adds no thrust.</color>\n" + (turnWarning ?? uploadHint ?? baseFeedback)
+                : turnWarning ?? uploadHint ?? baseFeedback;
     }
 
 }

@@ -24,7 +24,7 @@ internal sealed partial class FormationCorrections
                 b.TotalMassKilograms, b.FuelMassKilograms, b.EngineThrustNewtons,
                 b.SpecificImpulseSeconds, b.ThrustScale, b.UnlimitedPropellant, b.isThrusting,
                 member?.slotIndex, member?.planeIndex, member?.MaintenanceExcluded,
-                clock.IsPendingRemoval(b), clock.IsImpactHeld(b), manager.NextFor(b),
+                clock.IsPendingRemoval(b), manager.NextFor(b),
                 manager.CountFor(b), b.J2Scale, b.EffectiveDrag, b.DragAreaSquareUnits,
                 b.ScenarioId, member?.hasDepartedIdealSlot, b.state.force);
         });

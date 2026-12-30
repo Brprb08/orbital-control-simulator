@@ -83,9 +83,7 @@ internal sealed class FleetForecast
             var old = Get(b);
             dirty |= old == null || now - old.Epoch >= ContactStrip.Step || now < old.Epoch ||
                 (findFirst == b.ScenarioId && (!old.FirstAt.HasValue || old.FirstAt <= now));
-            paths.Add(b.ScenarioId, new CoastPath(
-                (local * (b.state.position - central.state.position).ToVector3()).ToDouble3(),
-                (local * (b.state.velocity - central.state.velocity).ToVector3()).ToDouble3(), b));
+            paths.Add(b.ScenarioId, CoastPath.ForGroundForecast(b, central, local));
         }
         if (!dirty) return;
         var sites = stations.SampleAt(now, central.radius);

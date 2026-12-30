@@ -3,6 +3,10 @@ using System.Collections.Generic;
 
 public partial class ManeuverNodeManager
 {
+    // Only the open draft follows a selected apsis. The onboard queue stores
+    // the resulting ignition time and never retimes an accepted command.
+    private (FleetTiming apsis, double time)? draftCenter;
+
     public void OnAddManeuverNode()
     {
         if (HasRendezvousPlan || context?.IsMissionReview == true)
@@ -85,7 +89,7 @@ public partial class ManeuverNodeManager
                 burnTime = desiredBurnTime,
                 deltaV = Vector3.zero,
                 targetBody = body,
-                duration = burnDuration,
+                duration = uiController ? uiController.BurnDuration : burnDuration,
                 isFinalized = false,
                 burnType = GetBurnChoice(),
                 trajectorySnapshot = traj,
@@ -150,6 +154,7 @@ public partial class ManeuverNodeManager
         SetPlanBody(node.targetBody);
         planBody.ScheduleCommand(node);
         draftNode = null;
+        draftCenter = null;
 
         thrustController?.StopForwardThrust();
         visualController?.SetupNodeVisuals(node, isPreview: false, manager: this);
@@ -202,7 +207,7 @@ public partial class ManeuverNodeManager
         uiController?.SetEditingEnabled(true);
         uiController?.SetupNodeSlider(node);
         RefreshSetupNodeButtonState();
-        uiController?.ShowPreviewManeuverFeedback(AddingDraft);
+        RefreshDraftFeedback();
     }
 
     private double GetLastManualBurnEnd()
@@ -217,6 +222,7 @@ public partial class ManeuverNodeManager
             return;
         visualController?.DestroyVisual(draftNode);
         draftNode = null;
+        draftCenter = null;
         previewController?.Clear();
         trajectoryRenderer?.ClearPreview();
         uiController?.ResetEditingUI();
@@ -251,7 +257,46 @@ public partial class ManeuverNodeManager
             SetNodeOffset(node, node.burnTime - node.snapshotStartTime + seconds);
     }
 
-    private void SetNodeOffset(ManeuverNode node, double seconds)
+    internal void CenterDraft(FleetTiming apsis)
+    {
+        if (draftNode == null || !allowNodeSlider || !bodyRuntimeCoordinator) return;
+        var error = ManeuverNodeTiming.FindApsis(draftNode, bodyService.CentralBody,
+            bodyRuntimeCoordinator.SimulationTimeSeconds, apsis, out double center);
+        if (error != null)
+        {
+            uiController?.ShowTimingFeedback(error);
+            return;
+        }
+        draftCenter = (apsis, center);
+        uiController?.ShowCenter(apsis);
+        RecenterDraft();
+        RefreshDraftFeedback();
+    }
+
+    private void RefreshDraftFeedback()
+    {
+        if (draftCenter.HasValue)
+            uiController?.ShowTimingFeedback(draftCenter.Value.apsis == FleetTiming.Apogee
+                ? "Midpoint at apogee. Move ignition to release."
+                : "Midpoint at perigee. Move ignition to release.");
+        else
+            uiController?.ShowPreviewManeuverFeedback(AddingDraft);
+    }
+
+    private void ReleaseCenter()
+    {
+        draftCenter = null;
+        uiController?.ShowCenter(null);
+        RefreshDraftFeedback();
+    }
+
+    private void RecenterDraft()
+    {
+        double start = draftCenter.Value.time - ManeuverNodeTiming.ScheduledDuration(draftNode.duration) / 2;
+        SetNodeOffset(draftNode, start - draftNode.snapshotStartTime, centering: true);
+    }
+
+    private void SetNodeOffset(ManeuverNode node, double seconds, bool centering = false)
     {
         var traj = node.trajectorySnapshot;
         double dt = node.snapshotDeltaTime;
@@ -259,12 +304,23 @@ public partial class ManeuverNodeManager
             return;
 
         double earliest = AddingDraft ? GetLastManualBurnEnd() + 1 - node.snapshotStartTime : 0;
-        seconds = System.Math.Min((traj.Count - 1) * dt, System.Math.Max(earliest, seconds));
+        double last = (traj.Count - 1) * dt;
+        if (centering && (seconds < earliest || seconds > last ||
+            node.snapshotStartTime + seconds <= bodyRuntimeCoordinator.SimulationTimeSeconds))
+        {
+            // Keep the last valid ignition rather than wrapping an oversized burn to the next lap.
+            ReleaseCenter();
+            previewController?.RequestPreview(node, interactionActive: true);
+            uiController?.ShowTimingFeedback("Burn no longer fits. Kept the previous ignition.");
+            return;
+        }
+        if (!centering && draftCenter.HasValue) ReleaseCenter();
+        seconds = System.Math.Min(last, System.Math.Max(earliest, seconds));
         if (allowNodeSlider)
             uiController?.SetNodeSliderValueWithoutNotify((float)(seconds / dt));
 
         double burnTime = node.snapshotStartTime + seconds;
-        if (burnTime == node.burnTime)
+        if (burnTime == node.burnTime && !centering)
             return;
 
         node.burnTime = burnTime;
@@ -288,11 +344,14 @@ public partial class ManeuverNodeManager
 
     private void OnBurnDurationChangedFromUI(float newDuration)
     {
-        burnDuration = newDuration;
-
         if (EditingNode != null && !EditingNode.isFinalized)
         {
-            EditingNode.duration = burnDuration;
+            EditingNode.duration = newDuration;
+            if (draftCenter.HasValue)
+            {
+                RecenterDraft();
+                return;
+            }
             previewController?.RequestPreview(EditingNode, interactionActive: true);
             MarkAdjusted();
         }

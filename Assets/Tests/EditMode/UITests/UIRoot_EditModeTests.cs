@@ -165,6 +165,36 @@ public class UIRoot_EditModeTests
         }
     }
 
+    [Test]
+    public void Hiding_the_HUD_blocks_input_and_back_restores_the_same_flight()
+    {
+        rig = SimTestBootstrap.CreateWithUI();
+        var ui = rig.UI;
+        var canvas = ui.GetComponentInParent<Canvas>();
+        var mode = rig.Controller.Mode;
+        var speed = Time.timeScale;
+        ui.ToggleHud();
+        var group = canvas.GetComponent<CanvasGroup>();
+        Assert.IsTrue(ui.HudHidden);
+        Assert.IsTrue(ui.HideCurrentOrbit);
+        Assert.AreEqual(0f, group.alpha);
+        Assert.IsFalse(group.blocksRaycasts);
+        Assert.IsFalse(group.interactable);
+        Assert.AreEqual(mode, rig.Controller.Mode);
+        Assert.AreEqual(speed, Time.timeScale);
+
+        Assert.IsTrue(ui.DismissTool());
+        Assert.IsFalse(ui.HudHidden);
+        Assert.IsFalse(ui.HideCurrentOrbit);
+        Assert.AreEqual(1f, group.alpha);
+        Assert.IsTrue(group.blocksRaycasts);
+        Assert.IsTrue(group.interactable);
+        ui.ToggleHud();
+        ui.ToggleHud();
+        Assert.AreEqual(1, canvas.GetComponents<CanvasGroup>().Length);
+        Assert.IsFalse(ui.HudHidden);
+    }
+
     [TearDown]
     public void TearDown()
     {

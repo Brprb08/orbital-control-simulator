@@ -36,12 +36,10 @@ public class ThrustController : MonoBehaviour
     private NBody manualBody;
     private ManeuverNode displayedBurn;
 
-    private Vector3 burnVCache = Vector3.right;
-    private Vector3 burnHCache = Vector3.up;
-
     [Header("Thrust Configs")]
     private bool thrustStopped = false;
     private NBody thrustParticlesParentBody;
+    private float exhaustOffset, exhaustScale;
     private Vector3 thrustParticlesBaseScale = Vector3.one;
     private bool thrustTimeScaleLimitHeld;
 
@@ -99,7 +97,7 @@ public class ThrustController : MonoBehaviour
             if (!ship || !ship.IsExecutingScheduledBurn || ship.NextCommand != displayedBurn)
                 ShowScheduledBurn(null);
             else
-                UpdateThrustParticleSystem(ship, ResolveBurnDirection(ship));
+                UpdateThrustParticleSystem(ship, ship.transform.forward);
             return;
         }
         if (manualBody == null) return;
@@ -110,27 +108,6 @@ public class ThrustController : MonoBehaviour
             return;
         }
         ApplyThrust(manualBody, manualBody.transform.forward);
-    }
-
-    private Vector3 ResolveBurnDirection(NBody ship)
-    {
-        var bodyService = ctx != null ? ctx.BodyService : null;
-        var central = bodyService != null ? bodyService.CentralBody : null;
-        Vector3 center = central != null ? central.transform.position : Vector3.zero;
-
-        Vector3 pos = ship.state.position.ToVector3();
-        Vector3 vel = ship.state.velocity.ToVector3();
-
-        if (displayedBurn.usesVectorDirection && displayedBurn.vectorDirectionWorld.sqrMagnitude > 1e-8f)
-            return displayedBurn.vectorDirectionWorld.normalized;
-        return AttitudeMath.ComputeBurnDirection(
-            displayedBurn.burnType,
-            pos,
-            vel,
-            center,
-            ref burnVCache,
-            ref burnHCache
-        );
     }
 
     private void StopThrustVisuals()
@@ -180,16 +157,15 @@ public class ThrustController : MonoBehaviour
     }
 
 
-    private void PositionExhaust(ParticleSystem jet,NBody targetBody,Vector3 thrustDirection)
+    private void PositionExhaust(Transform vehicle, Vector3 thrustDirection)
     {
-        Vector3 exhaustDirection = -thrustDirection.normalized;
-
-        Vector3 worldPosition = targetBody.transform.position + exhaustDirection * backOffset;
-        Vector3 worldUp = Mathf.Abs(Vector3.Dot(exhaustDirection, targetBody.transform.up)) > 0.98f
-            ? Vector3.forward
-            : targetBody.transform.up;
-        if (Mathf.Abs(Vector3.Dot(exhaustDirection,worldUp))>.98f) worldUp=Vector3.right;
-        jet.transform.SetPositionAndRotation(worldPosition,Quaternion.LookRotation(exhaustDirection,worldUp));
+        // Use body coordinates so that the jet follows the nozzle even during
+        // a turn or when the pair camera changes the model scale.
+        Vector3 local = vehicle.InverseTransformDirection(-thrustDirection.normalized);
+        Vector3 up = Mathf.Abs(local.y) > .98f ? Vector3.right : Vector3.up;
+        var jet = thrustParticles.transform;
+        jet.localScale = thrustParticlesBaseScale * (vehicle.localScale.x * exhaustScale);
+        jet.SetLocalPositionAndRotation(local * exhaustOffset, Quaternion.LookRotation(local, up));
     }
 
     private void UpdateThrustParticleSystem(NBody targetBody, Vector3 thrustDirection)
@@ -201,12 +177,15 @@ public class ThrustController : MonoBehaviour
             thrustParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             thrustParticles.Clear(true);
             thrustParticles.transform.SetParent(targetBody.transform, true);
-            thrustParticles.transform.localScale = thrustParticlesBaseScale;
+            var model = SatelliteModel.Measure(targetBody);
+            float normal = SatelliteSizing.ResolveVisualScaleFromSimRadius(targetBody.radius).x;
+            exhaustScale = SatelliteModel.Radius(model) / normal;
+            exhaustOffset = model.min.z < 0 ? -model.min.z : backOffset / normal;
             thrustParticlesParentBody = targetBody;
             thrustStopped = true;
         }
 
-        PositionExhaust(thrustParticles,targetBody,thrustDirection);
+        PositionExhaust(targetBody.transform, thrustDirection);
 
         if (!thrustParticles.isPlaying || thrustStopped)
         {

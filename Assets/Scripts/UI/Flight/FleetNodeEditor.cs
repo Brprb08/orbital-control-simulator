@@ -341,6 +341,7 @@ internal sealed partial class GroundTrackMap
             nodeNote.text=error!=null ? error+"   Last valid preview retained." :
                 review.BelowMinimum ? "Preview only. Minimum burn is 0.02 s." :
                 review.PreviewOnly ? "Preview only. "+review.Error :
+                burn.ignitionErrorDegrees >= .05 ? ManeuverNodeUIController.TurnWarning(burn) :
                 Ctx.GroundControl && nodeDraft.Flexible ? $"Estimated ignition in {FleetClock(ignition)}. Updated on upload." :
                 !manual ? "Timing and duration are calculated for each spacecraft." :
                 free && fine[0] ? "Fine timing spans 20 seconds." :

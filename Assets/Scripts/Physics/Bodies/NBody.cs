@@ -86,7 +86,7 @@ public partial class NBody : MonoBehaviour
         if (dragAreaSquareMeters == areaOrZeroForAutomatic)
             return true;
         dragAreaSquareMeters = areaOrZeroForAutomatic;
-        FlightConfigurationChanged?.Invoke(this);
+        ConfigurationEdited();
         return true;
     }
 
@@ -101,6 +101,7 @@ public partial class NBody : MonoBehaviour
             if (firing == value) return;
             firing = value;
             if (value) deliveredThisIgnition = false;
+            _bodyService?.FlightPlanChanged();
             ThrustChanged?.Invoke(this);
         }
     }
@@ -140,6 +141,12 @@ public partial class NBody : MonoBehaviour
     public double DeliveredDeltaVMetersPerSecond => cumulativeDeltaVUsed * SimulationUnits.MetersPerKilometer;
     public event Action<NBody> FlightConfigurationChanged;
 
+    private void ConfigurationEdited()
+    {
+        _bodyService?.InvalidateCoasts();
+        FlightConfigurationChanged?.Invoke(this);
+    }
+
     internal double J2Scale => _ctx?.J2Scale ?? 0;
     internal float EffectiveDrag => _ctx?.DisableDrag == true ? 0 : dragCoefficient;
     internal bool MissionEngineLocked => _ctx?.CanEditEngines == false;
@@ -158,7 +165,7 @@ public partial class NBody : MonoBehaviour
         if (finitePropellant == !unlimited)
             return true;
         finitePropellant = !unlimited;
-        FlightConfigurationChanged?.Invoke(this);
+        ConfigurationEdited();
         return true;
     }
 
@@ -187,7 +194,7 @@ public partial class NBody : MonoBehaviour
         massKilograms = dryKg;
         fuelMassKg = fuelKg;
         state.mass = TotalMassKilograms;
-        if (changed) FlightConfigurationChanged?.Invoke(this);
+        if (changed) ConfigurationEdited();
         return true;
     }
 
@@ -204,7 +211,7 @@ public partial class NBody : MonoBehaviour
         specificImpulseSeconds = ispSeconds;
         thrustScale = scale;
         propulsionInitialized = true;
-        if (changed) FlightConfigurationChanged?.Invoke(this);
+        if (changed) ConfigurationEdited();
         return true;
     }
 
@@ -231,7 +238,8 @@ public partial class NBody : MonoBehaviour
     // Selection guarantees smoothing even when the pair view places the target far away.
     internal bool IsRendezvousRenderTarget { get; set; }
 
-    public Vector3 RenderPosition => GetRenderPosition();
+    public Vector3 RenderPosition => ShouldInterpolateRenderedPosition()
+        ? GetInterpolatedPhysicsPosition().ToVector3() : transform.position;
 
     /// <summary>
     /// Injects context dependencies used by integration, prediction, and UI systems.
@@ -307,6 +315,8 @@ public partial class NBody : MonoBehaviour
         if (firstBatch) _previousPhysicsPosition = previousPosition;
         if (!clearForce) return;
         _currentPhysicsPosition = state.position;
+        // Event warp advances outside Unity's fixed-time interpolation window.
+        if (_ctx?.TimeController?.Destination != null) _previousPhysicsPosition = _currentPhysicsPosition;
         _hasPhysicsInterpolationState = true;
 
         transform.position = state.position.ToVector3();
@@ -325,7 +335,7 @@ public partial class NBody : MonoBehaviour
             return;
         }
 
-        transform.position = GetInterpolatedPhysicsPosition();
+        transform.position = GetInterpolatedPhysicsPosition().ToVector3();
         _renderWasInterpolated = true;
     }
 
@@ -355,22 +365,26 @@ public partial class NBody : MonoBehaviour
             (_ctx.CameraTracker != null && _ctx.CameraTracker.CurrentBody == this);
     }
 
-    private Vector3 GetRenderPosition()
+    // Keep the full interpolation precision until the eye and the vehicle
+    // are in the same local frame. At GEO one float step can be several metres.
+    internal double3 RenderPositionDouble
     {
-        if (!ShouldInterpolateRenderedPosition())
-            return transform.position;
-
-        return GetInterpolatedPhysicsPosition();
+        get
+        {
+            if (ShouldInterpolateRenderedPosition()) return GetInterpolatedPhysicsPosition();
+            var current = transform.position;
+            // A placed or edited model can lead the physics state until commit.
+            return current.Equals(state.position.ToVector3()) ? state.position : current.ToDouble3();
+        }
     }
 
-    private Vector3 GetInterpolatedPhysicsPosition()
+    private double3 GetInterpolatedPhysicsPosition()
     {
-        float alpha = Time.fixedDeltaTime > 1e-6f
-            ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime)
-            : 1f;
+        double alpha = Time.fixedDeltaTime > 1e-6f
+            ? math.saturate((Time.timeAsDouble - Time.fixedTimeAsDouble) / Time.fixedDeltaTime)
+            : 1;
 
-        double3 position = math.lerp(_previousPhysicsPosition, _currentPhysicsPosition, alpha);
-        return position.ToVector3();
+        return math.lerp(_previousPhysicsPosition, _currentPhysicsPosition, alpha);
     }
 
     internal void StopThrust() => isThrusting = false;

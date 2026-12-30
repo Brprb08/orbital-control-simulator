@@ -39,8 +39,11 @@ public class NBodyVectorOverlayController : MonoBehaviour
     private readonly Rect[] _plates = new Rect[3];
     private int _plateCount;
 
+    private UIRoot uiRoot;
+
     public void Initialize(SimContext ctx)
     {
+        uiRoot = ctx.UIRoot;
         _cameraController = ctx.CameraController;
         _bodyService = ctx.BodyService;
         _mainCamera = Camera.main;
@@ -58,50 +61,30 @@ public class NBodyVectorOverlayController : MonoBehaviour
     private void OnDisable() => ClearAll();
     private void OnDestroy() => _overlay?.Dispose();
 
-    // Cache the rigid model in body space. Exhaust, trails and trajectory renderers
-    // must not push the HUD away when they appear or change length.
-    private readonly System.Collections.Generic.List<MeshFilter> _filters = new();
     private NBody _modelBody;
     private Bounds _modelBounds;
 
-    private static Vector3 Corner(Bounds bounds, int i)
+    private Vector3 Project(Vector3 point)
     {
-        Vector3 min = bounds.min, max = bounds.max;
-        return new Vector3((i & 1) == 0 ? min.x : max.x,
-                           (i & 2) == 0 ? min.y : max.y,
-                           (i & 4) == 0 ? min.z : max.z);
-    }
-
-    private void CacheModel(NBody body)
-    {
-        _modelBody = body;
-        _modelBounds = default;
-        if (!body.CompareTag("Satellite")) return;
-
-        body.GetComponentsInChildren(false, _filters);
-        var toBody = body.transform.worldToLocalMatrix;
-        foreach (var filter in _filters)
-        {
-            if (!filter.sharedMesh || filter.TryGetComponent<ProceduralLineRenderer>(out _) ||
-                !filter.TryGetComponent<MeshRenderer>(out var renderer) || !renderer.enabled) continue;
-            var local = toBody * filter.transform.localToWorldMatrix;
-            var bounds = filter.sharedMesh.bounds;
-            for (int i = 0; i < 8; i++)
-                _modelBounds.Encapsulate(local.MultiplyPoint3x4(Corner(bounds, i)));
-        }
-        _filters.Clear();
+        if (_cameraController.CloseUp is { Active: true } close)
+            return _mainCamera.ViewportToScreenPoint(close.RelativeViewport(_mainCamera, point));
+        return _mainCamera.WorldToScreenPoint(point);
     }
 
     private Bounds ProjectModel(NBody body, Vector3 pos, Vector3 origin)
     {
-        if (_modelBody != body) CacheModel(body);
+        if (_modelBody != body)
+        {
+            _modelBody = body;
+            _modelBounds = SatelliteModel.Measure(body);
+        }
         var projected = new Bounds(Vector3.zero, Vector3.zero);
         if (_modelBounds.size == Vector3.zero) return projected;
         var rotationScale = body.transform.localToWorldMatrix;
         for (int i = 0; i < 8; i++)
         {
-            Vector3 offset = rotationScale.MultiplyVector(Corner(_modelBounds, i));
-            projected.Encapsulate(_mainCamera.WorldToScreenPoint(pos + offset) - origin);
+            Vector3 offset = rotationScale.MultiplyVector(SatelliteModel.Corner(_modelBounds, i));
+            projected.Encapsulate(Project(pos + offset) - origin);
         }
         return projected;
     }
@@ -113,7 +96,7 @@ public class NBodyVectorOverlayController : MonoBehaviour
 
     private void LateUpdate()
     {
-        var body = showVectors && _cameraController ? _cameraController.CurrentBody : null;
+        var body = showVectors && uiRoot?.HudHidden != true && _cameraController ? _cameraController.CurrentBody : null;
         if (!body || body.isCentralBody)
         {
             if (_drawing) ClearAll();
@@ -123,8 +106,9 @@ public class NBodyVectorOverlayController : MonoBehaviour
         if (!_mainCamera) _mainCamera = Camera.main;
         if (!_mainCamera) { ClearAll(); return; }
 
-        Vector3 pos = body.RenderPosition;
-        Vector3 origin = _mainCamera.WorldToScreenPoint(pos);
+        var close = _cameraController.CloseUp;
+        Vector3 pos = close is { Active: true } ? close.Relative(body.RenderPositionDouble) : body.RenderPosition;
+        Vector3 origin = Project(pos);
         if (origin.z <= _mainCamera.nearClipPlane)
         {
             if (_drawing) ClearAll();
@@ -150,7 +134,9 @@ public class NBodyVectorOverlayController : MonoBehaviour
         Vector3 anchor = pos;
         if (hull.min.z < 0)
         {
-            anchor = _mainCamera.ScreenToWorldPoint(new Vector3(origin.x, origin.y, frameDepth));
+            anchor = close is { Active: true } && !_mainCamera.orthographic
+                ? close.Eye + (pos - close.Eye) * (frameDepth / origin.z)
+                : _mainCamera.ScreenToWorldPoint(new Vector3(origin.x, origin.y, frameDepth));
             if (!_mainCamera.orthographic) frameScale *= frameDepth / origin.z;
         }
         frame.SetPositionAndRotation(anchor, _mainCamera.transform.rotation);
@@ -161,7 +147,7 @@ public class NBodyVectorOverlayController : MonoBehaviour
 
         Vector3 vel = body.velocity;
         var central = _bodyService?.CentralBody;
-        Vector3 r = central ? pos - central.RenderPosition : Vector3.zero;
+        Vector3 r = central ? body.RenderPosition - central.RenderPosition : Vector3.zero;
         bool moving = vel.sqrMagnitude > EPS;
         Vector3 normal = Vector3.zero;
         if (showNormal && central && moving)
@@ -179,7 +165,7 @@ public class NBodyVectorOverlayController : MonoBehaviour
 
         void Draw(Vector3 direction, Color color, VectorLabel3D label)
         {
-            var end = _mainCamera.WorldToScreenPoint(pos + direction * length);
+            var end = Project(pos + direction * length);
             Vector2 tip = end - origin;
             float pixels = tip.magnitude;
             if (end.z <= 0 || pixels < 2f)

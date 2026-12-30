@@ -163,11 +163,7 @@ internal sealed class OnboardMaintenance
                 if (Now > j.Data.nextAttempt && (next == null || j.Data.nextAttempt < next.Data.nextAttempt))
                     next = j;
             if (next == null) return;
-            // Share a path sweep between ready recipients only. Never wait
-            // for another radio pass, even for a plane-wide approval.
-            var ready = jobs.Values.Where(j => j.Data.batch == next.Data.batch && Now > j.Data.nextAttempt)
-                .OrderBy(j => j.Data.nextAttempt).Take(WaveSize).ToArray();
-            work = Plan(ready, dt);
+            work = Plan(ReadyWave(next.Data.batch), dt);
         }
         if (work.Current is Task pending && !pending.IsCompleted) return;
         long start = Stopwatch.GetTimestamp();
@@ -176,6 +172,15 @@ internal sealed class OnboardMaintenance
             if (!work.MoveNext()) { work = null; break; }
             if (work.Current is Task) break;
         } while (Stopwatch.GetTimestamp() - start < Stopwatch.Frequency * BudgetMs / 1000);
+    }
+
+    // Capture the batch only when work is due. A closure in Tick allocates
+    // on every physics step, even when the onboard queue is empty.
+    private Job[] ReadyWave(string batch)
+    {
+        double now = Now;
+        return jobs.Values.Where(j => j.Data.batch == batch && now > j.Data.nextAttempt)
+            .OrderBy(j => j.Data.nextAttempt).Take(WaveSize).ToArray();
     }
 
     private bool Current(Job j) => jobs.TryGetValue(j.Body, out var live) && live == j;
@@ -232,7 +237,7 @@ internal sealed class OnboardMaintenance
             var config = Settings(b);
             checks.Add(() =>
             {
-                if (!b || !b.isActiveAndEnabled || ctx.BodyRuntimeCoordinator.IsImpactHeld(b) ||
+                if (!b || !b.isActiveAndEnabled ||
                     ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || Settings(b) != config ||
                     excluded != (member && member.MaintenanceExcluded)) return false;
                 if (orders.Length == 0)

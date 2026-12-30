@@ -5,7 +5,6 @@ public sealed partial class MissionConsole
 {
     private ConjunctionMonitor watch;
     private ConjunctionPanel approach;
-    internal void InvalidateApproaches() => watch?.Invalidate();
     internal bool ApproachPending => !ctx.IsMissionReview && watch?.Current is { Dismissed: false };
 
     private void UpdateApproaches()
@@ -27,9 +26,18 @@ public sealed partial class MissionConsole
         var sheet = section.transform.parent.gameObject;
         approach ??= new ConjunctionPanel(ctx, watch, transform, modal.transform, title.font,
             () => { Open(); sheet.SetActive(false); },
-            () => { sheet.SetActive(true); Close(); });
+            () => { sheet.SetActive(true); Close(); }, SurveyConsequence);
         approach.Tick(flight?.Mission.Target ?? 0, flight == null ? double.PositiveInfinity :
             System.Math.Max(0, flight.Mission.AvoidanceBudget - flight.DeltaV));
+    }
+
+    private string SurveyConsequence(ManeuverNode proposal)
+    {
+        if (flight?.Encounter?.Survey == null) return null;
+        if (flight.Encounter.ProjectSurvey(proposal) is not int cells)
+            return "Grid forecast unavailable with other maneuvers.";
+        int required = Mathf.CeilToInt(CoverageSurvey.Cells * definition.CoverageTarget / 100f);
+        return $"Hour forecast    <color={(cells >= required ? Good : Warning)}>{cells} / {CoverageSurvey.Cells} cells</color>    /    {required} required";
     }
 
     private string EncounterRecord => Completed(definition.Task, definition.Level)
@@ -38,12 +46,12 @@ public sealed partial class MissionConsole
 
     private void EncounterBrief()
     {
-        stats.text = $"COAST   80 m at 15m 15s     /     MINIMUM   {definition.Target:N0} m     /     BUDGET   {definition.AvoidanceBudget} m/s";
+        stats.text = $"COAST   {EncounterFlight.CoastMeters} m at 15m 15s     /     MINIMUM   {definition.Target:N0} m     /     BUDGET   {definition.AvoidanceBudget} m/s";
         detailTitle.text = "THE JOB";
         detail.text = definition.Task switch
         {
             Objective.LastWindow => "One channel opens at +30 s for about eight seconds. An Atlas correction is waiting.\nYour upload takes six seconds. Decide which order goes first before contact.",
-            Objective.KnockOnEffect => "You have twelve satellites on survey duty. Move the threatened one and keep all twelve flying.\nPress M to check which cells still need a pass before the hour ends.",
+            Objective.KnockOnEffect => "Move the threatened satellite and keep all twelve flying. Compare clearance and grid coverage in Inspect.\nPress M to see which cells still need a pass before the hour ends.",
             _ => "Relay crosses your orbit in fifteen minutes. You control Survey 01.\nInspect the warning, try a burn and compare the new pass with your minimum."
         };
         history.text = EncounterRecord;
@@ -59,6 +67,7 @@ public sealed partial class MissionConsole
         {
             if (e.Received) return "Burn acknowledged";
             if (ctx.Uplinks.First(e.Ship) is { } order) return order.State;
+            if (e.Avoidance?.Result is { } result) return "Order " + result.state.ToString().ToLowerInvariant();
             return flight.Time < 39 ? "Awaiting order" : "Window closed";
         }
         return $"Used {flight.DeltaV:F2} / {definition.AvoidanceBudget} m/s";
@@ -75,8 +84,35 @@ public sealed partial class MissionConsole
         progress.color = e.Minimum < definition.Target ? FlightTheme.Coral : FlightTheme.Accent;
     }
 
+    private string EncounterBand()
+    {
+        var e = flight.Encounter;
+        if (e.Routine != null)
+        {
+            string Status(GroundUplinks.Ticket ticket)
+            {
+                if (ticket == null) return "No burn ordered";
+                if (ticket.Result == null) return ticket.State;
+                bool delivered = ticket.Result.state == FleetState.Onboard;
+                string label = delivered ? "ACK" : ticket.Result.state.ToString();
+                return $"<color={(delivered ? Good : Warning)}>{label}  T+{ticket.Result.ended:0.#} s</color>";
+            }
+            string routine = e.Routine.Body ? e.Routine.Body.name : "Correction";
+            return $"{flight.ShipName}    {Status(e.Avoidance)}       /       {routine}    {Status(e.Routine)}";
+        }
+        if (e.Survey != null)
+        {
+            int seen = e.Survey.Visited(0);
+            int required = Mathf.CeilToInt(CoverageSurvey.Cells * definition.CoverageTarget / 100f);
+            return $"Atlantic grid    {seen} of {CoverageSurvey.Cells} cells visited      /      {required} required";
+        }
+        const double coast = EncounterFlight.CoastMeters;
+        return flight.Ended ? $"Unpowered pass    {coast} m      /      Change in clearance    {e.Minimum - coast:+#,0;-#,0;0} m" : "";
+    }
+
     private void EncounterMenu(bool guidance)
     {
+        flightBand.text = EncounterBand();
         stats.text = $"{EncounterStatus()}     /     T+{Clock(flight.Time)}     /     Finish at {Clock(flight.Encounter.Duration)}";
         detailTitle.text = guidance ? "FLIGHT GUIDANCE" : "CLOSEST SO FAR";
         detail.text = !guidance ? $"{ConjunctionPanel.Range(flight.Encounter.Minimum)} from Relay.\nUse Inspect on the warning to compare a burn with the current path."
@@ -96,6 +132,7 @@ public sealed partial class MissionConsole
     {
         var e = flight.Encounter;
         summary.text = $"Closest pass    {ConjunctionPanel.Range(e.Minimum)} at T+{Clock(e.ClosestTime)}\nRequired    {definition.Target:N0} m    /    {EncounterStatus()}";
+        flightBand.text = EncounterBand();
         stats.text = $"ELAPSED   {Clock(flight.Time)}     /     {flight.ShipName}   {flight.DeltaV:F2} / {definition.AvoidanceBudget} m/s";
         detailTitle.text = "FLIGHT ANALYSIS";
         detail.text = flight.Complete ? definition.Task switch

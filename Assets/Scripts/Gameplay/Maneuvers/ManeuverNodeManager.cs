@@ -21,7 +21,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     [SerializeField] private bool allowNodeSlider = true;
 
     [Header("Burn Tuning")]
-    [SerializeField] private float burnDuration = 20f;
+    [SerializeField] private float burnDuration = 5f;
     [SerializeField] private float thrustPowerScale = 1f;
     public float LegacyDefaultThrustScale => thrustPowerScale;
 
@@ -33,6 +33,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     private BodyService bodyService;
     private TutorialController tutorialController;
     private UIRoot uiRoot;
+    internal bool CanDragNode => timeController?.IsPlanningHeld != true && uiRoot?.HudHidden != true;
     private NBody configurationBody;
 
     private NBody planBody;
@@ -99,7 +100,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
             if (draftNode != null && !AddingDraft) uiController?.SetEditingEnabled(true);
             RefreshSetupNodeButtonState();
             if (!EditingNode.isFinalized)
-                uiController?.ShowPreviewManeuverFeedback(AddingDraft);
+                RefreshDraftFeedback();
             uiRoot?.RefreshFlightUi();
         }
     }
@@ -135,6 +136,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
             );
 
             uiController.NodeTimeSliderChanged += SetNodeAtFloatIndex;
+            uiController.CenterRequested += CenterDraft;
             uiController.BurnDirectionChanged += OnBurnDirectionChangedFromUI;
             uiController.BurnDurationChanged += OnBurnDurationChangedFromUI;
             uiController.ThrustScaleChanged += OnThrustScaleChangedFromUI;
@@ -146,7 +148,8 @@ public partial class ManeuverNodeManager : MonoBehaviour
             previewController.Initialize(
                 bodyService: bodyService,
                 bodyRuntimeCoordinator: bodyRuntimeCoordinator,
-                trajectoryRenderer: trajectoryRenderer
+                trajectoryRenderer: trajectoryRenderer,
+                context: ctx
             );
             previewController.AccuratePreviewLimitExceededChanged += OnAccuratePreviewLimitExceededChanged;
         }
@@ -158,7 +161,10 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     private void LateUpdate()
     {
-        uiController?.SetInsufficientFuelWarning(EditingNode != null && EditingNode.insufficientPropellant);
+        if (draftCenter.HasValue && draftNode != null && bodyRuntimeCoordinator &&
+            draftNode.burnTime <= bodyRuntimeCoordinator.SimulationTimeSeconds)
+            ReleaseCenter();
+        uiController?.SetBurnWarnings(EditingNode, previewController?.UploadHint);
         if (uiController && bodyRuntimeCoordinator)
             uiController.UpdateTimeline(HasRendezvousPlan ? null : planBody?.Onboard,
                 bodyRuntimeCoordinator.SimulationTimeSeconds, TrackedBurnInProgress);
@@ -178,6 +184,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (uiController != null)
         {
             uiController.NodeTimeSliderChanged -= SetNodeAtFloatIndex;
+            uiController.CenterRequested -= CenterDraft;
             uiController.BurnDirectionChanged -= OnBurnDirectionChangedFromUI;
             uiController.BurnDurationChanged -= OnBurnDurationChangedFromUI;
             uiController.ThrustScaleChanged -= OnThrustScaleChangedFromUI;
@@ -212,6 +219,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         {
             if (HasNode || planBody != null) DetachSchedule();
             else nodeSnapshotGeneration++;
+            uiController?.ResetBurnChoice(burnDuration);
             AttachSchedule(newBody);
         }
 
@@ -283,13 +291,14 @@ public partial class ManeuverNodeManager : MonoBehaviour
         }
         SetPlanBody(null);
         visualController?.DestroyVisual(draftNode);
-        draftNode=null;
+        draftNode = null;
+        draftCenter = null;
 
         trajectoryRenderer?.ClearPreview();
         trajectoryRenderer?.ClearPlannedManeuver();
         previewController?.Clear();
         uiController?.ResetEditingUI();
-        uiController?.SetInsufficientFuelWarning(false);
+        uiController?.SetBurnWarnings(null);
         uiController?.ClearManeuverFeedback();
         RefreshSetupNodeButtonState();
         uiRoot?.RefreshFlightUi();
@@ -304,6 +313,11 @@ public partial class ManeuverNodeManager : MonoBehaviour
             return;
         configurationBody.FlightConfigurationChanged += OnFlightConfigurationChanged;
         uiController?.SetThrustScaleWithoutNotify(configurationBody.ThrustScale);
+    }
+
+    internal void PointingChanged()
+    {
+        if (draftNode != null) previewController?.RequestPreview(draftNode, interactionActive: true);
     }
 
     private void OnFlightConfigurationChanged(NBody body)
@@ -363,7 +377,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (exceeded)
             uiController?.ShowPreviewHorizonLimitFeedback();
         else if (EditingNode != null && !EditingNode.isFinalized)
-            uiController?.ShowPreviewManeuverFeedback(AddingDraft);
+            RefreshDraftFeedback();
     }
 
 }

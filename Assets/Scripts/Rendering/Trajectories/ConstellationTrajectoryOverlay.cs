@@ -61,7 +61,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
             foreach (var body in plane.Members)
             {
                 if (!body || body == selected || !body.isActiveAndEnabled ||
-                    ctx.BodyRuntimeCoordinator?.IsImpactHeld(body) == true) continue;
+                    ctx.BodyRuntimeCoordinator?.IsPendingRemoval(body) == true) continue;
                 Refresh(used++, body, earth);
             }
         }

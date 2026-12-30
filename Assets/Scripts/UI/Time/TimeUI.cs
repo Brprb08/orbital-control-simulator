@@ -122,6 +122,11 @@ public class TimeUI
             refs.timeScaleText.text = "Paused";
     }
 
+    internal void SetEventWarpLabel()
+    {
+        if (refs.timeScaleText) refs.timeScaleText.text = "Warp";
+    }
+
     public void SetPauseButtonText(bool paused)
     {
         if (pauseIcon) pauseIcon.SetSymbol(paused ? FlightGlyph.Symbol.Play : FlightGlyph.Symbol.Pause);

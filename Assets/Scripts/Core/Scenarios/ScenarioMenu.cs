@@ -55,6 +55,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         Application.wantsToQuit += WantsQuit;
         ctx.BodyService.BodyAdded += Added;
         ctx.BodyService.BodyRemoved += Removed;
+        ctx.BodyRuntimeCoordinator.Impact += ReportImpact;
         foreach (var b in ctx.BodyService.Bodies) b.FlightConfigurationChanged += Configuration;
         try { store.Prepare(); }
         catch (Exception ex) { status = ex.Message; }
@@ -82,6 +83,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private void OnDestroy()
     {
         Application.wantsToQuit -= WantsQuit;
+        if (ctx?.BodyRuntimeCoordinator) ctx.BodyRuntimeCoordinator.Impact -= ReportImpact;
         if (ctx?.BodyService == null) return;
         ctx.BodyService.BodyAdded -= Added;
         ctx.BodyService.BodyRemoved -= Removed;
@@ -133,8 +135,9 @@ public sealed partial class ScenarioMenu : MonoBehaviour
             RequestQuit();
             return;
         }
-        if (toast.gameObject.activeSelf && (Time.unscaledTime > statusUntil || ctx.UIRoot.FlightViewCovered))
-            toast.gameObject.SetActive(false);
+        if (toastPanel.gameObject.activeSelf &&
+            (Time.unscaledTime > statusUntil || ctx.UIRoot.FlightViewCovered || ctx.UIRoot.HudHidden))
+            toastPanel.gameObject.SetActive(false);
         bool blocked=ctx.TimeController.IsPlanningHeld && !Open;
         launcher.gameObject.SetActive(!Open && !blocked && !ctx.UIRoot.GroundTrackOpen && !Placing && !Burning);
         if (busy || switching || ctx.UIRoot.References.Missions?.Browsing == true) return;
@@ -216,12 +219,25 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
+    private void ReportImpact(NBody a, NBody b, double at, double speed)
+    {
+        string time = ctx.Sky.UtcAt(at).ToString("HH:mm:ss.fff") + " UTC";
+        if (b.isCentralBody) Notify($"Earth impact   /   {a.name}   /   {time}");
+        else
+        {
+            string rate = speed < 1000 ? $"{speed:F1} m/s" : $"{speed / 1000:F2} km/s";
+            Notify($"Collision   /   {a.name} + {b.name}   /   {rate}   /   {time}");
+        }
+    }
+
     internal void Notify(string message)
     {
         status=message;
+        if (ctx.UIRoot.HudHidden) return;
         toast.text=message;
-        toast.gameObject.SetActive(true);
-        toast.transform.SetAsLastSibling();
+        toastPanel.gameObject.SetActive(true);
+        toastPanel.sizeDelta = new Vector2(Mathf.Min(760, toast.preferredWidth) + 36, toastPanel.sizeDelta.y);
+        toastPanel.SetAsLastSibling();
         statusUntil=Time.unscaledTime+4;
     }
 

@@ -22,9 +22,9 @@ public sealed partial class ScenarioMenu
         OrbitPresets.Bind(refs.placement, placement.EarthRadiusMeters, placement.Mu, OpenSunSync);
     }
 
-    private void RefreshUtcLabel()
+    internal void RefreshUtcLabel(bool immediate = false)
     {
-        if (!utcLabel || Time.unscaledTime < nextUtcRefresh) return;
+        if (!utcLabel || (!immediate && Time.unscaledTime < nextUtcRefresh)) return;
         nextUtcRefresh = Time.unscaledTime + .1f;
         long second = ctx.Sky.Utc.Ticks / TimeSpan.TicksPerSecond;
         if (second == lastSecond) return;

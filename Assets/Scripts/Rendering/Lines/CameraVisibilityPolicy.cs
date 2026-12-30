@@ -23,6 +23,18 @@ public static class CameraVisibilityPolicy
         return body != null && registry != null && registry.TryGetPlaneForBody(body, out constellation, out plane);
     }
 
+    public static float ProjectedRadius(Camera camera, Vector3 position, float radius)
+    {
+        return ProjectedRadius(camera, Vector3.Dot(position - camera.transform.position, camera.transform.forward), radius);
+    }
+
+    internal static float ProjectedRadius(Camera camera, float depth, float radius)
+    {
+        float halfHeight = camera.orthographic ? camera.orthographicSize :
+            depth * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+        return halfHeight > 0 ? radius * camera.pixelHeight * .5f / halfHeight : 0;
+    }
+
     public static bool IsOutsideCloseUp(Camera camera, Vector3 position, float distance)
         => camera != null && Vector3.Distance(camera.transform.position, position) > distance;
 
@@ -30,7 +42,8 @@ public static class CameraVisibilityPolicy
         => body != null && IsOutsideCloseUp(camera, body.RenderPosition, distance);
 
     public static bool IsTrackedOrbitVisible(ICameraTracker tracker, Camera camera, NBody body, float distance)
-        => IsSelectedBody(tracker, body) && IsOutsideCloseUp(camera, body, distance);
+        => tracker is not CameraController { ShowingImpact: true } &&
+           IsSelectedBody(tracker, body) && IsOutsideCloseUp(camera, body, distance);
 
     public static bool IsInsideViewport(Vector3 viewportPosition, float inset)
         => viewportPosition.z > 0f &&

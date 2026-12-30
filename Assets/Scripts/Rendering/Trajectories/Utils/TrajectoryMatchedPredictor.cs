@@ -16,6 +16,13 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
     public int Steps { get; }
     public float DeltaTime { get; }
     public int MaxOutputPoints { get; }
+    internal readonly BurnAxis Pointing;
+
+    internal TrajectoryMatchedPredictionWorkItem(TrajectoryMatchedPredictionWorkItem source, BurnAxis pointing)
+    {
+        this = source;
+        Pointing = pointing;
+    }
 
     public TrajectoryMatchedPredictionWorkItem(
         double3 startPosition,
@@ -28,6 +35,7 @@ public readonly struct TrajectoryMatchedPredictionWorkItem
         float deltaTime,
         int maxOutputPoints, double j2Scale = 0)
     {
+        Pointing = default;
         StartPosition = startPosition;
         StartVelocity = startVelocity;
         Mass = mass;
@@ -56,7 +64,7 @@ public readonly struct TrajectoryMatchedPredictionResult
     }
 }
 
-public static class TrajectoryMatchedPredictor
+public static partial class TrajectoryMatchedPredictor
 {
     public const double MaxEncounterHorizonSeconds = 172800;
 
@@ -83,6 +91,49 @@ public static class TrajectoryMatchedPredictor
             Enabled = true; Start = start; Duration = duration; Type = BurnType.Prograde; Thrust = thrust;
             DryMass = dryMass; FuelMass = fuelMass; Isp = isp; FiniteFuel = finiteFuel;
             UsesVectorDirection = true; VectorDirectionWorld = math.normalizesafe(vectorDirectionWorld, new double3(1, 0, 0));
+        }
+    }
+
+    // Owned by a single propagation. Copy the entire steering state when
+    // bisecting closest approach inside a turn, just like mass and fuel.
+    private struct EncounterSteering
+    {
+        private BurnAxis axis;
+        private double lastCutoff;
+        private bool active;
+        private Vector3 vCache, hCache;
+
+        internal EncounterSteering(BurnAxis pointing)
+        {
+            this = default;
+            axis = pointing;
+            vCache = Vector3.right;
+            hCache = Vector3.up;
+        }
+
+        private static double3 Target(EncounterBurn burn, double3 r, double3 v) =>
+            BurnAxis.Target(burn.Type, burn.UsesVectorDirection, burn.VectorDirectionWorld, r, v);
+
+        internal double StepLimit(EncounterBurn burn, double3 r, double3 v, double mu, double mass)
+        {
+            if (!active)
+            {
+                if (axis.Turning) axis.Prepare(Target(burn, r, v), burn.Start - lastCutoff);
+                active = true;
+            }
+            axis.CheckTracking(burn.Type, burn.UsesVectorDirection, r, v, mu, burn.Thrust, mass);
+            return axis.StepLimit;
+        }
+
+        internal void Command(EncounterBurn burn, double3 r, double3 v, float dt, out Vector3 thrust, out sbyte sign) =>
+            axis.TryCommand(burn.Type, burn.UsesVectorDirection, burn.VectorDirectionWorld.ToVector3(),
+                r, v, default, burn.Thrust, dt, ref vCache, ref hCache, out thrust, out sign);
+
+        internal void Finish(EncounterBurn burn, double3 r, double3 v)
+        {
+            if (active) axis.StartFrom(axis.Direction(Target(burn, r, v)));
+            lastCutoff = burn.End;
+            active = false;
         }
     }
 
@@ -167,8 +218,7 @@ public static class TrajectoryMatchedPredictor
 
         var deltaV = new double[2];
 
-        Vector3 velocityCache = Vector3.right;
-        Vector3 normalCache = Vector3.up;
+        var steering = new EncounterSteering(a.Pointing);
 
         bool ValidState()
         {
@@ -209,6 +259,7 @@ public static class TrajectoryMatchedPredictor
                     burnIndex + 1 < sequence.Length &&
                     time >= burn.End - 1e-9)
                 {
+                    steering.Finish(burn, p[0], v[0]);
                     burn = sequence[++burnIndex];
                     continue;
                 }
@@ -238,28 +289,9 @@ public static class TrajectoryMatchedPredictor
                 {
                     cancellation.ThrowIfCancellationRequested();
 
-                    float dt =
-                        (float)Math.Min(
-                            burn.UsesVectorDirection ? .5f : MaxNativeStepDt,
-                            remaining);
-
-                    ManeuverBurnMath.TryBuildIntegrationCommand(
-                        burn.Type, burn.UsesVectorDirection, new Vector3((float)burn.VectorDirectionWorld.x,
-                            (float)burn.VectorDirectionWorld.y, (float)burn.VectorDirectionWorld.z),
-                        new Vector3(
-                            (float)p[0].x,
-                            (float)p[0].y,
-                            (float)p[0].z),
-                        new Vector3(
-                            (float)v[0].x,
-                            (float)v[0].y,
-                            (float)v[0].z),
-                        Vector3.zero,
-                        burn.Thrust,
-                        ref velocityCache,
-                        ref normalCache,
-                        out thrust[0],
-                        out signs[0]);
+                    double limit = Math.Min(burn.UsesVectorDirection ? .5f : MaxNativeStepDt, remaining);
+                    float dt = (float)Math.Min(limit, steering.StepLimit(burn, p[0], v[0], a.Mu, masses[0]));
+                    steering.Command(burn, p[0], v[0], dt, out thrust[0], out signs[0]);
 
                     burning[0] =
                         thrust[0].sqrMagnitude > 0
@@ -330,8 +362,8 @@ public static class TrajectoryMatchedPredictor
                 burnIndex + 1 < sequence.Length &&
                 time >= burn.End - 1e-9)
             {
-                burn =
-                    sequence[++burnIndex];
+                steering.Finish(burn, p[0], v[0]);
+                burn = sequence[++burnIndex];
             }
         }
 
@@ -345,6 +377,8 @@ public static class TrajectoryMatchedPredictor
         return true;
     }
 
+    internal enum ApproachKind { Closest, Next, Boundary }
+
     /// <summary>A fixed-epoch timeline. Querying remaining passes needs no propagation.</summary>
     public sealed class EncounterTimeline
     {
@@ -352,12 +386,22 @@ public static class TrajectoryMatchedPredictor
         private readonly Encounter[] minima;
         public string Error { get; }
         public string Notice { get; }
+        internal EncounterEnd End { get; }
+        internal readonly EncounterBurn[] ControlledBurns, TargetBurns;
         public double Horizon => samples == null || samples.Length == 0 ? 0 : samples[samples.Length - 1].Time;
         public bool IsValid => Error == null && samples != null && samples.Length > 1;
 
         public EncounterTimeline(string error) { Error = error; }
-        internal EncounterTimeline(List<EncounterSample> samples, List<Encounter> minima, string notice)
-        { this.samples = samples.ToArray(); this.minima = minima.ToArray(); Notice = notice; }
+        internal EncounterTimeline(List<EncounterSample> samples, List<Encounter> minima, string notice,
+            EncounterBurn[] controlled = null, EncounterBurn[] target = null, EncounterEnd end = EncounterEnd.Horizon)
+        {
+            this.samples = samples.ToArray();
+            this.minima = minima.ToArray();
+            Notice = notice;
+            ControlledBurns = controlled;
+            TargetBurns = target;
+            End = end;
+        }
 
         public bool TrySample(double seconds, out EncounterSample sample)
         {
@@ -370,11 +414,16 @@ public static class TrajectoryMatchedPredictor
                 if (samples[mid].Time <= seconds) lo = mid; else hi = mid;
             }
             var a = samples[lo]; var b = samples[hi];
+            sample = Between(a, b, seconds);
+            return true;
+        }
+
+        internal static EncounterSample Between(EncounterSample a, EncounterSample b, double seconds)
+        {
             double dt = b.Time - a.Time, t = (seconds - a.Time) / dt;
             Interpolate(a.A, a.VA, b.A, b.VA, dt, t, out var pA, out var vA);
             Interpolate(a.B, a.VB, b.B, b.VB, dt, t, out var pB, out var vB);
-            sample = new EncounterSample(seconds, pA, pB, vA, vB);
-            return true;
+            return new EncounterSample(seconds, pA, pB, vA, vB);
         }
 
         private static void Interpolate(double3 p0, double3 v0, double3 p1, double3 v1,
@@ -396,6 +445,26 @@ public static class TrajectoryMatchedPredictor
                     best = candidate;
             var end = samples[samples.Length - 1].AsEncounter;
             if (end.DistanceMeters < best.DistanceMeters - tieToleranceMeters) best = end;
+            return true;
+        }
+
+        // The shortest range can be the current separation, the burn cutoff
+        // or the last sample of a still-closing pair. None is a proven pass.
+        // Keep the endpoint for callers that need a forecast when no turn exists.
+        internal bool TryGetApproach(double after, out Encounter result, out ApproachKind kind)
+        {
+            kind = ApproachKind.Closest;
+            if (!TryGetClosest(after, out result)) return false;
+            const double margin = .01;
+            if (result.Seconds > after + margin && result.Seconds < Horizon - margin) return true;
+            foreach (var pass in minima)
+            {
+                if (pass.Seconds <= after + margin || pass.Seconds >= Horizon - margin) continue;
+                result = pass;
+                kind = ApproachKind.Next;
+                return true;
+            }
+            kind = ApproachKind.Boundary;
             return true;
         }
 
@@ -471,161 +540,6 @@ public static class TrajectoryMatchedPredictor
         return path.TryGetClosest(0, out var closest, 0) && closest.DistanceMeters + .5 < clearance;
     }
 
-    private static EncounterTimeline BuildTimeline(TrajectoryMatchedPredictionWorkItem a,
-        TrajectoryMatchedPredictionWorkItem b, double horizonSeconds, CancellationToken cancellation,
-        EncounterBurn burn, bool extendForBurnOrbit, EncounterBurn[] sequence, float coastStep)
-    {
-        int burnIndex = 0;
-        if (sequence != null && sequence.Length > 0)
-        {
-            // Snapshot the schedule; all burns share the same engine and fuel reservoir.
-            sequence = (EncounterBurn[])sequence.Clone();
-            burn = sequence[0];
-            if (!ValidSequence(sequence))
-                return new EncounterTimeline("Invalid or overlapping maneuver sequence.");
-        }
-        if (!double.IsFinite(horizonSeconds) || horizonSeconds < 60 || horizonSeconds > MaxEncounterHorizonSeconds ||
-            !ValidEncounterBody(a) || !ValidEncounterBody(b) || a.Mu != b.Mu || a.J2Scale != b.J2Scale)
-            return new EncounterTimeline("Invalid prediction state or window.");
-        if (burn.Enabled && (!double.IsFinite(burn.Start) || !double.IsFinite(burn.Duration) || burn.Duration <= 0 ||
-            !float.IsFinite(burn.Thrust) || burn.Thrust < 0 || !double.IsFinite(burn.DryMass) || burn.DryMass <= 0 ||
-            !double.IsFinite(burn.FuelMass) || burn.FuelMass < 0 || !double.IsFinite(burn.Isp) || burn.Isp <= 0))
-            return new EncounterTimeline("Invalid maneuver or propulsion configuration.");
-
-        double3[] p = { a.StartPosition, b.StartPosition };
-        double3[] v = { a.StartVelocity, b.StartVelocity };
-        double[] masses = { a.Mass, b.Mass };
-        float[] cd = { a.DragCoefficient, b.DragCoefficient };
-        float[] areas = { a.CrossSectionArea, b.CrossSectionArea };
-        var thrust = new Vector3[2];
-        var signs = new sbyte[2];
-        var burning = new byte[2];
-        var parity = new sbyte[2];
-        var startP = new double3[2];
-        var startV = new double3[2];
-        var refineP = new double3[2];
-        var refineV = new double3[2];
-        var dry = new double[] { burn.Enabled ? burn.DryMass : a.Mass, b.Mass };
-        var fuel = new double[] { burn.Enabled ? burn.FuelMass : 0, 0 };
-        var isp = new double[] { burn.Enabled ? burn.Isp : 1, 1 };
-        var finite = new byte[] { (byte)(burn.Enabled && burn.FiniteFuel ? 1 : 0), 0 };
-        var deltaV = new double[2];
-        Vector3 velocityCache = Vector3.right, normalCache = Vector3.up;
-        var samples = new List<EncounterSample>();
-        var minima = new List<Encounter>();
-
-        void Advance(double3[] positions, double3[] velocities, double seconds, double startTime)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if (seconds <= 0) return;
-            if (burn.Enabled && startTime < burn.End && startTime + seconds > burn.Start)
-            {
-                // The outer scan splits at start/end; refresh direction every live-physics step.
-                double remaining = seconds;
-                while (remaining > 1e-10)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    float dt = (float)Math.Min(MaxNativeStepDt, remaining);
-                    ManeuverBurnMath.TryBuildIntegrationCommand(burn.Type, burn.UsesVectorDirection,
-                        new Vector3((float)burn.VectorDirectionWorld.x, (float)burn.VectorDirectionWorld.y,
-                            (float)burn.VectorDirectionWorld.z),
-                        new Vector3((float)positions[0].x, (float)positions[0].y, (float)positions[0].z),
-                        new Vector3((float)velocities[0].x, (float)velocities[0].y, (float)velocities[0].z),
-                        Vector3.zero, burn.Thrust, ref velocityCache, ref normalCache, out thrust[0], out signs[0]);
-                    burning[0] = thrust[0].sqrMagnitude > 0 ? (byte)1 : (byte)0;
-                    NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(positions, velocities, masses, thrust, cd, areas,
-                        signs, burning, parity, 2, a.Mu, dt, 1, deltaV, dry, fuel, isp, finite, a.J2Scale);
-                    masses[0] = dry[0] + fuel[0];
-                    remaining -= dt;
-                }
-                return;
-            }
-            thrust[0] = Vector3.zero; signs[0] = 0; burning[0] = 0;
-            NativePhysics.BatchTwoBodyIntegrateMuExWithFuel(positions, velocities, masses, thrust, cd, areas,
-                signs, burning, parity, 2, a.Mu, (float)seconds,
-                Math.Max(1, (int)Math.Ceiling(seconds / coastStep)), null, null, null, null, null, a.J2Scale);
-        }
-
-        bool AboveSurface(double3[] positions, double3[] velocities)
-        {
-            for (int i = 0; i < 2; i++)
-                if (!math.all(math.isfinite(positions[i])) || !math.all(math.isfinite(velocities[i])) ||
-                    Wgs84.Inside(positions[i]))
-                    return false;
-            return true;
-        }
-
-        if (!AboveSurface(p, v)) return new EncounterTimeline("Prediction starts at/below the surface or is invalid.");
-        samples.Add(new EncounterSample(0, p[0], p[1], v[0], v[1]));
-        for (double time = 0; time < horizonSeconds;)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            Array.Copy(p, startP, 2);
-            Array.Copy(v, startV, 2);
-            double step = Math.Min(5, horizonSeconds - time);
-            if (burn.Enabled)
-            {
-                if (time < burn.Start) step = Math.Min(step, burn.Start - time);
-                else if (time < burn.End) step = Math.Min(step, Math.Min(0.25, burn.End - time));
-            }
-            double startMass = masses[0], startFuel = fuel[0];
-            sbyte startParity = parity[0];
-            Vector3 startVC = velocityCache, startHC = normalCache;
-            double before = math.dot(p[1] - p[0], v[1] - v[0]);
-            Advance(p, v, step, time);
-            if (!AboveSurface(p, v))
-                return samples.Count > 1
-                    ? new EncounterTimeline(samples, minima, "Coverage ends before surface contact or invalid propagation.")
-                    : new EncounterTimeline("Prediction reaches the surface or becomes invalid.");
-
-            samples.Add(new EncounterSample(time + step, p[0], p[1], v[0], v[1]));
-            double after = math.dot(p[1] - p[0], v[1] - v[0]);
-            if (before < 0 && after >= 0)
-            {
-                double endMass = masses[0], endFuel = fuel[0];
-                sbyte endParity = parity[0];
-                Vector3 endVC = velocityCache, endHC = normalCache;
-                void ResetRefinement()
-                {
-                    Array.Copy(startP, refineP, 2); Array.Copy(startV, refineV, 2);
-                    masses[0] = startMass; fuel[0] = startFuel; parity[0] = startParity;
-                    velocityCache = startVC; normalCache = startHC;
-                }
-                double left = 0, right = step;
-                for (int iteration = 0; iteration < 18; iteration++)
-                {
-                    double middle = (left + right) * 0.5;
-                    ResetRefinement();
-                    Advance(refineP, refineV, middle, time);
-                    if (math.dot(refineP[1] - refineP[0], refineV[1] - refineV[0]) < 0)
-                        left = middle;
-                    else right = middle;
-                }
-                double offset = (left + right) * 0.5;
-                ResetRefinement();
-                Advance(refineP, refineV, offset, time);
-                var candidate = new Encounter(time + offset, refineP[0], refineP[1], refineV[0], refineV[1]);
-                minima.Add(candidate);
-                masses[0] = endMass; fuel[0] = endFuel; parity[0] = endParity;
-                velocityCache = endVC; normalCache = endHC;
-            }
-            time += step;
-            if (extendForBurnOrbit && burn.Enabled && Math.Abs(time - burn.End) < 1e-7)
-            {
-                double inverseAxis = 2 / math.length(p[0]) - math.lengthsq(v[0]) / a.Mu;
-                if (inverseAxis > 0)
-                {
-                    double period = 2 * Math.PI / Math.Sqrt(a.Mu * inverseAxis * inverseAxis * inverseAxis);
-                    if (double.IsFinite(period))
-                        horizonSeconds = Math.Min(MaxEncounterHorizonSeconds, Math.Max(horizonSeconds, time + 2 * period));
-                }
-            }
-            if (sequence != null && burnIndex + 1 < sequence.Length && time >= burn.End - 1e-9)
-                burn = sequence[++burnIndex];
-        }
-        return new EncounterTimeline(samples, minima, null);
-    }
-
     private static bool ValidSequence(EncounterBurn[] sequence)
     {
         var engine = sequence[0];
@@ -673,6 +587,8 @@ public static class TrajectoryMatchedPredictor
             request.DeltaTime,
             request.MaxOutputPoints, body.J2Scale
         );
+        workItem = new TrajectoryMatchedPredictionWorkItem(workItem,
+            BurnAxis.Capture(body.GetComponent<AttitudeController>(), body.state.velocity));
         return true;
     }
 

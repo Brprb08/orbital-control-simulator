@@ -41,7 +41,7 @@ internal sealed class FormationMonitor : IDisposable
     // Read a fresh snapshot for planning without advancing the live drift timer.
     internal FormationSpacing.Sample Read(NBody body, ConstellationMember member, string receivingBatch = null)
     {
-        if (!body.isActiveAndEnabled || clock.IsPendingRemoval(body) || clock.IsImpactHeld(body))
+        if (!body.isActiveAndEnabled || clock.IsPendingRemoval(body))
             return new FormationSpacing.Sample { Slot = -1 };
         var manager = ctx.ManeuverNodeManager;
         var ticket = ctx.Uplinks?.First(body);
@@ -60,33 +60,34 @@ internal sealed class FormationMonitor : IDisposable
 
     internal void Sample(ConstellationRecord group)
     {
+        foreach (var plane in group.Planes) Sample(group, plane);
+    }
+
+    internal void Sample(ConstellationRecord group, ConstellationPlaneRecord record)
+    {
         var earth = ctx.BodyService.CentralBody;
         if (!earth || !ctx.CanCommandFleet) return;
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
-        for (int plane = 0; plane < group.Planes.Count; plane++)
+        var bodies = record.Members;
+        if (bodies.Count == 0) return;
+        if (bodies.Count > samples.Length)
         {
-            var record = group.Planes[plane];
-            var bodies = record.Members;
-            if (bodies.Count == 0) continue;
-            if (bodies.Count > samples.Length)
-            {
-                samples = new FormationSpacing.Sample[bodies.Count];
-                members = new ConstellationMember[bodies.Count];
-            }
-            int count = 0;
-            for (int i = 0; i < bodies.Count; i++)
-            {
-                var body = bodies[i];
-                if (!body || !body.TryGetComponent<ConstellationMember>(out var member)) continue;
-                members[count] = member;
-                samples[count++] = Read(body, member);
-            }
-            record.Spacing = spacing.Measure(samples, count, group.Definition, mu, clock.SimulationTimeSeconds);
-            for (int i = 0; i < count; i++)
-            {
-                members[i].Spacing = samples[i].Reading;
-                members[i] = null;
-            }
+            samples = new FormationSpacing.Sample[bodies.Count];
+            members = new ConstellationMember[bodies.Count];
+        }
+        int count = 0;
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            var body = bodies[i];
+            if (!body || !body.TryGetComponent<ConstellationMember>(out var member)) continue;
+            members[count] = member;
+            samples[count++] = Read(body, member);
+        }
+        record.Spacing = spacing.Measure(samples, count, group.Definition, mu, clock.SimulationTimeSeconds);
+        for (int i = 0; i < count; i++)
+        {
+            members[i].Spacing = samples[i].Reading;
+            members[i] = null;
         }
     }
 }

@@ -91,6 +91,45 @@ internal sealed class FormationSpacing
         return -eSinE - 2 * Math.Atan2(eSinE, Math.Sqrt(oneMinusESquared) + radius * inverseA);
     }
 
+    // The same phase shift seeds a balanced plane and predicts a slot for a
+    // station-keeping burn. Different latitudes on a J2 orbit have different
+    // osculating energy. Keep the reference's perturbed path, remove the extra
+    // nodal precession and apply no extra drag for a purely spatial offset.
+    internal static bool TryPhaseOffset(double3 r, double3 u, double mu, double phase,
+        double j2Scale, double mass, out double3 p, out double3 v)
+    {
+        p = v = default;
+        double period = OrbitalCalculations.OsculatingPeriod(r, u, mu);
+        if (!double.IsFinite(period)) return false;
+        double shift = phase * period;
+        if (j2Scale == 0)
+            return KeplerPropagator.TryPropagateUniversal(r, u, mu, shift, out p, out v);
+
+        var normal = math.normalize(math.cross(r, u));
+        double angle = 2 * Math.PI * phase + MeanPhaseOffset(r, u, mu);
+        if (!double.IsFinite(angle)) return false;
+        var direction = math.normalize(r * Math.Cos(angle) + math.cross(normal, r) * Math.Sin(angle));
+        var path = new CoastPath(r, u, mass, j2Scale, 0, 0);
+        for (int i = 0; i < 4; i++)
+        {
+            if (!path.At(mu, shift, out var point, out var speed)) return false;
+            var h = math.cross(point, speed);
+            double turn = math.lengthsq(normal.xz) < 1e-12 ? 0 :
+                Math.Atan2(normal.z, normal.x) - Math.Atan2(h.z, h.x);
+            p = RotateNode(point, turn);
+            v = RotateNode(speed, turn);
+            double error = Math.Atan2(math.dot(math.cross(direction, p), normal), math.dot(direction, p))
+                + MeanPhaseOffset(p, v, mu);
+            if (!double.IsFinite(error)) return false;
+            if (Math.Abs(error) < 1e-9) return true;
+            shift -= error * period / (2 * Math.PI);
+        }
+        return false;
+    }
+
+    internal static double3 RotateNode(double3 p, double angle) => new(
+        p.x * Math.Cos(angle) - p.z * Math.Sin(angle), p.y, p.x * Math.Sin(angle) + p.z * Math.Cos(angle));
+
     internal PlaneReading Measure(Sample[] samples, int count, ConstellationDefinition layout, double mu, double now)
     {
         bool supported = layout.SatellitesPerPlane > 1 && layout.Planes > 0 &&

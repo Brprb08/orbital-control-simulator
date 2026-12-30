@@ -27,4 +27,5 @@ public static class PhysicsConstants
     public const float LegacyTrajectoryEarthRadiusUnits = 637.8f;
     // Native model preserves reference values through 1000 km, fading its extension to zero at 1100 km.
     public const float AtmosphericDragCutoffAltitudeKm = 1100f;
+    internal const double AtmosphereRadius = EarthRadiusUnits + AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
 }

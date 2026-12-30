@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public sealed class TrajectoryLineSet
@@ -16,6 +17,8 @@ public sealed class TrajectoryLineSet
     public ProceduralLineRenderer PreviewApogee { get; private set; }
     public ProceduralLineRenderer PreviewPerigee { get; private set; }
     public ProceduralLineRenderer PlannedManeuver { get; private set; }
+    private readonly List<ProceduralLineRenderer> extraArcs = new();
+    private string plannedColor;
     public ProceduralLineRenderer Burn { get; private set; }
 
     private TrajectoryLineSet()
@@ -49,6 +52,7 @@ public sealed class TrajectoryLineSet
         set.PreviewApogee = CreateLine("PreviewApogeeLine", apogeeColor, set.Root, layer);
         set.PreviewPerigee = CreateLine("PreviewPerigeeLine", perigeeColor, set.Root, layer);
         set.PlannedManeuver = CreateLine("PlannedManeuverLine", previewHex, set.Root, layer);
+        set.plannedColor = previewHex;
         set.Burn = CreateLine("BurnLine", burnColor, set.Root, layer);
 
         return set;
@@ -80,6 +84,7 @@ public sealed class TrajectoryLineSet
         PreviewApogee = null;
         PreviewPerigee = null;
         PlannedManeuver = null;
+        extraArcs.Clear();
         Burn = null;
     }
 
@@ -93,7 +98,7 @@ public sealed class TrajectoryLineSet
         Preview?.Clear();
         PreviewApogee?.Clear();
         PreviewPerigee?.Clear();
-        PlannedManeuver?.Clear();
+        ClearPlan();
         Burn?.Clear();
     }
 
@@ -150,7 +155,24 @@ public sealed class TrajectoryLineSet
         PreviewApogee?.SetVisibility(maneuverRuntimeVisible);
         PreviewPerigee?.SetVisibility(maneuverRuntimeVisible);
         PlannedManeuver?.SetVisibility(maneuverRuntimeVisible);
+        foreach (var arc in extraArcs) arc.SetVisibility(maneuverRuntimeVisible && arc.HasPoints);
         Burn?.SetVisibility(runtimeVisible);
+    }
+
+    // Long transfers may omit complete intervening laps. A separate strip
+    // avoids drawing a chord through Earth across a gap in display time.
+    internal ProceduralLineRenderer TransferArc(int index)
+    {
+        if (index == 0) return PlannedManeuver;
+        if (index > extraArcs.Count)
+            extraArcs.Add(CreateLine("Transfer arc " + (index + 1), plannedColor, Root, Root.gameObject.layer));
+        return extraArcs[index - 1];
+    }
+
+    internal void ClearPlan()
+    {
+        PlannedManeuver?.Clear();
+        foreach (var arc in extraArcs) arc.Clear();
     }
 
     public bool CopyPreviewToPlannedManeuver()
@@ -162,6 +184,7 @@ public sealed class TrajectoryLineSet
         if (points.Length < 2)
             return false;
 
+        ClearPlan();
         PlannedManeuver.UpdateLine(points, smoothClosedLoop: true);
         return true;
     }

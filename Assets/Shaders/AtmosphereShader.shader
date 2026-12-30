@@ -2,56 +2,58 @@ Shader "Custom/Atmosphere"
 {
     Properties
     {
-        _Color ("Atmosphere Color", Color) = (0.3, 0.5, 1, 1)
-        _FresnelPower ("Fresnel Power", Range(0.1, 5)) = 2.0
+        _PlanetRadius ("Planet radius (simulation units)", Float) = 637.81
+        _LimbColor ("Sunlit limb", Color) = (0.40, 0.71, 1.0, 1)
+        _Strength ("Limb opacity", Range(0, 1)) = 0.67
     }
     SubShader
     {
-        Tags { "Queue"="Transparent" }
-        ZWrite Off // Disable depth writing for proper transparency
-        Blend SrcAlpha OneMinusSrcAlpha // Ensure correct blending
-
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
         Pass
         {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
+            Name "Atmosphere"
+            Tags { "LightMode"="UniversalForward" }
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            // The exit face covers the sky even when the camera crosses
+            // a facet of the shell. Opaque Earth and satellites occlude it.
+            Cull Front
 
-            struct appdata_t
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                half4 _LimbColor;
+                float _PlanetRadius;
+                half _Strength;
+            CBUFFER_END
+
+
+            #include "EarthLimb.hlsl"
+
+            struct Varyings
             {
-                float4 vertex : POSITION;
-                float3 normal : NORMAL;
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
             };
 
-            struct v2f
+            Varyings Vert(float3 positionOS : POSITION)
             {
-                float4 pos : SV_POSITION;
-                float3 normal : TEXCOORD0;
-                float3 viewDir : TEXCOORD1;
-            };
-
-            float4 _Color;
-            float _FresnelPower;
-
-            v2f vert (appdata_t v)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                o.normal = normalize(UnityObjectToWorldNormal(v.normal));
-                o.viewDir = normalize(WorldSpaceViewDir(v.vertex));
+                Varyings o;
+                o.positionWS = TransformObjectToWorld(positionOS);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 return o;
             }
 
-            fixed4 frag(v2f i) : SV_Target
+            half4 Frag(Varyings i) : SV_Target
             {
-                float fresnel = pow(dot(i.normal, i.viewDir), _FresnelPower);
-                fresnel = saturate(fresnel * 1 - 0.3); // Minor tweak for better fade
-
-                float alpha = fresnel * 0.6; // Maintain transparency strength
-                return float4(_Color.rgb * fresnel, alpha);
+                float3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                return EarthLimb(i.positionWS, view, GetMainLight().direction);
             }
-            ENDCG
+            ENDHLSL
         }
     }
 }

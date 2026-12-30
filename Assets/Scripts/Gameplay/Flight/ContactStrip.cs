@@ -15,7 +15,7 @@ internal sealed class ContactStrip
     internal double? FirstAt;
     internal int FirstSiteIndex;
 
-    private static int LinkAt(ref CoastPath path, double mu, int seconds, GroundStations.Sample[] stations)
+    private static int LinkAt(ref CoastPath path, double mu, double seconds, GroundStations.Sample[] stations)
     {
         if (!path.At(mu, seconds, out var p)) return -2;
         double angle = math.radians(BodyPhysicsStepper.EarthRotationRate * seconds);
@@ -24,6 +24,40 @@ internal sealed class ContactStrip
         for (int j = 0; j < stations.Length; j++)
             if (stations[j].Linked(local, seconds)) return j;
         return -1;
+    }
+
+    // If already connected, wait for loss and reacquisition. Search on the same
+    // cadence as the network forecast, then refine the first detected transition.
+    internal static double NextAcquisition(CoastPath path, double mu, GroundStations.Sample[] sites,
+        double horizon, CancellationToken token)
+    {
+        int previous = LinkAt(ref path, mu, 0, sites);
+        double start = 0;
+        while (start < horizon && previous != -2)
+        {
+            token.ThrowIfCancellationRequested();
+            double end = Math.Min(start + NetworkForecast.SampleSeconds, horizon);
+            var before = path;
+            int current = LinkAt(ref path, mu, end, sites);
+            if (previous == -1 && current >= 0)
+            {
+                double hi = end;
+                while (hi - start > .01)
+                {
+                    var sample = before;
+                    double mid = (start + hi) / 2;
+                    int link = LinkAt(ref sample, mu, mid, sites);
+                    if (link == -2) return double.NaN;
+                    if (link >= 0) hi = mid;
+                    else start = mid;
+                }
+                // Aim just inside the pass, allowing for rotation and propagation roundoff.
+                return Math.Min(end, hi + .1);
+            }
+            previous = current;
+            start = end;
+        }
+        return previous == -2 ? double.NaN : double.PositiveInfinity;
     }
 
     internal static ContactStrip Predict(CoastPath path, double mu, double epoch,

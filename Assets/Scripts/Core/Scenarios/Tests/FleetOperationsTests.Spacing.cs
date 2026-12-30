@@ -77,6 +77,68 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(2, changes);
     }
 
+    [Test]
+    public void SlotChangesKeepThePhysicalFleetAndSurveyIndependent()
+    {
+        DeploySpacingFleet(23);
+        var registry = ctx.ConstellationRegistry;
+        var group = registry.Constellations.Single();
+        var spare = craft[23];
+        var clock = ctx.BodyRuntimeCoordinator;
+        var before = spare.state;
+        int version = ctx.BodyService.MembershipVersion;
+        int layout = registry.LayoutVersion;
+        ctx.SetSurvey(new SurfaceSurvey(ctx, new SurveyRegion(0, 180), new[] { spare }));
+        var recorder = ctx.Survey.For(spare);
+        Assert.IsNotNull(registry.ReleaseSlot(spare, group, 2, 1));
+        Assert.IsNull(registry.ReleaseSlot(spare, group, 2, 3));
+        Assert.AreEqual(9, group.Planes[2].Spacing.Eligible);
+        Assert.IsFalse(registry.IsConstellationMember(spare));
+        Assert.IsNull(spare.GetComponent<ConstellationMember>());
+        Assert.IsNotNull(registry.AssignSlot(spare, group, 2, 4));
+        Assert.IsNotNull(registry.AssignSlot(craft[13], group, 2, 3));
+        Assert.IsNotNull(registry.AssignSlot(ctx.BodyService.CentralBody, group, 2, 3));
+        Assert.IsNotNull(registry.AssignSlot(spare, group, 2, 10));
+        clock.AdvanceSimulation(300);
+        Assert.IsNull(registry.AssignSlot(spare, group, 2, 3));
+        Assert.AreEqual(10, group.Planes[2].Spacing.Eligible);
+        Assert.AreEqual(Status.Observing, Spacing(spare).State);
+        Assert.AreEqual(300, Spacing(spare).Since);
+        Assert.AreEqual(version, ctx.BodyService.MembershipVersion);
+        Assert.AreEqual(layout + 2, registry.LayoutVersion);
+        Assert.AreSame(recorder, ctx.Survey.For(spare));
+        Assert.AreEqual(before.position, spare.state.position);
+        Assert.AreEqual(before.velocity, spare.state.velocity);
+        Assert.AreEqual(100, spare.FuelMassKilograms);
+        Assert.IsEmpty(ctx.Uplinks.Pending);
+        Assert.IsTrue(registry.HasDepartedIdeal(spare));
+        clock.AdvanceSimulation(300);
+        Assert.AreEqual(Status.Drifting, Spacing(spare).State);
+    }
+
+    [Test]
+    public void SlotViewSupportsReleaseAndReassignmentWithoutReopeningFleet()
+    {
+        DeploySpacingFleet();
+        TrackFirst();
+        map.OpenFleet();
+        Click("Slots");
+        Click("Slot options");
+        Click("Release slot");
+        Click("Keep satellite in independent flight");
+        Assert.False(ctx.ConstellationRegistry.IsConstellationMember(craft[0]));
+        Click("Assign spare");
+        var menu = root.GetComponentsInChildren<UnityEngine.UI.Button>().Single(b => b.name == "Fleet menu");
+        var option = menu.GetComponentsInChildren<TMPro.TMP_Text>().Single(t => t.text.StartsWith(craft[0].name));
+        Click(option.text);
+        Click("Assign to slot");
+        Assert.True(ctx.ConstellationRegistry.IsConstellationMember(craft[0]));
+        Assert.AreEqual(0, craft[0].GetComponent<ConstellationMember>().slotIndex);
+        Assert.IsTrue(root.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "Spacing nominal"));
+        Click("Inspect in fleet");
+        Assert.True(map.FleetOpen);
+    }
+
     [TestCase(1)]
     [TestCase(2500)]
     public void SpacingMonitorIsPassiveAtWarp(int warp)

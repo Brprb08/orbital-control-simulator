@@ -392,6 +392,13 @@ public sealed partial class FleetOperationsTests
         }
         var left = Make(a, BurnType.Prograde);
         var right = Make(b, BurnType.Retrograde);
+        // Both start prograde. The second spacecraft cannot reverse its
+        // thrust instantly, so these two forward pulses remain separated.
+        Screen(left, right);
+        Assert.True(left.Ready && right.Ready);
+        // Point the second nozzle back along the track before ignition.
+        b.transform.forward = -b.state.velocity.ToVector3().normalized;
+        b.GetComponent<AttitudeController>().FreezeCurrentAttitude();
         Screen(left);
         Screen(right);
         Assert.True(left.Ready && right.Ready);

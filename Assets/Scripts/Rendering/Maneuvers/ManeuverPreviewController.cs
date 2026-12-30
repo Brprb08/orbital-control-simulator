@@ -20,6 +20,9 @@ public class ManeuverPreviewController : MonoBehaviour
     private BodyService bodyService;
     private BodyRuntimeCoordinator bodyRuntimeCoordinator;
     private TrajectoryRenderer trajectoryRenderer;
+    private SimContext context;
+    private double lastDraftEpoch, nextTurnRefresh;
+    internal string UploadHint { get; private set; }
 
     private bool previewDirty;
     private float previewDirtyUntil;
@@ -29,6 +32,10 @@ public class ManeuverPreviewController : MonoBehaviour
 
     private OrbitalParameters previewOrbitParams = new OrbitalParameters(false);
     public OrbitalParameters PreviewOrbitParams => previewOrbitParams;
+    // Subscribers can distinguish a settled cutoff from the temporary sampled
+    // state shown while dragging, without repeating the finite burn prediction.
+    internal ManeuverNode SettledPreview => previewDirty ? null : pendingPreviewNode;
+    internal int PredictionRevision { get; private set; }
     public event System.Action<bool> AccuratePreviewLimitExceededChanged;
 
     private readonly ManeuverBurnPredictor burnPredictor = new();
@@ -36,11 +43,12 @@ public class ManeuverPreviewController : MonoBehaviour
     public void Initialize(
         BodyService bodyService,
         BodyRuntimeCoordinator bodyRuntimeCoordinator,
-        TrajectoryRenderer trajectoryRenderer)
+        TrajectoryRenderer trajectoryRenderer, SimContext context = null)
     {
         this.bodyService = bodyService;
         this.bodyRuntimeCoordinator = bodyRuntimeCoordinator;
         this.trajectoryRenderer = trajectoryRenderer;
+        this.context = context;
     }
 
     private void LateUpdate()
@@ -48,7 +56,19 @@ public class ManeuverPreviewController : MonoBehaviour
         if (pendingPreviewNode != null && !pendingPreviewNode.isFinalized && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
         {
             double now = bodyRuntimeCoordinator.SimulationTimeSeconds;
-            orbitPreviewUI.UpdateCountdown(ManeuverNodeTiming.IgnitionTime(pendingPreviewNode, bodyService, now) - now);
+            var node = pendingPreviewNode;
+            double left = ManeuverNodeTiming.IgnitionTime(node, bodyService, now) - now;
+            orbitPreviewUI.UpdateCountdown(left);
+            // A draft is not onboard. While the clock runs, its available
+            // turn shrinks even if the player never touches a slider.
+            if (!previewDirty && !node.hasPredictionSeed && node.targetBody && now != lastDraftEpoch &&
+                Time.unscaledTimeAsDouble >= nextTurnRefresh)
+            {
+                nextTurnRefresh = Time.unscaledTimeAsDouble + .2;
+                if (node.ignitionErrorDegrees > 0 || left < ScheduledBurn.Lead(node.targetBody.GetComponent<AttitudeController>()) ||
+                    context?.GroundControl == true && left < 120)
+                    RebuildPreviewNow(node, false, pendingRenderLine);
+            }
         }
 
         if (previewDirty && Time.unscaledTime >= previewDirtyUntil)
@@ -163,9 +183,18 @@ public class ManeuverPreviewController : MonoBehaviour
         );
 
         bool useExactPreview = node.hasPredictionSeed || !interactionActive && !useSampledBurnStart;
+        lastDraftEpoch = bodyRuntimeCoordinator.SimulationTimeSeconds;
+        double ignition = useSampledBurnStart ? previewBurnTime : burnStartTime;
+        double pointingStart = currentTime;
+        UploadHint = null;
+        if (!node.isFinalized && context?.GroundControl == true)
+        {
+            double receipt = ReceiptDelay(body, ignition - lastDraftEpoch, interactionActive);
+            pointingStart = System.Math.Max(pointingStart, lastDraftEpoch + receipt);
+        }
         var prediction = burnPredictor.Predict(
             node, central, currentTime, burnStartTime, burnDuration,
-            useExactPreview, coastMode == PreviewCoastMode.Projected);
+            useExactPreview, coastMode == PreviewCoastMode.Projected, ignition - pointingStart);
         Vector3 posAfterBurn = prediction.Position.ToVector3();
         Vector3 velAfterBurn = prediction.Velocity.ToVector3();
 
@@ -175,6 +204,9 @@ public class ManeuverPreviewController : MonoBehaviour
         node.predictedPostBurnVelocity = prediction.Velocity;
         node.predictedPostBurnMassKg = prediction.MassKg;
         node.predictedPostBurnFuelKg = prediction.FuelKg;
+        node.predictedPostBurnForward = prediction.Forward;
+        node.ignitionErrorDegrees = prediction.IgnitionErrorDegrees;
+        if (!interactionActive) PredictionRevision++;
 
         node.deltaV = prediction.NetVelocityChange;
         node.predictedPropulsiveDeltaVMetersPerSecond = prediction.PropulsiveDeltaVWorld * SimulationUnits.MetersPerUnit;
@@ -193,7 +225,8 @@ public class ManeuverPreviewController : MonoBehaviour
                 central.TotalMassKilograms, central.state.position, prediction.StartPosition, prediction.StartVelocity);
             orbitPreviewUI.Show(before, previewOrbitParams, central.radius,
                 node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null,
-                node.isFinalized, body.UnlimitedPropellant ? null : prediction.FuelKg);
+                node.isFinalized, body.UnlimitedPropellant ? null : prediction.FuelKg,
+                node.predictedPropulsiveDeltaVMetersPerSecond);
             if (!node.isFinalized) orbitPreviewUI.UpdateCountdown(previewBurnTime - bodyRuntimeCoordinator.SimulationTimeSeconds);
         }
 
@@ -254,6 +287,30 @@ public class ManeuverPreviewController : MonoBehaviour
         // Existing onboard commands above keep their original, possibly fractional times.
         burnStartTime = ManeuverNodeTiming.ManualStartStep(burnTime, currentTime) * scheduleDt;
         burnDuration = ManeuverNodeTiming.DurationSteps(node.duration) * scheduleDt;
+    }
+
+    private double ReceiptDelay(NBody body, double delay, bool interacting)
+    {
+        if (delay <= GroundUplinks.Seconds)
+        {
+            UploadHint = "Allow more than 6 s for the upload before ignition.";
+            return GroundUplinks.Seconds;
+        }
+        // Keep dragging responsive, even with a busy station network. A
+        // partial search must never be presented as a confirmed contact.
+        if (!interacting)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + .003;
+            var route = new GroundUplinks.Coordination(context.Uplinks, new[] { body }, delay);
+            while (route.Step() && Time.realtimeSinceStartupAsDouble < until) { }
+            if (route.Receipts.TryGetValue(body, out double seconds))
+            {
+                UploadHint = $"Expected upload +{seconds:0.#} s. Pointing starts after receipt.";
+                return seconds;
+            }
+        }
+        UploadHint = "Contact unconfirmed. Preview assumes a 6 s upload.";
+        return GroundUplinks.Seconds;
     }
 
     private enum PreviewCoastMode

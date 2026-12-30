@@ -1,3 +1,4 @@
+using Unity.Mathematics;
 using UnityEngine;
 
 public class AttitudeController : MonoBehaviour
@@ -41,6 +42,7 @@ public class AttitudeController : MonoBehaviour
     private ICameraTracker tracker;
     private bool initialAlignment = true;
     private bool holdValid;
+    internal PointingMode ResumeMode { get; private set; }
     private Vector3 holdX, holdY;
 
     public void Initialize(SimContext ctx)
@@ -55,6 +57,24 @@ public class AttitudeController : MonoBehaviour
             tracker.OnModeChanged += OnCameraMode;
         }
         OnSelection(tracker?.CurrentBody);
+
+        // A paused launch can be saved or locked before the first physics
+        // tick. Give the model and the predictor the same initial direction.
+        if (initialAlignment && nbody && mode == PointingMode.Velocity)
+        {
+            var position = nbody.state.position.ToVector3();
+            var velocity = nbody.state.velocity.ToVector3();
+            if (position == Vector3.zero)
+            {
+                // Scene spacecraft populate their double-precision state in Start.
+                position = transform.position;
+                velocity = nbody.velocity;
+            }
+            var earth = ctx.BodyService?.CentralBody;
+            var r = earth ? position - earth.transform.position : position;
+            if (r.sqrMagnitude > EPS && velocity.sqrMagnitude > EPS)
+                ApplyOrientation(0, r, velocity, velocity);
+        }
     }
 
     // Keep the component's enabled state for view bindings. It no longer owns a
@@ -72,13 +92,21 @@ public class AttitudeController : MonoBehaviour
         tracker = null;
     }
 
+    // A freshly spawned spacecraft defaults to prograde even if a plan is
+    // entered while paused, before its first physics step.
+    internal double3 InitialForward(double3 velocity) =>
+        math.normalizesafe(initialAlignment && mode == PointingMode.Velocity ? velocity : transform.forward.ToDouble3(),
+            new double3(0, 0, 1));
+
     // The physics driver advances every registered spacecraft, independent of view.
-    internal void Advance(float stepDt, Vector3 center)
+    internal void Advance(float stepDt, Vector3 r, Vector3 v, Vector3? nozzle = null)
     {
         if (!nbody || !nbody.isActiveAndEnabled || !(stepDt > 0)) return;
-        Vector3 r = transform.position - center;
-        Vector3 v = nbody.velocity;
+        ApplyOrientation(stepDt, r, v, nozzle);
+    }
 
+    private void ApplyOrientation(float stepDt, Vector3 r, Vector3 v, Vector3? nozzle)
+    {
         Vector3 xTarget, yUpHint;
 
         if (mode == PointingMode.HoldCurrent)
@@ -96,7 +124,18 @@ public class AttitudeController : MonoBehaviour
         primaryWorld = xTarget;
         upHintWorld = yUpHint;
 
-        Vector3 x = xTarget.normalized;
+        bool doSnap = snapAttitude || initialAlignment;
+        initialAlignment = false;
+        float maxStep = Mathf.Max(0, maxSlewRateDegPerSec) * stepDt;
+        Vector3 x = (nozzle ?? xTarget).normalized;
+        // Give the thrust axis priority. A simultaneous change in the roll
+        // reference must not cost an arbitrary fraction of a commanded slew.
+        if (!doSnap && !nozzle.HasValue && maxStep < 180)
+        {
+            var axis = BurnAxis.Capture(this, v.ToDouble3());
+            axis.Prepare(x.ToDouble3(), stepDt);
+            x = axis.Direction(x.ToDouble3()).ToVector3();
+        }
         Vector3 z = Vector3.Cross(x, yUpHint);
         if (z.sqrMagnitude < CROSS_EPS2)
             z = Vector3.Cross(x, Mathf.Abs(x.y) < .99f ? Vector3.up : Vector3.right);
@@ -104,26 +143,48 @@ public class AttitudeController : MonoBehaviour
         Vector3 y = Vector3.Cross(z, x);
 
         var target = Quaternion.LookRotation(x, y);
-        float maxStep = Mathf.Max(0, maxSlewRateDegPerSec) * stepDt;
-        bool doSnap = snapAttitude || initialAlignment;
-        initialAlignment = false;
+        if (doSnap || maxStep >= 360)
+        {
+            transform.rotation = target;
+            return;
+        }
 
-        transform.rotation = doSnap
-            ? target
-            : Quaternion.RotateTowards(transform.rotation, target, maxStep);
+        // Parallel transport the previous up axis, then use any remaining
+        // rotation for roll. LookRotation keeps small nozzle changes exact
+        // even when FromToRotation rounded the rotation to identity.
+        var previous = transform.forward;
+        float turn = Mathf.Atan2(Vector3.Cross(previous, x).magnitude, Vector3.Dot(previous, x)) * Mathf.Rad2Deg;
+        var up = Quaternion.FromToRotation(previous, x) * transform.up;
+        var current = Quaternion.LookRotation(x, up);
+        transform.rotation = Quaternion.RotateTowards(current, target, Mathf.Max(0, maxStep - turn));
     }
 
     public void SetMode(PointingMode newMode)
     {
         initialAlignment = false; // Includes restoring a saved orientation mid-slew.
         if (mode != newMode) ctx?.Scenarios?.Modified();
-        if (newMode == PointingMode.HoldCurrent) CaptureHoldFromCurrent();
+        if (newMode == PointingMode.HoldCurrent)
+        {
+            if (mode != PointingMode.HoldCurrent) ResumeMode = mode;
+            CaptureHoldFromCurrent();
+        }
         else holdValid = false;
 
         mode = newMode;
     }
 
     public void FreezeCurrentAttitude() => SetMode(PointingMode.HoldCurrent);
+
+    internal void ResumeTracking()
+    {
+        if (mode == PointingMode.HoldCurrent) SetMode(ResumeMode);
+    }
+
+    internal void RestoreMode(PointingMode saved, PointingMode prior)
+    {
+        SetMode(saved);
+        if (saved == PointingMode.HoldCurrent) ResumeMode = prior;
+    }
 
     private void CaptureHoldFromCurrent()
     {

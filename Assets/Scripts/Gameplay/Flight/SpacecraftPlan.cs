@@ -21,6 +21,7 @@ public partial class NBody
         // absolute time and pinned position, so the editor can release the samples.
         node.trajectorySnapshot=null;
         Onboard.Enqueue(node);
+        if (Onboard.Count == 1) _bodyService?.FlightPlanChanged();
     }
     // Only actual impulse from the solver triggers feedback, including burns shorter than a frame.
     internal float LastImpulseTime { get; private set; } = float.NegativeInfinity;
@@ -59,6 +60,7 @@ public partial class NBody
         if (Onboard.Count==0) return;
         foreach(var n in Onboard) CancelBatch(n);
         Onboard.Clear();
+        _bodyService?.FlightPlanChanged();
         StopThrust();
         LogCommand("Schedule canceled");
     }
@@ -75,6 +77,7 @@ public partial class NBody
     {
         if (node==null || node!=NextCommand) return;
         Onboard.Dequeue();
+        _bodyService?.FlightPlanChanged();
         StopThrust();
         node.RecordCompletion();
         CommandCompleted?.Invoke(node);
@@ -154,6 +157,7 @@ public partial class ManeuverNodeManager
         node.predictionSeedVelocity=previous.predictedPostBurnVelocity;
         node.predictionSeedMassKg=previous.predictedPostBurnMassKg;
         node.predictionSeedFuelKg=previous.predictedPostBurnFuelKg;
+        node.predictionSeedForward=previous.predictedPostBurnForward;
     }
 
     private void ShowRestoredNode(ManeuverNode n,bool last)

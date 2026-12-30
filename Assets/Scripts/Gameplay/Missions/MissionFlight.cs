@@ -12,7 +12,7 @@ internal sealed class MissionFlight
     public bool UnlimitedFuel { get; private set; }
     public float ThrustNewtons { get; private set; }
     public float IspSeconds { get; private set; }
-    private readonly NBody partner;
+    internal readonly NBody Partner;
     public readonly RendezvousHold Hold;
     internal readonly CoverageSurvey Coverage;
     internal readonly EncounterFlight Encounter;
@@ -24,6 +24,7 @@ internal sealed class MissionFlight
     private readonly double radius;
     private double highBurnDeltaV, lowBurnDeltaV;
     private double ignitionFraction;
+    private bool awaitingCoast;
 
     public int Burns { get; private set; }
     public double Apogee { get; private set; }
@@ -59,7 +60,7 @@ internal sealed class MissionFlight
             ctx.CameraMovement.FrameOrbit(earth.radius + outer / SimulationUnits.KilometersPerUnit,
                 mission.IsEncounter ? 2f : 1.6f, Encounter?.Relay);
         }
-        var target = partner ? partner : Encounter?.Relay;
+        var target = Partner ? Partner : Encounter?.Relay;
         if (target) ctx.UIRoot.FlightUI.Rendezvous.SetMissionTarget(target);
     }
 
@@ -114,13 +115,14 @@ internal sealed class MissionFlight
         Ship = crew.ship;
         ShipName = Ship.name;
         radius = context.BodyService.CentralBody.radius;
+        ctx.BodyRuntimeCoordinator.ObservationInterval = ObservationInterval;
         if (mission.IsEncounter)
         {
             Encounter = new EncounterFlight(ctx, mission, Ship, crew.relay);
             Sample();
             return;
         }
-        partner = crew.relay;
+        Partner = crew.relay;
         if (mission.IsCoverage)
         {
             fleet = ctx.BodyService.GetSatellites();
@@ -133,15 +135,37 @@ internal sealed class MissionFlight
             Sample();
             return;
         }
-        if (partner) Hold = new RendezvousHold(mission);
+        if (Partner) Hold = new RendezvousHold(mission);
         Ship.ImpulseDelivered += RecordImpulse;
         Sample();
         InitialError = Error;
     }
 
+    private double ObservationInterval()
+    {
+        if (Ended || !Ship) return double.PositiveInfinity;
+        if (Encounter != null) return Encounter.Duration - Time;
+        if (Coverage != null) return CoverageSurvey.Day - Time;
+        // A warp tick can contain the end of one burn and the start of the
+        // next. Score the intervening coast at the first unpowered sample.
+        if (awaitingCoast && !Ship.isThrusting) return BodyRuntimeCoordinator.BaseSimulationStep;
+        double interval = Ship.NextCommand is { } node
+            ? ManeuverBurnMath.GetBurnEndTime(node) - Time : double.PositiveInfinity;
+        if (Hold != null)
+        {
+            // Refine the approach near the capture envelope. A 50 s warp tick
+            // must not skip a 30 s hold or grant credit across a gap.
+            if (Hold.Holding || Hold.RangeKm <= 2 * Mission.Tolerance)
+                interval = Math.Min(interval, Math.Min(RendezvousHold.SampleInterval, MissionDefinition.HoldSeconds - Hold.Seconds));
+        }
+        return interval;
+    }
+
     internal void Disconnect()
     {
         if (Ship) Ship.ImpulseDelivered -= RecordImpulse;
+        if (ctx.BodyRuntimeCoordinator && ctx.BodyRuntimeCoordinator.ObservationInterval == ObservationInterval)
+            ctx.BodyRuntimeCoordinator.ObservationInterval = null;
     }
 
     // Several ignitions may be integrated between two mission samples.
@@ -165,6 +189,12 @@ internal sealed class MissionFlight
     public void Sample()
     {
         if (Ended) return;
+        SampleFlight();
+        if (Ended) ctx.BodyRuntimeCoordinator.EndTickAtCurrentSample();
+    }
+
+    private void SampleFlight()
+    {
         Time = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
         if (Encounter != null)
         {
@@ -181,7 +211,7 @@ internal sealed class MissionFlight
         }
         if (!Ship || ctx.BodyRuntimeCoordinator.IsPendingRemoval(Ship))
         {
-            Failure = Hold != null && (!partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(partner))
+            Failure = Hold != null && (!Partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(Partner))
                 ? "Collision with Relay" : "Spacecraft lost";
             return;
         }
@@ -211,14 +241,15 @@ internal sealed class MissionFlight
 
         bool empty = !UnlimitedFuel && FuelLeft <= 0;
         bool burning = increment > 0 || Ship.isThrusting;
+        awaitingCoast = burning;
         if (Hold != null)
         {
-            if (!partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(partner))
+            if (!Partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(Partner))
             {
                 Failure = "Relay lost";
                 return;
             }
-            Hold.Sample(Time, partner.state.position - Ship.state.position, partner.state.velocity - Ship.state.velocity,
+            Hold.Sample(Time, Partner.state.position - Ship.state.position, Partner.state.velocity - Ship.state.velocity,
                 !burning && Bound && Perigee >= MissionDefinition.Floor);
             if (burning || (Hold.Holding && !Hold.Complete)) return;
         }
@@ -233,7 +264,7 @@ internal sealed class MissionFlight
         for (int i = 0; i < fleet.Count; i++)
         {
             var body = fleet[i];
-            if (!body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body) || ctx.BodyRuntimeCoordinator.IsImpactHeld(body))
+            if (!body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body))
             {
                 Failure = "Spacecraft lost";
                 return;

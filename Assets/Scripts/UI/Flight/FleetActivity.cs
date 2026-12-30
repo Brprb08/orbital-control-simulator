@@ -38,10 +38,11 @@ internal sealed partial class GroundTrackMap
         {
             internal Entry Live;
             internal Result Order;
-            internal string Id => Order?.body ?? Live.Body.ScenarioId;
-            internal string Group => Order!=null ? Order.group : Live.Member ? Live.Member.constellationName : null;
-            internal int Plane => Order?.plane ?? (Live.Member ? Live.Member.planeIndex : -1);
-            internal int Slot => Order?.slot ?? (Live.Member ? Live.Member.slotIndex : -1);
+            internal (string name, int plane, int slot)? Vacancy;
+            internal string Id => Vacancy is { } v ? VacancyId(v.plane, v.slot) : Order?.body ?? Live.Body.ScenarioId;
+            internal string Group => Vacancy?.name ?? (Order!=null ? Order.group : Live.Member ? Live.Member.constellationName : null);
+            internal int Plane => Vacancy?.plane ?? Order?.plane ?? (Live.Member ? Live.Member.planeIndex : -1);
+            internal int Slot => Vacancy?.slot ?? Order?.slot ?? (Live.Member ? Live.Member.slotIndex : -1);
             internal int Row;
         }
 
@@ -90,7 +91,11 @@ internal sealed partial class GroundTrackMap
             activityName.color=Accent;
             activitySummary=Label("",Left,218,755,21,activity);
             Label("PLANE",Left,145,139,17,activity).color=Muted;
-            for(int i=0;i<10;i++) Text(activity,$"{i+1:00}",-604+i*86,145,78,18).color=Muted;
+            for (int i = 0; i < slotNumbers.Length; i++)
+            {
+                var heading = slotNumbers[i] = Text(activity, $"{i + 1:00}", -604 + i * 86, 145, 78, 18);
+                heading.color = Muted;
+            }
             for(int i=0;i<matrix.Length;i++)
             {
                 int slot=i;
@@ -106,7 +111,7 @@ internal sealed partial class GroundTrackMap
                 var edge=outlines[i]=b.gameObject.AddComponent<Outline>();
                 edge.effectColor=Color.white;
                 edge.effectDistance=new Vector2(2,-2);
-                Caption(b).fontSizeMax=18;
+                Caption(b).richText = false;
             }
             activityHint=Label("",Left,-325,1040,19,activity);
             activityHint.color=Muted;
@@ -136,6 +141,7 @@ internal sealed partial class GroundTrackMap
             inspectCell=Make("Inspect in fleet",312,-391,216,InspectCell);
             withdrawCell=Make("Withdraw",544,-391,216,WithdrawCell);
             slotDetails=Make("Slot details",544,-391,216,ShowSlotDetails);
+            slotAction=Make("Slot assignment",544,-391,216,ChooseSlotAction);
             CloseActivity();
         }
 
@@ -241,8 +247,7 @@ internal sealed partial class GroundTrackMap
             var cells=new List<Cell>();
             if (spacingGroup!=null)
             {
-                foreach(var e in all)
-                    if (e.Member && e.Member.constellationId==spacingGroup.Id) cells.Add(new Cell {Live=e});
+                CollectSlots(cells);
             }
             else if (operation==null)
                 foreach(var e in entries) cells.Add(new Cell {Live=e});
@@ -291,6 +296,7 @@ internal sealed partial class GroundTrackMap
 
         private string Reading(Cell c,out Color32 ink)
         {
+            if (c.Vacancy.HasValue) { ink=Accent; return "Open"; }
             if (spacingGroup!=null) return SpacingLabel(c.Live.Member.Spacing,out ink);
             ink=Accent;
             if (metric==0)
@@ -328,8 +334,44 @@ internal sealed partial class GroundTrackMap
             }
         }
 
+        // Keep the slot numbers aligned with their columns. Short planes
+        // have room for the actual spacecraft names alongside their readings.
+        private readonly TMP_Text[] slotNumbers = new TMP_Text[10];
+        private int shownColumns = -1;
+        private float columnWidth;
+
+        private void LayoutMatrix(int first)
+        {
+            int count = 0;
+            for (int row = first; row < Math.Min(grid.Count, first + 5); row++)
+                for (int col = count; col < slotNumbers.Length; col++)
+                    if (grid[row].Slots[col] != null) count = col + 1;
+            if (count == shownColumns) return;
+            shownColumns = count;
+            columnWidth = Math.Min(286, 860f / Math.Max(1, count));
+            for (int col = 0; col < slotNumbers.Length; col++)
+            {
+                slotNumbers[col].gameObject.SetActive(col < count);
+                if (col >= count) continue;
+                float x = -647 + (col + .5f) * columnWidth;
+                slotNumbers[col].rectTransform.anchoredPosition = new Vector2(x, 145);
+                for (int i = col; i < matrix.Length; i += slotNumbers.Length)
+                {
+                    var button = (RectTransform)matrix[i].transform;
+                    button.anchoredPosition = new Vector2(x, button.anchoredPosition.y);
+                    button.sizeDelta = new Vector2(columnWidth - 8, 65);
+                    var caption = Caption(matrix[i]);
+                    caption.rectTransform.sizeDelta = new Vector2(columnWidth - 20, 55);
+                    caption.fontSizeMax = columnWidth >= 140 ? 21 : 18;
+                }
+            }
+        }
+
         private void DrawActivity()
         {
+            if (spacingGroup != null && (!Ctx.ConstellationRegistry ||
+                !Ctx.ConstellationRegistry.TryGetConstellation(spacingGroup.Id, out var live) || live != spacingGroup))
+                ShowOperation(null);
             if (operation!=null && !Ctx.Uplinks.Journal.Records.Contains(operation)) ShowOperation(null);
             RebuildGrid();
             sourceButton.gameObject.SetActive(spacingGroup==null);
@@ -377,6 +419,7 @@ internal sealed partial class GroundTrackMap
                     (problems>0 && issue!=0 ? $"      {problems} need attention" : "")+(canceled>0 ? $"      {canceled} stopped" : "");
             }
             int start=(focus?.Row ?? 0)/5*5;
+            LayoutMatrix(start);
             for(int i=0;i<matrix.Length;i++)
             {
                 int row=start+i/10;
@@ -392,7 +435,10 @@ internal sealed partial class GroundTrackMap
                 b.interactable=hit;
                 outlines[i].enabled=c==focus;
                 var label=Caption(b);
-                label.text=Reading(c,out var ink);
+                string reading = Reading(c, out var ink);
+                label.text = spacingGroup != null && columnWidth >= 140 && c.Live != null &&
+                    c.Live.Name.Length <= (columnWidth - 20) / 13
+                    ? c.Live.Name + "\n" + reading : reading;
                 label.color=hit ? ink : new Color32(86,113,131,255);
                 b.image.color=!hit ? Idle : ink.Equals(Coral) ? new Color32(109,48,45,255) :
                     ink.Equals(Amber) ? new Color32(91,73,40,255) : ink.Equals(Green) ? new Color32(12,81,79,255) : Idle;
@@ -432,7 +478,8 @@ internal sealed partial class GroundTrackMap
                 (r.arrivalRecorded || r.state==FleetState.Verified && e!=null));
             withdrawCell.gameObject.SetActive(e!=null && (r?.Pending==true || r?.Planning==true && Ctx.Uplinks.First(e.Body)==null));
             Caption(withdrawCell).text=r?.Planning==true ? "Cancel correction" : "Withdraw";
-            if (focus==null) return;
+            slotAction.gameObject.SetActive(spacingGroup != null && !Ctx.IsMission && focus != null);
+            if (focus==null || focus.Vacancy.HasValue) return;
             cellState.color=Accent;
             if (r==null)
             {

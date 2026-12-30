@@ -126,6 +126,7 @@ internal sealed class OrbitEdit
     {
         body.state.position = Earth.state.position + spawn.ExactPosition;
         body.state.velocity = Earth.state.velocity + spawn.ExactVelocity;
+        ctx.Survey?.OrbitEdited(body);
         body.RestoredState = true;
         body.SyncAfterBatch();
     }
@@ -144,7 +145,7 @@ internal sealed class OrbitEdit
             ctx.ConstellationRegistry?.MarkDepartedIdeal(Target);
         }
         else focus = Reform();
-        ctx.UIRoot?.References?.Missions?.InvalidateApproaches();
+        ctx.BodyService.InvalidateCoasts();
         if (Members.Contains(ctx.CameraTracker.CurrentBody) || ctx.CameraTracker.CurrentBody == focus)
             ctx.TrajectoryRenderer.RefreshEditedOrbit();
         return focus;

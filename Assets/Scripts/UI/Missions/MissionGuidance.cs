@@ -133,7 +133,7 @@ internal static class MissionGuidance
         (Objective.Shape, Difficulty.Easy) => "Turn a circle into an ellipse. Eccentricity measures how stretched it is. Watch it increase as you burn prograde.",
         (Objective.Shape, Difficulty.Normal) => "Many orbits share the same eccentricity. Choose a safe way to increase the difference between your high and low points.",
         (Objective.Shape, _) => "You start near the minimum safe perigee. Find a way to stretch the orbit without violating that limit.",
-        (_, Difficulty.Easy) => "Open Maneuvers, choose Plan burn and leave Prograde selected. Increase Duration until the preview reaches the dashed ring, then select Schedule burn.",
+        (_, Difficulty.Easy) => "Pause, then open Maneuvers → Plan burn. Leave Prograde selected. Adjust Duration until the preview touches the dashed ring. Schedule the burn and resume.",
         (_, Difficulty.Normal) => "Start on approach to perigee. Plan your burn with a limited fuel supply. The cyan ring marks the target altitude.",
         _ => "Start at apogee with a tight fuel budget. The first opportunity to fire may not be the best one. Timing matters."
     };
@@ -146,7 +146,7 @@ internal static class MissionGuidance
             return step switch
             {
                 0 => "You’re still climbing. Open Maneuvers now and check the time to apogee in Detailed data.",
-                1 => "Speed up at the high point. Center a Prograde burn there by starting half a burn duration before apogee.",
+                1 => "Choose Prograde, then select Apogee in the draft. The burn starts half its duration before the high point. Watch perigee rise as you lengthen it.",
                 _ => "Watch both predicted altitudes. Adjust duration to bring perigee to 500 km. Shift the start time if apogee moves too far."
             };
         if (task == Objective.LongExposure)

@@ -78,6 +78,7 @@ public class BodyDropdownManager : MonoBehaviour
     private bool _valueListenerAdded;
     private bool _registryListenerAdded;
     private bool _rebuildQueued;
+    private bool _awaitingDropdownStart;
 
     /// <summary>
     /// Injects context references and builds initial options.
@@ -184,11 +185,10 @@ public class BodyDropdownManager : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (!_rebuildQueued)
-            return;
-
-        _rebuildQueued = false;
-        RebuildOptionsAndSelection();
+        if (_rebuildQueued)
+            RebuildOptionsAndSelection();
+        else if (_awaitingDropdownStart && bodyDropdown && bodyDropdown.didStart)
+            UpdateDropdownSelection();
     }
 
     /// <summary>
@@ -236,7 +236,7 @@ public class BodyDropdownManager : MonoBehaviour
     private void OnModeChanged(CameraMode mode)
     {
         if (mode == CameraMode.Free) SetDropdownNoSelection();
-        else if (mode == CameraMode.Track) UpdateDropdownSelection();
+        else UpdateDropdownSelection();
     }
 
     private void OnBodyAdded(NBody _) => QueueRebuildOptionsAndSelection();
@@ -329,6 +329,9 @@ public class BodyDropdownManager : MonoBehaviour
     {
         if (bodyDropdown == null) return;
 
+        // TMP refreshes the caption from its option list in Start, which can
+        // run after we restore an individual spacecraft from a save.
+        _awaitingDropdownStart = !bodyDropdown.didStart;
         var tracked = cameraTracker != null ? cameraTracker.CurrentBody : null;
         int idx = -1;
 
@@ -356,20 +359,22 @@ public class BodyDropdownManager : MonoBehaviour
             }
         }
 
-        if (idx >= 0)
-            bodyDropdown.SetValueWithoutNotify(idx);
-        else
+        if (idx < 0)
+        {
             SetDropdownNoSelection();
-
+            return;
+        }
+        bodyDropdown.SetValueWithoutNotify(idx);
         bodyDropdown.RefreshShownValue();
+        // The list groups large fleets by plane, but a burn acts on just
+        // one member. Always identify that member in the closed control.
+        if (bodyDropdown.captionText && _optionsMap[idx].Kind == DropdownEntryKind.ConstellationPlane)
+            bodyDropdown.captionText.text = tracked.name;
     }
 
-    /// <summary>
-    /// Clears the visual selection (no explicit placeholder option by default).
-    /// </summary>
     private void SetDropdownNoSelection()
     {
-        bodyDropdown.RefreshShownValue();
+        if (bodyDropdown && bodyDropdown.captionText) bodyDropdown.captionText.text = "Select satellite";
     }
 
     private void BindRegistryListener()

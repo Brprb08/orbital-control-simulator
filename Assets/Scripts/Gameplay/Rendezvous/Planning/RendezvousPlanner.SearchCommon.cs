@@ -370,6 +370,7 @@ public static partial class RendezvousPlanner
     // A small closing rate can still cause a collision hours later. Screen a
     // separate coast so near-horizon arrivals get the same check and so the
     // displayed transfer and execution clocks still end at arrival.
+    internal const int SafeCoastSeconds = 24 * 60 * 60;
     internal static bool ClearAfterArrival(TrajectoryMatchedPredictionWorkItem a,
         TrajectoryMatchedPredictionWorkItem b, TrajectoryMatchedPredictor.EncounterSample arrival,
         double consumedKg, double clearanceMeters, CancellationToken cancel)
@@ -378,7 +379,7 @@ public static partial class RendezvousPlanner
         double mass = a.Mass - consumedKg;
         if (!(mass > 0) || !(b.Mass > 0)) return false;
         const int dt = 20;
-        for (int t = 0; t < 86400; t += dt)
+        for (int t = 0; t < SafeCoastSeconds; t += dt)
         {
             cancel.ThrowIfCancellationRequested();
             double3 start = p - q, control = start + (v - w) * (dt / 3.0);

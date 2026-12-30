@@ -113,7 +113,8 @@ public class FlightUIController
     public void RefreshButtonLabel()
     {
         bool shown = expanded && !enginePanel.IsOpen && !rendezvousPanel.IsModeActive;
-        SetLabel(attitudeButton, "Attitude", shown && thrustUiMode == ThrustUiMode.FreeThrust);
+        SetLabel(attitudeButton, ShouldLockBurnMode() ? "<color=#92A6BA>Attitude</color>" : "Attitude",
+            shown && thrustUiMode == ThrustUiMode.FreeThrust);
         SetLabel(refs.burnControlButton, "Maneuvers", shown && thrustUiMode == ThrustUiMode.ManeuverNodes);
     }
 

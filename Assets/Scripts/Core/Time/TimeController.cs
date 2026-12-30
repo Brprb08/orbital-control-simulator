@@ -1,4 +1,3 @@
-using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -27,9 +26,14 @@ public class TimeController : MonoBehaviour
     private float temporaryTimeScaleRestoreValue = 1f;
     private bool hasTemporaryTimeScaleRestoreValue;
     private bool planningHold;
+    private SimContext context;
+    internal CoastStop Destination { get; private set; }
+    internal event System.Action<CoastStop> Arrived;
     internal bool Paused => isPaused;
     internal bool CanTogglePause => !planningHold && bodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true;
     internal float RequestedScale => previousTimeScale;
+    // A coast is a transient navigation action. Never restore its warp without its stop.
+    internal float SavedScale => Destination == null ? previousTimeScale : 1f;
 
     public bool IsPlanningHeld => planningHold;
     public float ActiveTimeScale => isPaused || planningHold ? 0f : previousTimeScale;
@@ -37,6 +41,8 @@ public class TimeController : MonoBehaviour
 
     public void Initialize(SimContext ctx)
     {
+        CancelWarp();
+        context = ctx;
         if (bodyService != null)
             bodyService.MembershipChanged -= OnBodyMembershipChanged;
 
@@ -74,6 +80,7 @@ public class TimeController : MonoBehaviour
 
     private void OnDestroy()
     {
+        ClearDestination();
         timeUI?.Dispose();
         if (bodyService != null)
             bodyService.MembershipChanged -= OnBodyMembershipChanged;
@@ -104,13 +111,7 @@ public class TimeController : MonoBehaviour
 
     private void Update()
     {
-        if (planningHold) return;
-        if (EventSystem.current != null &&
-            EventSystem.current.currentSelectedGameObject != null &&
-            EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>() != null)
-        {
-            return;
-        }
+        if (planningHold || UIHelpers.EditingField) return;
 
         if (Input.GetKeyDown(KeyCode.R))
             SetTimeScale(1.0f);
@@ -128,9 +129,87 @@ public class TimeController : MonoBehaviour
     public void SetTimeScale(float scale)
     {
         if (!ValidScale(scale)) return;
+        if (Destination != null || (previousTimeScale > 1 && scale == 1))
+            uiRoot?.RequestFlightSample();
+        ClearDestination();
         // A deliberate warp change during thrust supersedes the pre-burn setting.
         hasTemporaryTimeScaleRestoreValue = false;
         ApplyTimeScale(scale);
+    }
+
+    internal bool WarpTo(CoastStop destination)
+    {
+        if (destination == null || context == null || !CanTogglePause || !destination.StillValid(context) ||
+            !double.IsFinite(destination.At) || CoastStop.Reached(destination.At, bodyRuntimeCoordinator.SimulationTimeSeconds) ||
+            context.ManeuverNodeManager?.EditingNode?.isFinalized == false) return false;
+
+        ClearDestination();
+        Destination = destination;
+        hasTemporaryTimeScaleRestoreValue = false;
+        ApplyTimeScale(EffectiveMaxTimeScale);
+        destination.WatchRadio(context.GroundControl ? context.Uplinks : null);
+        destination.Body.FlightConfigurationChanged += CancelChangedCoast;
+        if (destination.Other) destination.Other.FlightConfigurationChanged += CancelChangedCoast;
+        if (isPaused) Resume();
+        timeUI?.SetEventWarpLabel();
+        return true;
+    }
+
+    private void CancelChangedCoast(NBody _) => CancelWarp();
+
+    private void ClearDestination()
+    {
+        if (Destination == null) return;
+        if (Destination.Body) Destination.Body.FlightConfigurationChanged -= CancelChangedCoast;
+        if (Destination.Other) Destination.Other.FlightConfigurationChanged -= CancelChangedCoast;
+        Destination = null;
+    }
+
+    private void CancelWarp()
+    {
+        if (Destination != null) SetTimeScale(1);
+    }
+
+    // The slider's fleet cap keeps interactive frames short. Event warp
+    // already yields on a wall-clock budget. Use the same 50 s ceiling as
+    // a small fleet, with full subdivision for power, impacts and contacts.
+    internal float EventStepSeconds => temporaryMaxTimeScaleActive || context.Uplinks.Active
+        ? SimulationStepSeconds : BaseFixedDeltaTime * MaxWarp;
+
+    internal double NextPhysicsStep()
+    {
+        if (Destination == null) return SimulationStepSeconds;
+        if (!Destination.StillValid(context))
+        {
+            CancelWarp();
+            return SimulationStepSeconds;
+        }
+        // A forecast can put the start of the warning window between warp
+        // ticks. Keep the entire warning lead available to the operator.
+        double until = System.Math.Min(Destination.At, context.Approaches?.NextWarningTime ?? double.PositiveInfinity);
+        double remaining = until - bodyRuntimeCoordinator.SimulationTimeSeconds;
+        return System.Math.Clamp(remaining, 0, EventStepSeconds);
+    }
+
+    internal void CheckArrival(CoastStop stepped = null)
+    {
+        // An accepted engine change invalidates the original route during
+        // delivery. The receipt remains a valid reason to end warp.
+        var stop = stepped?.Receipt != null ? stepped : Destination;
+        if (stop == null) return;
+        if (stop.Receipt == null)
+        {
+            if (!stop.StillValid(context)) { CancelWarp(); return; }
+            if (!CoastStop.Reached(stop.At, bodyRuntimeCoordinator.SimulationTimeSeconds)) return;
+        }
+        else if (context.IsMissionReview || stop.Body != context.CameraTracker.CurrentBody)
+        {
+            CancelWarp();
+            return;
+        }
+        CancelWarp();
+        if (!CanTogglePause) return;
+        Arrived?.Invoke(stop);
     }
 
     private static bool ValidScale(float scale) => float.IsFinite(scale) && scale >= MinWarp;
@@ -142,7 +221,10 @@ public class TimeController : MonoBehaviour
 
         if (!isPaused && !planningHold)
         {
-            float unityScale = Mathf.Min(scale, MaxUnityTimeScale);
+            // Event warp runs its own ticks in Update. Scaling Unity as well
+            // leaves up to two seconds in its fixed-step accumulator, which
+            // would run immediately when the normal 20 ms step is restored.
+            float unityScale = Destination == null ? Mathf.Min(scale, MaxUnityTimeScale) : 1f;
             Time.timeScale = unityScale;
             ApplyFixedDeltaTimeForScale(unityScale);
             timeUI?.SetTimeScaleText(scale);
@@ -155,6 +237,7 @@ public class TimeController : MonoBehaviour
     public void BeginPlanningHold()
     {
         if (planningHold) return;
+        CancelWarp();
         planningHold = true;
         Time.timeScale = 0f;
         timeUI?.SetSliderInteractable(false);
@@ -176,6 +259,7 @@ public class TimeController : MonoBehaviour
         if (!ValidScale(maxScale))
             return false;
 
+        CancelWarp();
         float currentScale = previousTimeScale;
         bool reducedTimeScale = currentScale > maxScale;
 
@@ -230,6 +314,7 @@ public class TimeController : MonoBehaviour
             return;
         }
 
+        CancelWarp();
         if (isPaused) Resume();
         else Pause();
 

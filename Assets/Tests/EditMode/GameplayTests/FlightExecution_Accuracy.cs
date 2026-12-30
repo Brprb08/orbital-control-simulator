@@ -271,6 +271,10 @@ public partial class FlightExecution_EditModeTests
                 double initialDv = body.DeliveredDeltaVMetersPerSecond;
                 body.state.position = start.StartPosition;
                 body.state.velocity = start.StartVelocity;
+                // Replay the original pointing as well as the orbit. A burn
+                // at +0.1 s cannot undo the previous lap's heading.
+                body.transform.rotation = Quaternion.LookRotation(start.StartVelocity.ToVector3(), start.StartPosition.ToVector3());
+                body.GetComponent<AttitudeController>().SetMode(AttitudeController.PointingMode.Velocity);
                 Queue(4, epoch);
                 for (int i = 0; i < times.Length; i++)
                 {

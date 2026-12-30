@@ -38,7 +38,8 @@ internal sealed partial class GroundTrackMap
     private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
     private int coverage = 1;
     private float nextRefresh, nextLive;
-    private int fleetVersion;
+    private int fleetVersion, layoutVersion;
+    private int LayoutVersion => ctx.ConstellationRegistry ? ctx.ConstellationRegistry.LayoutVersion : 0;
     private readonly GroundTrackPlot liveLayer;
     private const string Cyan = "<color=#72E7FF>";
     private bool returnToFleet;
@@ -57,11 +58,12 @@ internal sealed partial class GroundTrackMap
         root.anchorMax = Vector2.one;
         root.gameObject.AddComponent<Image>().color = FlightTheme.Canvas;
         frame = Box(root, "Map frame", 0, 0, 1720, 1040);
-        Text(frame, "GROUND TRACK", -663, 531, 210, 25, TextAlignmentOptions.MidlineLeft);
-        clock = Text(frame, "", -462, 531, 178, 17, TextAlignmentOptions.MidlineLeft);
-        Button("Analysis", -286, 531, 150, ToggleAnalysis);
-        if (ctx.CanEditOrbits) Button("Edit orbit", -123, 531, 154, () => OpenEditor(selected));
-        if (stations.Editable) Button("Network setup", 56, 531, 180, OpenNetwork);
+        Text(frame, "GROUND TRACK", -669, 531, 198, 23, TextAlignmentOptions.MidlineLeft);
+        clock = Text(frame, "", -491, 531, 148, 17, TextAlignmentOptions.MidlineLeft);
+        Button("Analysis", -342, 531, 128, ToggleAnalysis);
+        if (!ctx.IsMission) surveyButton = Button("Survey", -204, 531, 128, ToggleSurvey);
+        if (ctx.CanEditOrbits) Button("Edit orbit", -62, 531, 136, () => OpenEditor(selected));
+        if (stations.Editable) Button("Network setup", 96, 531, 160, OpenNetwork);
         mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
         bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
@@ -110,6 +112,9 @@ internal sealed partial class GroundTrackMap
     {
         CloseNetwork();
         savedFleet = data.fleet;
+        CloseSurvey();
+        showSurveyOnOpen = data.survey != null;
+        region = ctx.Survey?.Region ?? SurveyRegion.Atlantic;
         operations?.Restore(savedFleet);
         cones = (ConeMode)data.cones;
         linkMode = data.links;
@@ -173,6 +178,7 @@ internal sealed partial class GroundTrackMap
         if (Editing) CloseEditor();
         else if (pickerBlock.gameObject.activeSelf) ClosePicker();
         else if (network != null) network.Back();
+        else if (SurveyOpen) CloseSurvey();
         else if (Analyzing) CloseAnalysis();
         else if (FlightCommunications) CloseFlightCommunications();
         else if (panel.gameObject.activeSelf) panel.gameObject.SetActive(false);
@@ -186,6 +192,9 @@ internal sealed partial class GroundTrackMap
         if (IsOpen)
         {
             CloseNetwork();
+            bool returnToSurvey = SurveyOpen && ctx.Survey != null;
+            CloseSurvey();
+            showSurveyOnOpen = returnToSurvey;
             CloseAnalysis();
             ClosePicker();
             panel.gameObject.SetActive(false);
@@ -204,6 +213,7 @@ internal sealed partial class GroundTrackMap
         // Keep the original slider bindings and its exact screen position.
         timePanel.SetParent(root, true);
         if (scope == Scope.All) selected = ctx.CameraTracker.CurrentBody;
+        if (showSurveyOnOpen && ctx.Survey != null) ToggleSurvey();
         nextRefresh = 0;
         Tick();
     }
@@ -238,6 +248,7 @@ internal sealed partial class GroundTrackMap
     private void FilterBodies()
     {
         fleetVersion = ctx.BodyService.MembershipVersion;
+        layoutVersion = LayoutVersion;
         fleet.Clear();
         foreach (var body in ctx.BodyService.Bodies)
             if (body && body.isActiveAndEnabled && !body.isReferenceOrbit && body.CompareTag("Satellite"))
@@ -267,12 +278,21 @@ internal sealed partial class GroundTrackMap
         };
     }
 
+    internal void FocusContact(NBody body)
+    {
+        CloseSurvey();
+        if (scope == Scope.Constellation && group != GroupOf(body)) scope = Scope.All;
+        selected = body;
+        nextRefresh = 0;
+        Tick();
+    }
+
     private void Pick(int index, Vector3 direction)
     {
         if (index >= 0 && index < bodies.Count) selected = bodies[index];
         else
         {
-            if (!stations.TryPlace(direction)) return;
+            if (SurveyOpen || !stations.TryPlace(direction)) return;
             plot.ActiveSite = stations.Count - 1;
             ctx.Scenarios?.Modified();
         }
@@ -286,7 +306,7 @@ internal sealed partial class GroundTrackMap
     {
         if (remove)
         {
-            if (!stations.Editable) return;
+            if (SurveyOpen || !stations.Editable) return;
             ctx.Scenarios?.Modified();
             if (plot.ActiveSite > index) plot.ActiveSite--;
             stations.RemoveAt(index);
@@ -295,9 +315,26 @@ internal sealed partial class GroundTrackMap
         nextRefresh = 0;
     }
 
+    // The selected satellite is drawn over the station layer. Keep the count
+    // readable when the ground track crosses a station, including near the poles.
+    internal static Vector2 StationLabelPosition(Vector2 site, Vector2 satellite)
+    {
+        const float halfWidth = 52, halfHeight = 12, marker = 19;
+        float x = Mathf.Clamp(site.x, -768 + halfWidth, 768 - halfWidth);
+        float dy = site.y > 342 ? -32 : 32;
+        if (Mathf.Abs(x - satellite.x) < halfWidth + marker &&
+            Mathf.Abs(site.y + dy - satellite.y) < halfHeight + marker)
+        {
+            if (Mathf.Abs(site.y - dy) <= 384 - halfHeight) dy = -dy;
+            else x = site.x > 0 ? Mathf.Min(x, satellite.x - halfWidth - marker) :
+                Mathf.Max(x, satellite.x + halfWidth + marker);
+        }
+        return new Vector2(x, site.y + dy);
+    }
+
     private void UpdateLinks(bool labels = true)
     {
-
+        Vector2 selectedPoint = labels ? GroundTrackPlot.Project(plot.Caps[plot.Selected]) : default;
         int total = 0;
         for (int i = 0; i < plot.Sites.Count; i++)
         {
@@ -308,9 +345,11 @@ internal sealed partial class GroundTrackMap
             if (!labels) continue;
             var p = GroundTrackPlot.Project(up);
             var label = stationLabels[i];
-            label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(p.x, -716, 716), p.y + (p.y > 343 ? -30 : 30));
+            label.rectTransform.anchoredPosition = StationLabelPosition(p, selectedPoint);
             label.color = i == plot.ActiveSite ? Color.white : new Color32(145, 255, 219, 255);
-            label.text = $"<mark=#021324EE> GS{stations.Id(i):00}  /  {(StationRuleAt(i).Online() ? count.ToString() : "OFF")} </mark>";
+            string status = !StationRuleAt(i).Online() ? "OFF" :
+                scope == Scope.Single ? count > 0 ? "LINK" : "—" : count.ToString();
+            label.text = $"<mark=#021324EE> GS{stations.Id(i):00}  /  {status} </mark>";
         }
         // Dense networks keep the focused station's links and all station counts.
         plot.Links = linkMode == 0 && total > 256 ? 1 : linkMode;
@@ -342,7 +381,7 @@ internal sealed partial class GroundTrackMap
             nextLive = Mathf.Max(nextLive + 1f / 30, now + .001f);
             // Membership can change between forecast samples. Refilter before
             // touching any removed body or reusing its selection index.
-            if (fleetVersion == ctx.BodyService.MembershipVersion && !bodies.Exists(b => !b))
+            if (fleetVersion == ctx.BodyService.MembershipVersion && layoutVersion == LayoutVersion && !bodies.Exists(b => !b))
             {
                 RefreshLive(central, Quaternion.Inverse(central.transform.rotation));
                 UpdateLinks(false);
@@ -378,8 +417,8 @@ internal sealed partial class GroundTrackMap
         bodyName.text = selected.name;
         string status = ctx.TimeController.ActiveTimeScale > 0 ? "LIVE" : "PAUSED";
         clock.text = ctx.UIRoot?.ApproachPending == true
-            ? "<color=#FFC166>Close approach   [M]</color>"
-            : $"{Cyan}{status}</color>    /    {bodies.Count} of {fleet.Count} shown";
+            ? "<color=#FFC166>Approach   [M]</color>"
+            : $"{Cyan}{status}</color>   {bodies.Count}/{fleet.Count}";
         var position = selected.state.position - central.state.position;
         var velocity = selected.state.velocity - central.state.velocity;
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
@@ -465,6 +504,7 @@ internal sealed partial class GroundTrackMap
         }
         else station.text = "Click a satellite to inspect its track\n" +
             (stations.Editable ? "Click the map to add ground stations" : "Ground stations are fixed for this mission");
+        RefreshSurvey();
         plot.SetVerticesDirty();
     }
 }

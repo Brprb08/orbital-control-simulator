@@ -10,7 +10,11 @@ internal static class FlightHud
         var label=button.GetComponentInChildren<TMP_Text>(true);
         if (label && label.text!=title) label.text=title;
         var caret=button.transform.Find("Disclosure");
-        if (caret) caret.localScale=new Vector3(1,open ? -1 : 1,1);
+        if (caret)
+        {
+            UIHelpers.SetActive(caret.gameObject, button.interactable);
+            caret.localScale=new Vector3(1,open ? -1 : 1,1);
+        }
         if (button.image) button.image.color=open ? FlightTheme.Active : FlightTheme.Control;
     }
 }

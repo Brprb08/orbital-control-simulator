@@ -67,11 +67,13 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     [Tooltip("Camera distance in scene units at which the prefab keeps its normal size.")]
     [SerializeField, Min(0.001f)] private float impactScaleReferenceDistance = 1f;
     [SerializeField, Min(1f)] private float impactMaxCameraScale = 10f;
-    [Tooltip("Real seconds to hold the impact before removing satellites and switching tracking.")]
+    [Tooltip("Real seconds before the detached particle effect is cleaned up.")]
     [SerializeField, Range(5f, 10f)] private float impactHoldSeconds = 7f;
-    private readonly Dictionary<NBody, double> impactRemovalTimes = new();
-    private double impactMessageUntil;
-    private GUIStyle impactMessageStyle;
+
+    // The exact impact epoch is needed for observation samples earlier in
+    // the same batch. A visual effect must never keep a spacecraft in flight.
+    private readonly Dictionary<NBody, double> impactTimes = new();
+    internal event Action<NBody, NBody, double, double> Impact;
 
     private readonly List<NBody> _pendingRemovals = new();
     private readonly HashSet<NBody> _pendingRemovalSet = new();
@@ -89,27 +91,14 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         constellationNavigation = new ConstellationNavigationController(ctx);
     }
 
-    // Cleanup also runs while simulation time is paused or no satellites remain active.
-    private void Update()
-    {
-        if (impactRemovalTimes.Count > 0) FlushPendingRemovals();
-    }
-
-    private void OnGUI()
-    {
-        if (!Application.isPlaying || Time.realtimeSinceStartupAsDouble >= impactMessageUntil)
-            return;
-        if (impactMessageStyle == null)
-            impactMessageStyle = new GUIStyle(GUI.skin.box)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = 24,
-                fontStyle = FontStyle.Bold
-            };
-        GUI.Box(new Rect((Screen.width - 320f) * 0.5f, 32f, 320f, 56f), "Impact confirmed", impactMessageStyle);
-    }
 
     internal event System.Action SimulationAdvanced;
+
+    // A flight observer may request an earlier synchronized sample within a
+    // large tick. The integrator still advances the whole fleet and clock.
+    internal Func<double> ObservationInterval { get; set; }
+    internal bool EndTickRequested { get; private set; }
+    internal void EndTickAtCurrentSample() => EndTickRequested = true;
 
     public void AdvanceSimulation(float deltaTime)
     {
@@ -119,6 +108,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         accumulatedSimulationTime += deltaTime;
         // Sandbox suspends transmission, but deadlines still advance with the flight clock.
         if (ctx?.GroundControl == false) ctx.Uplinks.Expire();
+        EndTickRequested = false;
         SimulationAdvanced?.Invoke();
     }
 
@@ -138,21 +128,36 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         QueueRemoval(remove);
     }
 
-    internal bool IsPendingRemoval(NBody body) => _pendingRemovalSet.Contains(body);
+    internal bool IsPendingRemoval(NBody body) => _pendingRemovalSet.Count != 0 && _pendingRemovalSet.Contains(body);
+
+    internal bool LostAt(NBody body, double at) => IsPendingRemoval(body) &&
+        (!impactTimes.TryGetValue(body, out double impact) || impact <= at);
+
+    internal void HandleEarthImpact(NBody body, double time)
+    {
+        if (!body || body.isCentralBody || IsPendingRemoval(body)) return;
+        impactTimes[body] = time;
+        QueueRemoval(body);
+        Impact?.Invoke(body, CentralBody, time, 0);
+    }
 
     internal void HandleSatelliteCollision(NBody a, NBody b, double3 position)
     {
-        if (a == null || b == null || IsPendingRemoval(a) || IsPendingRemoval(b))
-            return;
+        if (!a || !b) return;
+        ResolveCollision(a, b, position, SimulationTimeSeconds,
+            math.length(a.state.velocity - b.state.velocity) * SimulationUnits.MetersPerUnit);
+    }
+
+    internal void ResolveCollision(NBody a, NBody b, double3 position, double time, double speed)
+    {
+        if (!a || !b || a == b || IsPendingRemoval(a) || IsPendingRemoval(b)) return;
+        impactTimes[a] = impactTimes[b] = time;
         QueueRemoval(a);
         QueueRemoval(b);
+        Impact?.Invoke(a, b, time, speed);
         if (Application.isPlaying)
         {
             float hold = Mathf.Clamp(impactHoldSeconds, 5f, 10f);
-            double deadline = Time.realtimeSinceStartupAsDouble + hold;
-            impactMessageUntil = deadline;
-            HoldImpactBody(a, position, deadline);
-            HoldImpactBody(b, position, deadline);
             if (impactEffectPrefab != null)
             {
                 GameObject effect = Instantiate(impactEffectPrefab, position.ToVector3(), Quaternion.identity);
@@ -171,20 +176,6 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         Debug.Log($"[NBODY]: [SATELLITE COLLISION] {a.name} and {b.name}");
     }
 
-    private void HoldImpactBody(NBody body, double3 position, double deadline)
-    {
-        impactRemovalTimes[body] = deadline;
-        body.StopThrust();
-        body.state.position = position;
-        body.state.velocity = double3.zero;
-        body.SyncAfterBatch(position);
-        body.enabled = false;
-        if (body.TryGetComponent(out AttitudeController attitude)) attitude.enabled = false;
-        foreach (Renderer visual in body.GetComponentsInChildren<Renderer>(true))
-            visual.enabled = false;
-        foreach (Collider collider in body.GetComponentsInChildren<Collider>(true))
-            collider.enabled = false;
-    }
 
     private System.Collections.IEnumerator CleanupImpactEffect(GameObject effect, float hold, Vector3 baseScale)
     {
@@ -202,8 +193,6 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (effect != null) Destroy(effect);
     }
 
-    internal bool HasHeldImpacts => impactRemovalTimes.Count != 0;
-    internal bool IsImpactHeld(NBody body) => HasHeldImpacts && body != null && impactRemovalTimes.ContainsKey(body);
 
     internal void CheckPostStepRemoval(NBody body)
     {
@@ -224,7 +213,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (Wgs84.Inside(offset, earth.radius, Math.Max(0, body.radius)))
         {
             Debug.Log($"[NBODY]: [COLLISION] {body.name} collided with Earth");
-            HandleCollision(body, earth);
+            HandleEarthImpact(body, SimulationTimeSeconds);
             return;
         }
 
@@ -245,6 +234,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
         if (_pendingRemovalSet.Add(body))
         {
+            bodyService?.InvalidateCoasts();
             _pendingRemovals.Add(body);
         }
     }
@@ -258,17 +248,11 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         for (int i = 0; i < _pendingRemovals.Count;)
         {
             var remove = _pendingRemovals[i];
-            if (remove != null && impactRemovalTimes.TryGetValue(remove, out double deadline) &&
-                Time.realtimeSinceStartupAsDouble < deadline)
-            {
-                i++;
-                continue;
-            }
+            if (!ReferenceEquals(remove, null)) impactTimes.Remove(remove);
             if (remove == null || !bodyService.Bodies.Contains(remove))
             {
                 _pendingRemovals.RemoveAt(i);
                 _pendingRemovalSet.Remove(remove);
-                if (!ReferenceEquals(remove, null)) impactRemovalTimes.Remove(remove);
                 continue;
             }
 
@@ -281,7 +265,6 @@ public class BodyRuntimeCoordinator : MonoBehaviour
 
             _pendingRemovals.RemoveAt(i);
             _pendingRemovalSet.Remove(remove);
-            impactRemovalTimes.Remove(remove);
             removedAny = true;
 
             // Edit Mode has no end-of-frame destruction queue.

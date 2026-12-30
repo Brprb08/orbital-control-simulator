@@ -15,6 +15,10 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal int Selected, Now, Coverage;
     internal CoverageSurvey Survey;
     internal int SurveyHour;
+    internal SurveyRegion? Region;
+    internal SurfaceSurvey LiveSurvey;
+    internal int SurveyCell = -1;
+    internal Action<double, double> SurveyClicked;
     internal float Radius, BeamLimit;
     internal CoverageMask Mask;
     internal Func<int, StationRule> RuleAt;
@@ -126,6 +130,12 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     {
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rectTransform, data.position,
             data.pressEventCamera, out var p)) return;
+        if (SurveyClicked != null)
+        {
+            if (data.button == PointerEventData.InputButton.Left)
+                SurveyClicked(p.y * 180 / Height, p.x * 360 / Width);
+            return;
+        }
         for (int i = 0; i < Sites.Count; i++)
         {
             if ((Project(Sites[i]) - p).sqrMagnitude > 16 * 16) continue;
@@ -296,14 +306,15 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         for (int y = -384; y <= 384; y += 128)
             Line(mesh, new Vector2(-768,y), new Vector2(768,y), y == 0 ? 2 : 1, new Color32(176, 221, 247, 72));
 
-        if (Survey != null) DrawSurvey(mesh);
+        if (Survey != null || Region.HasValue) DrawSurvey(mesh);
+        float pixel = 1 / Mathf.Max(.05f, transform.lossyScale.x);
         for (int i = 1; i < OriginalTrack.Count; i += 2)
-            Segment(mesh, OriginalTrack[i-1], OriginalTrack[i], 3, new Color32(255, 203, 128, 190));
+            Segment(mesh, OriginalTrack[i-1], OriginalTrack[i], 3, new Color32(255, 203, 128, 190), pixel);
         for (int i = 1; i < Track.Count; i++)
         {
             if (i <= Now && i % 5 >= 3) continue;
             Segment(mesh, Track[i-1], Track[i], i <= Now ? 2.5f : 3.5f,
-                i <= Now ? new Color32(228, 240, 255, 220) : Aqua);
+                i <= Now ? new Color32(228, 240, 255, 220) : Aqua, pixel);
         }
         for (int i = Now + Samples / 8; i < Track.Count; i += Samples / 4)
         {
@@ -313,8 +324,8 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             var t = step.normalized;
             var side = new Vector2(-t.y, t.x) * 7;
             var tip = p + t * 7;
-            Line(mesh, p - t * 7 + side, tip, 4, Aqua);
-            Line(mesh, p - t * 7 - side, tip, 4, Aqua);
+            PlotMesh.SoftLine(mesh, p - t * 7 + side, tip, Aqua, 4, pixel);
+            PlotMesh.SoftLine(mesh, p - t * 7 - side, tip, Aqua, 4, pixel);
         }
         // Orbit editor previews still use a single graphic.
         if (!liveLayer) DrawLive(mesh);
@@ -322,22 +333,38 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
 
     private void DrawSurvey(VertexHelper mesh)
     {
-        const float west = CoverageSurvey.West * Width / 360;
-        const float dx = (CoverageSurvey.East - CoverageSurvey.West) * Width / (360 * CoverageSurvey.Columns);
-        for (int row = 0; row < CoverageSurvey.Rows; row++)
+        var region = Region ?? SurveyRegion.Atlantic;
+        const float dx = (float)SurveyRegion.Width * Width / (360 * SurveyRegion.Columns);
+        for (int row = 0; row < SurveyRegion.Rows; row++)
         {
-            float bottom = (float)CoverageSurvey.Latitude(row) * Height / 180;
-            float top = (float)CoverageSurvey.Latitude(row + 1) * Height / 180;
-            for (int x = 0; x < CoverageSurvey.Columns; x++)
+            float bottom = (float)region.RowLatitude(row) * Height / 180;
+            float top = (float)region.RowLatitude(row + 1) * Height / 180;
+            for (int x = 0; x < SurveyRegion.Columns; x++)
             {
-                float left = west + x * dx;
-                bool covered = Survey.Seen(SurveyHour, row * CoverageSurvey.Columns + x);
-                var tint = covered ? new Color32(41, 222, 178, 183) : new Color32(255, 120, 83, 220);
-                const float gutter = 2;
-                Quad(mesh, new Vector2(left, bottom), new Vector2(left, top - gutter),
-                    new Vector2(left + dx - gutter, top - gutter), new Vector2(left + dx - gutter, bottom), tint);
+                float left = (float)region.ColumnLongitude(x) * Width / 360;
+                int cell = row * SurveyRegion.Columns + x;
+                DrawCell(mesh, cell, left, bottom, left + dx, top);
+                if (left + dx > Width / 2)
+                    DrawCell(mesh, cell, left - Width, bottom, left + dx - Width, top);
             }
         }
+    }
+
+    private void DrawCell(VertexHelper mesh, int cell, float x, float bottom, float right, float top)
+    {
+        Color32 tint;
+        if (Survey != null) tint = Survey.Seen(SurveyHour, cell)
+            ? new Color32(41, 222, 178, 183) : new Color32(255, 120, 83, 220);
+        else if (LiveSurvey == null) tint = new Color32(100, 211, 239, 133);
+        else if (LiveSurvey.GroundAge(cell) < LiveSurvey.Window) tint = new Color32(48, 216, 168, 193);
+        else if (LiveSurvey.BestAge(cell) < LiveSurvey.Window) tint = new Color32(255, 180, 69, 219);
+        else tint = new Color32(115, 144, 175, 168);
+
+        void Fill(float inset, Color32 color) => PlotMesh.Quad(mesh, new Vector2(x + inset, bottom + inset),
+            new Vector2(x + inset, top - inset), new Vector2(right - inset, top - inset),
+            new Vector2(right - inset, bottom + inset), color);
+        if (cell == SurveyCell) Fill(0, Color.white);
+        Fill(cell == SurveyCell ? 3 : 1, tint);
     }
 
     private void DrawLive(VertexHelper mesh)
@@ -392,45 +419,55 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         if (cos >= 1) return;
         float sin = Mathf.Sqrt(1 - cos * cos);
         var last = Project(outward * cos + u * sin);
+        // Keep dense fleet footprints on the cheaper four-vertex path.
+        float pixel = steps > 64 ? 1 / Mathf.Max(.05f, transform.lossyScale.x) : 0;
         for (int i = 1; i <= steps; i++)
         {
             float t = i * 2 * Mathf.PI / steps;
             var next = Project(outward * cos + (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * sin);
-            if (!dashed || i % 2 == 0) Segment(mesh, last, next, width, tint);
+            if (!dashed || i % 2 == 0) Segment(mesh, last, next, width, tint, pixel);
             last = next;
         }
     }
 
-    private static void Segment(VertexHelper mesh, Vector2 a, Vector2 b, float width, Color32 tint)
+    // At a pole, longitude is undefined. Consecutive samples can be
+    // almost a hemisphere apart on paper but metres apart on the ground.
+    internal static bool CrossesPole(Vector2 a, Vector2 b)
     {
+        if (a.y * b.y < 0) return false;
+        float toEdge = Height / 2 - Mathf.Max(Mathf.Abs(a.y), Mathf.Abs(b.y));
+        if (toEdge < .01f) return true;
+        float dx = Mathf.Abs(b.x - a.x);
+        return toEdge < 6 && Mathf.Min(dx, Width - dx) > Width * .46f;
+    }
+
+    private static void Segment(VertexHelper mesh, Vector2 a, Vector2 b, float width, Color32 tint, float pixel = 0)
+    {
+        void Draw(Vector2 start, Vector2 end)
+        {
+            if (pixel > 0) PlotMesh.SoftLine(mesh, start, end, tint, width, pixel);
+            else PlotMesh.Line(mesh, start, end, tint, width);
+        }
+        if (pixel > 0 && CrossesPole(a, b))
+        {
+            float edge = Mathf.Sign(a.y + b.y) * Height * .5f;
+            Draw(a, new Vector2(a.x, edge));
+            Draw(new Vector2(b.x, edge), b);
+            return;
+        }
         if (Mathf.Abs(b.x - a.x) > Width / 2)
         {
             // Draw the same short segment on both clipped edges of the date line.
             var offset = Vector2.right * (a.x < b.x ? Width : -Width);
-            Line(mesh, a + offset, b, width, tint);
+            Draw(a + offset, b);
             b -= offset;
         }
-        Line(mesh, a, b, width, tint);
+        Draw(a, b);
     }
 
     private static void Line(VertexHelper mesh, Vector2 a, Vector2 b, float width, Color32 tint)
-    {
-        var direction = (b - a).normalized * (.5f * width);
-        var side = new Vector2(-direction.y, direction.x);
-        Quad(mesh, a - side, a + side, b + side, b - side, tint);
-    }
+        => PlotMesh.Line(mesh, a, b, tint, width);
 
     private static void Diamond(VertexHelper mesh, Vector2 p, float r, Color32 tint) =>
-        Quad(mesh, p + Vector2.up * r, p + Vector2.right * r, p - Vector2.up * r, p - Vector2.right * r, tint);
-
-    private static void Quad(VertexHelper mesh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color32 tint)
-    {
-        int i = mesh.currentVertCount;
-        mesh.AddVert(a, tint, Vector2.zero);
-        mesh.AddVert(b, tint, Vector2.zero);
-        mesh.AddVert(c, tint, Vector2.zero);
-        mesh.AddVert(d, tint, Vector2.zero);
-        mesh.AddTriangle(i, i + 1, i + 2);
-        mesh.AddTriangle(i + 2, i + 3, i);
-    }
+        PlotMesh.Quad(mesh, p + Vector2.up * r, p + Vector2.right * r, p - Vector2.up * r, p - Vector2.right * r, tint);
 }

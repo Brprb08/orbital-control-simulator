@@ -73,8 +73,12 @@ public partial class ManeuverNodeManager
             bool arrived = plan.Goal.IsSatisfied(
                 positions[controlledIndex], velocities[controlledIndex], positions[targetIndex], velocities[targetIndex],
                 plan.Mu, plan.ArrivalDistanceTolerance, plan.ArrivalSpeedTolerance);
+            if (arrived && plan.Goal.Mode == RendezvousPlanner.ArrivalMode.Safe)
+                context.Approaches?.ExpectFormation(rendezvousBody, rendezvousTarget, time, plan.Goal.ClearanceMeters);
             FinishRendezvous(arrived ? RendezvousOutcome.Succeeded : RendezvousOutcome.Failed,
-                arrived ? "Rendezvous arrival verified. Target cleared." : "Rendezvous failed: arrival requirements were not met.");
+                arrived ? $"Arrival verified. {math.distance(positions[controlledIndex], positions[targetIndex]) * SimulationUnits.MetersPerUnit:N1} m apart, " +
+                    $"{math.distance(velocities[controlledIndex], velocities[targetIndex]) * SimulationUnits.MetersPerUnit:0.###} m/s relative." :
+                    "Rendezvous failed: arrival requirements were not met.");
             return;
         }
         if (!plan.Prediction.TrySample(age, out var expected) ||
@@ -96,6 +100,21 @@ public partial class ManeuverNodeManager
         return planBody.Onboard.ToArray();
     }
 
+    // The search owns a snapshot. As a proposal ages or waits for radio
+    // contact the actual departure state can have less time to point.
+    internal static bool DepartureOpen(NBody body, RendezvousPlanner.Result plan, double age)
+    {
+        var burn = plan.Burns[0];
+        double remaining = burn.Start - age;
+        if (remaining <= 5) return false;
+        var axis = BurnAxis.Capture(body.GetComponent<AttitudeController>(), body.state.velocity);
+        if (remaining >= axis.HalfTurnSeconds) return true;
+        if (!plan.Prediction.TrySample(burn.Start, out var departure)) return false;
+        var aim = BurnAxis.Target(burn.Type, burn.UsesVectorDirection, burn.VectorDirectionWorld,
+            departure.A, departure.VA);
+        return axis.Prepare(aim, remaining) == 0;
+    }
+
     public bool TryScheduleRendezvousPlan(NBody body, NBody target, RendezvousPlanner.Result plan, double epoch)
     {
         bool replacingPlan = HasRendezvousPlan && bodyRuntimeCoordinator != null &&
@@ -109,7 +128,7 @@ public partial class ManeuverNodeManager
 
         int minimumBurnCount = plan.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept ? 1 : 2;
         if (plan.Burns.Length < minimumBurnCount || plan.Burns.Length > 4 || body.isThrusting ||
-            epoch + plan.Burns[0].Start <= bodyRuntimeCoordinator.SimulationTimeSeconds + 5)
+            !DepartureOpen(body, plan, bodyRuntimeCoordinator.SimulationTimeSeconds - epoch))
             return false;
         if (!plan.CoastReference.TrySample(bodyRuntimeCoordinator.SimulationTimeSeconds - epoch, out var current) ||
             !plan.MatchesFlight(current, body.state.position, body.state.velocity, target.state.position, target.state.velocity))
@@ -175,8 +194,7 @@ public partial class ManeuverNodeManager
         // is now represented by the actual orbit and must not remain as a duplicate.
         trajectoryRenderer?.ClearPreview();
         previewController?.Clear();
-        trajectoryRenderer?.ShowRendezvousPlan(rendezvousPlan.Prediction,
-            (double)CurrentNode.burnTime - rendezvousEpoch, rendezvousPlan.ArrivalSeconds);
+        trajectoryRenderer?.ShowRendezvousPlan(rendezvousPlan, rendezvousPlan.Burns.Length - RendezvousBurnsRemaining);
         visualController?.SetupNodeVisuals(CurrentNode, isPreview: false, manager: this);
         uiController?.SetEditingEnabled(false);
         RefreshSetupNodeButtonState();

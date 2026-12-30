@@ -1,5 +1,6 @@
 using UnityEngine;
 using Unity.Mathematics;
+using Mode = AttitudeController.PointingMode;
 
 /// <summary>Integrates a single maneuver with the native flight integrator and reusable buffers.</summary>
 internal sealed class ManeuverBurnPredictor
@@ -36,6 +37,9 @@ internal sealed class ManeuverBurnPredictor
         internal readonly double Mass, DryMass, Fuel, Flow, J2;
         internal readonly float Isp, Thrust, Drag, Area;
         internal readonly bool Unlimited;
+        internal readonly BurnAxis Pointing;
+        private readonly Mode mode;
+        private readonly double3 inertial;
 
         internal Inputs(NBody b)
         {
@@ -51,22 +55,50 @@ internal sealed class ManeuverBurnPredictor
             Drag = b.EffectiveDrag;
             Area = (float)b.DragAreaSquareUnits;
             Unlimited = b.UnlimitedPropellant;
+            var attitude = b.GetComponent<AttitudeController>();
+            Pointing = BurnAxis.Capture(attitude, Velocity);
+            mode = attitude ? attitude.mode : Mode.Manual;
+            inertial = attitude ? attitude.inertialDirection.ToDouble3() : default;
         }
 
         internal CoastPath Coast(double3 p, double3 v, double? mass = null) =>
             new(p, v, mass ?? (DryMass + Fuel), J2, Drag, Area);
+
+        // A radio packet has no authority over the spacecraft in transit.
+        // Estimate the existing pointing mode at the expected receipt epoch.
+        internal BurnAxis AtReceipt(double mu, double3 center, double seconds)
+        {
+            var axis = Pointing;
+            if (!(seconds > 0) || mode is Mode.Manual or Mode.HoldCurrent ||
+                !Coast(Position - center, Velocity).At(mu, seconds, out var r, out var v)) return axis;
+            var type = mode switch
+            {
+                Mode.Retrograde => BurnType.Retrograde,
+                Mode.Normal => BurnType.Normal,
+                Mode.AntiNormal => BurnType.AntiNormal,
+                Mode.Nadir => BurnType.RadialIn,
+                Mode.Zenith => BurnType.RadialOut,
+                _ => BurnType.Prograde
+            };
+            var target = BurnAxis.Target(type, mode == Mode.Inertial, inertial, r, v);
+            axis.Prepare(target, seconds);
+            axis.StartFrom(axis.Direction(target));
+            return axis;
+        }
     }
 
     internal Prediction Predict(
         ManeuverNode node, NBody central, double currentTime,
-        double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast)
+        double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast,
+        double? pointingSeconds = null)
     {
         return Predict(node, new Inputs(node.targetBody), central.TotalMassKilograms, central.state.position,
-            currentTime, burnStartTime, burnDuration, useExactPreview, useProjectedCoast);
+            currentTime, burnStartTime, burnDuration, useExactPreview, useProjectedCoast, pointingSeconds);
     }
 
     internal Prediction Predict(ManeuverNode node, Inputs body, double centralMass, double3 centralPosition,
-        double currentTime, double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast)
+        double currentTime, double burnStartTime, double burnDuration, bool useExactPreview, bool useProjectedCoast,
+        double? pointingSeconds = null)
     {
         const float scheduleDt = BodyRuntimeCoordinator.BaseSimulationStep;
         double mu = PhysicsConstants.GDouble * centralMass;
@@ -157,31 +189,24 @@ internal sealed class ManeuverBurnPredictor
         }
 
         double3 startPosition = position, startVelocity = velocity;
-        Vector3 center = new Vector3(
-            (float)centralPosition.x,
-            (float)centralPosition.y,
-            (float)centralPosition.z
-        );
-
-        float effectiveThrustNewtons = body.Thrust;
+        var axis = body.Pointing;
+        double available = math.max(0, pointingSeconds ?? burnStartTime - currentTime);
+        if (node.hasPredictionSeed) axis.StartFrom(node.predictionSeedForward);
+        else if (available < axis.HalfTurnSeconds && burnStartTime - currentTime > available)
+            axis = body.AtReceipt(mu, centralPosition, burnStartTime - currentTime - available);
+        double error = axis.Prepare(BurnAxis.Target(node, position - centralPosition, velocity), available);
 
         double remainingBurn = burnDuration;
         // Recompute orbital burn direction each step as the spacecraft moves.
         while (remainingBurn > 0)
         {
-            Vector3 burnPosition = new Vector3((float)position.x, (float)position.y, (float)position.z);
-            Vector3 burnVelocity = new Vector3((float)velocity.x, (float)velocity.y, (float)velocity.z);
-            float burnChunkDt = (float)System.Math.Min(scheduleDt, remainingBurn);
+            axis.CheckTracking(node.burnType, node.usesVectorDirection, position - centralPosition, velocity,
+                mu, body.Thrust, massBuffer[0]);
+            float burnChunkDt = (float)math.min(math.min(scheduleDt, axis.StepLimit), remainingBurn);
             if (!(burnChunkDt > 0)) break;
 
-            if (ManeuverBurnMath.TryBuildIntegrationCommand(
-                    node.burnType,
-                    node.usesVectorDirection,
-                    node.vectorDirectionWorld,
-                    burnPosition,
-                    burnVelocity,
-                    center,
-                    effectiveThrustNewtons,
+            if (axis.TryCommand(node.burnType, node.usesVectorDirection, node.vectorDirectionWorld,
+                    position, velocity, centralPosition, body.Thrust, burnChunkDt,
                     ref velocityDirectionCache,
                     ref angularMomentumCache,
                     out Vector3 thrustForce,
@@ -197,8 +222,9 @@ internal sealed class ManeuverBurnPredictor
             remainingBurn -= burnChunkDt;
         }
 
+        double3 forward = axis.Direction(BurnAxis.Target(node, position - centralPosition, velocity));
         return new Prediction(position, velocity, startPosition, startVelocity,
-            massBuffer[0], fuelMassBuffer[0], propulsiveDeltaVWorld);
+            massBuffer[0], fuelMassBuffer[0], propulsiveDeltaVWorld, forward, error);
     }
 
     internal readonly struct Prediction
@@ -211,9 +237,11 @@ internal sealed class ManeuverBurnPredictor
         internal readonly double MassKg;
         internal readonly double FuelKg;
         internal readonly double PropulsiveDeltaVWorld;
+        internal readonly double3 Forward;
+        internal readonly double IgnitionErrorDegrees;
 
         internal Prediction(double3 position, double3 velocity, double3 startPosition, double3 startVelocity,
-            double massKg, double fuelKg, double propulsiveDeltaVWorld)
+            double massKg, double fuelKg, double propulsiveDeltaVWorld, double3 forward, double error)
         {
             Position = position;
             Velocity = velocity;
@@ -222,6 +250,8 @@ internal sealed class ManeuverBurnPredictor
             MassKg = massKg;
             FuelKg = fuelKg;
             PropulsiveDeltaVWorld = propulsiveDeltaVWorld;
+            Forward = forward;
+            IgnitionErrorDegrees = error;
         }
     }
 }

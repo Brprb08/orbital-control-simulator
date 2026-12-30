@@ -17,16 +17,14 @@ internal sealed class SimulationSky
     private Quaternion anchorRotation;
     internal bool Sidereal { get; private set; }
     internal bool DynamicSun { get; private set; }
-    private double Elapsed => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds - anchorSeconds;
-    internal DateTime Utc
+    internal DateTime Utc => UtcAt(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+
+    internal DateTime UtcAt(double seconds)
     {
-        get
-        {
-            double ticks = Elapsed * TimeSpan.TicksPerSecond;
-            if (ticks >= DateTime.MaxValue.Ticks - anchor.Ticks) return DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
-            if (ticks <= -anchor.Ticks) return DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
-            return anchor.AddTicks((long)Math.Round(ticks));
-        }
+        double ticks = (seconds - anchorSeconds) * TimeSpan.TicksPerSecond;
+        if (ticks >= DateTime.MaxValue.Ticks - anchor.Ticks) return DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
+        if (ticks <= -anchor.Ticks) return DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
+        return anchor.AddTicks((long)Math.Round(ticks));
     }
 
     internal SimulationSky(SimContext context, Light sun, DateTime utc)
@@ -60,12 +58,18 @@ internal sealed class SimulationSky
     {
         var earth = ctx.BodyService.CentralBody;
         if (!earth) return;
-        var utc = Utc;
-        // Greenwich lies on local -X. Positive east goes from world +X toward +Z.
-        earth.transform.rotation = Sidereal
-            ? Quaternion.AngleAxis((float)(180 - Greenwich(utc)), Vector3.up)
-            : Quaternion.AngleAxis((float)(-Elapsed * BodyPhysicsStepper.EarthRotationRate % 360), Vector3.up) * anchorRotation;
-        if (Sun && DynamicSun) Sun.transform.rotation = Quaternion.LookRotation(-Direction(utc), Vector3.up);
+        earth.transform.rotation = RotationAt(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+        if (Sun && DynamicSun) Sun.transform.rotation = Quaternion.LookRotation(-Direction(Utc), Vector3.up);
+    }
+
+    // Observers sample inside a physics tick, before the visual globe is refreshed.
+    // Greenwich lies on local -X. Positive east goes from world +X toward +Z.
+    internal Quaternion RotationAt(double seconds)
+    {
+        double elapsed = seconds - anchorSeconds;
+        if (!Sidereal)
+            return Quaternion.AngleAxis((float)(-elapsed * BodyPhysicsStepper.EarthRotationRate % 360), Vector3.up) * anchorRotation;
+        return Quaternion.AngleAxis((float)(180 - Greenwich(UtcAt(seconds))), Vector3.up);
     }
 
     private static double Wrap(double degrees) => degrees - 360 * Math.Floor(degrees / 360);

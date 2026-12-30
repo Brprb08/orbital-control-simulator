@@ -11,10 +11,11 @@ internal sealed class ConjunctionPanel
     private readonly ConjunctionMonitor monitor;
     private readonly TMP_FontAsset font;
     private readonly Action open, close;
+    private readonly Func<ManeuverNode, string> consequence;
     private readonly RectTransform bar, panel;
     private readonly TMP_Text warning, title, subtitle, original, revised, plan, status, radio, conflict;
     private readonly PassPlot before, after;
-    private readonly Button inspect, dismiss, send, swap, defer, response;
+    private readonly Button inspect, dismiss, send, swap, defer, response, contactMap;
     private readonly Button directionButton, amountButton, ignitionButton;
     private readonly int[] delays = { 15, 30, 60, 120, 300, 600, 1200 };
     private readonly double[] amounts = { .1, .25, .5, 1, 2, 4, 8, 16, 32, 64 };
@@ -32,17 +33,20 @@ internal sealed class ConjunctionPanel
     internal bool Visible => panel.gameObject.activeSelf;
 
     internal ConjunctionPanel(SimContext context, ConjunctionMonitor watch, Transform parent, Transform modal,
-        TMP_FontAsset font, Action open, Action close)
+        TMP_FontAsset font, Action open, Action close, Func<ManeuverNode, string> consequence = null)
     {
         ctx = context;
         monitor = watch;
         this.font = font;
         this.open = open;
         this.close = close;
+        this.consequence = consequence;
         bar = Box(parent, "Close approach", 0, ctx.IsMission ? -266 : -115, 710, 64, FlightTheme.Surface);
         bar.anchorMin = bar.anchorMax = new Vector2(.5f, 1);
         FlightTheme.Rule(bar, FlightTheme.Amber, height: 3);
-        warning = Label(bar, -99, 0, 480, 54, 19, FlightTheme.Ink);
+        // Leave 14 px before Inspect, including on four-digit miss distances.
+        warning = Label(bar, -118, 0, 442, 54, 19, FlightTheme.Ink);
+        warning.overflowMode = TextOverflowModes.Ellipsis;
         inspect = Button(bar, "Inspect", 179, 0, 124, Inspect);
         inspect.image.color = FlightTheme.Primary;
         dismiss = Button(bar, "Dismiss", 297, 0, 98, () => { monitor.Dismiss(); refresh = 0; });
@@ -70,7 +74,7 @@ internal sealed class ConjunctionPanel
         before = Card(-215, "COAST", out original);
         after = Card(215, "AFTER BURN", out revised);
         plan = Label(panel, -92, 0, 658, 35, 19, FlightTheme.Accent);
-        swap = Button(panel, "Swap craft", 342, -6, 160, () => { flipped = !flipped; Change(); });
+        swap = Button(panel, "Swap craft", 342, -6, 160, () => { flipped = !flipped; Change(fitEngine: true); });
         Button Selector(int x, string name, Action<int> change)
         {
             Label(panel, x, -44, 264, 27, 16, FlightTheme.Muted).text = name.ToUpperInvariant();
@@ -78,12 +82,18 @@ internal sealed class ConjunctionPanel
             Caption(Button(panel, "Next " + name, x + 109, -84, 46, () => change(1)), "+");
             return Button(panel, name, x, -84, 166, () => change(1));
         }
-        directionButton = Selector(-290, "Direction", n => { direction = (direction + n + 6) % 6; Change(); });
-        amountButton = Selector(0, "Delta-v", n => { amount = (amount + n + amounts.Length) % amounts.Length; Change(); });
+        directionButton = Selector(-290, "Direction", n => { direction = (direction + n + 6) % 6; Preview(); });
+        amountButton = Selector(0, "Delta-v", n => { amount = (amount + n + amounts.Length) % amounts.Length; Preview(); });
         ignitionButton = Selector(290, "Ignition", n => { delay = (delay + n + delays.Length) % delays.Length; Change(); });
         radio = Label(panel, 0, -140, 844, 36, 19, FlightTheme.Ink);
         conflict = Label(panel, -110, -188, 624, 44, 18, FlightTheme.Amber);
         defer = Button(panel, "Defer order", 316, -186, 212, () => { yielding = !yielding; Preview(); });
+        contactMap = Button(panel, "Show on map", 316, -186, 212, () =>
+        {
+            var body = Ship;
+            Back();
+            ctx.UIRoot.ShowContactMap(body);
+        });
         status = Label(panel, -23, -265, 462, 52, 18, FlightTheme.Muted);
         Button(panel, "Back", -349, -265, 146, Back);
         send = Button(panel, "Send burn", 320, -265, 204, Submit);
@@ -130,6 +140,14 @@ internal sealed class ConjunctionPanel
     private static string Clock(double t) => UIHelpers.FormatCountdown(Math.Max(0, t));
     internal static string Range(double m) => m >= 10000 ? $"{m/1000:N1} km" : $"{m:N0} m";
 
+    internal static string Margin(double meters, double limit, bool clear)
+    {
+        double d = Math.Abs(meters - limit);
+        if (d == 0) return clear ? "Meets minimum" : "At warning limit";
+        string distance = d < .01 ? "Under 1 cm" : d < 1 ? $"{d:0.##} m" : Range(d);
+        return clear ? $"{distance} to spare" : $"{distance} short";
+    }
+
     internal void Hide() => bar.gameObject.SetActive(false);
 
     internal void Tick(int requiredMeters, double remainingDeltaV)
@@ -152,14 +170,14 @@ internal sealed class ConjunctionPanel
         inspect.interactable = !ctx.TimeController.IsPlanningHeld && !editing;
         if (small) return;
         string result = alert.Impact ? "Predicted collision" : "Close approach";
-        if (monitor.AutoPaused) result += "   •   Paused";
+        if (monitor.AutoPaused) result += "  •  Paused";
         if (editing)
         {
             var other = node.targetBody == alert.A ? alert.B : alert.A;
             var next = Estimate(node, other);
             result = next.HasValue ? "Draft  " + Range(next.Value.Meters) : "Draft unavailable";
         }
-        warning.text = $"<color=#FFC166>{result}</color>     /     {Range(alert.Pass.Meters)} in {Clock(alert.When - Now)}\n{alert.A.name}    /    {alert.B.name}";
+        warning.text = $"<color=#FFC166>{result}</color>  /  {Range(alert.Pass.Meters)} in {Clock(alert.When - Now)}\n{alert.A.name}    /    {alert.B.name}";
     }
 
     private void Inspect()
@@ -173,36 +191,46 @@ internal sealed class ConjunctionPanel
         delay = 2;
         amount = 3;
         Response();
-        Change();
+        Change(fitEngine: true);
     }
 
     private void Response() => Caption(response, monitor.PauseOnWarning ? "On alert    /    Pause" : "On alert    /    1×");
 
-    private void Change()
+    private void Change(bool fitEngine = false)
     {
         yielding = false;
-        Preview();
+        Preview(fitEngine);
     }
 
     private Pass? Estimate(ManeuverNode node, NBody other) =>
         node != null && node.predictedBurnEndTime < alert.When
-            ? ConjunctionSweep.After(node, other, ctx.BodyService.CentralBody, Now, alert.Until - Now) : null;
+            ? ConjunctionSweep.After(node, other, ctx.BodyService.CentralBody, Now, alert.ReviewSeconds(Now)) : null;
 
-    private void Preview()
+    private void Preview(bool fitEngine = false)
     {
         command = new FleetCommand { Epoch = Now, Delay = delays[delay], Direction = (BurnType)direction, Amount = amounts[amount] };
         review = command.Preview(ctx, Ship);
+        // On an engine change, pick the nearest preset that fits its minimum pulse and fuel.
+        // Leave manual adjustments alone, including out-of-range previews.
+        if (fitEngine && review.MaxDeltaV > 0)
+        {
+            int index = amount;
+            while (index + 1 < amounts.Length && amounts[index] < review.MinDeltaV) index++;
+            while (index > 0 && amounts[index] > review.MaxDeltaV) index--;
+            if (index != amount && amounts[index] >= review.MinDeltaV && amounts[index] <= review.MaxDeltaV)
+            {
+                amount = index;
+                command.Amount = amounts[index];
+                review = command.Preview(ctx, Ship);
+            }
+        }
         var next = Estimate(review.Node, Other);
         title.text = $"<color=#67D5F0>{Ship.name}</color>    /    <color=#FFC166>{Other.name}</color>";
-        subtitle.text = $"Closest in {Clock(alert.When - Now)}     /     {alert.Pass.Speed:N1} m/s relative     /     Forecast ends in {Clock(alert.Until - Now)}";
+        subtitle.text = $"Closest in {Clock(alert.When - Now)}     /     {alert.Pass.Speed:N1} m/s relative     /     Forecast ends in {Clock(alert.ReviewSeconds(Now))}";
         original.text = Range(alert.Pass.Meters);
-        revised.text = next.HasValue ? Range(next.Value.Meters) : "Unavailable";
-        bool clear = next.HasValue && (target > 0 ? next.Value.Meters >= target :
-            next.Value.Meters > ConjunctionSweep.WarningMeters);
-        revised.color = clear ? FlightTheme.Accent : FlightTheme.Coral;
-        before.Show(alert.Pass, flipped);
-        after.Show(next, false);
-        string requirement = target > 0 ? $"Minimum {target:N0} m    /    {remaining:0.##} m/s left" : $"Warning within {ConjunctionSweep.WarningMeters:N0} m";
+        double contact = ((double)Ship.radius + Other.radius) * SimulationUnits.MetersPerUnit;
+        double limit = Math.Max(contact, target > 0 ? target : ConjunctionSweep.WarningMeters);
+        string requirement = target > 0 ? $"Minimum {target:N0} m    /    {remaining:0.##} m/s left" : $"Warning at {Range(limit)}";
         plan.text = $"Burn on {Ship.name}    /    {requirement}";
         swap.gameObject.SetActive(Other.HasUsableThrust);
         Caption(directionButton, command.Direction.ToDisplayName());
@@ -210,15 +238,21 @@ internal sealed class ConjunctionPanel
         Caption(ignitionButton, $"+{command.Delay} s");
         bool ready = next.HasValue && review.Error == null;
         radio.text = next.HasValue
-            ? $"New closest pass in {Clock(next.Value.Seconds)}     /     {next.Value.Speed:N1} m/s relative     /     {review.Fuel:F2} kg propellant"
+            ? $"{(next.Value.ClosingAtEnd ? "Closing at" : "New closest pass in")} {Clock(next.Value.Seconds)}     /     {next.Value.Speed:N1} m/s relative     /     {review.Fuel:F2} kg propellant"
             : "";
-        conflict.text = "Markers show both positions at closest approach. Each view is scaled to fit.";
+        conflict.text = ready && !ctx.GroundControl && command.Amount <= remaining + .0001
+            ? consequence?.Invoke(review.Node) ?? "Same scale on both plots. Aim beyond the amber arc."
+            : "";
+        // Tuning the burn doesn't change upload priority. Never transfer permission
+        // to defer one order to a different order, recipient or ignition window.
+        var previousOrder = otherOrder;
         otherOrder = null;
         if (ctx.GroundControl && review.Error == null)
         {
             var route = new GroundUplinks.Coordination(ctx.Uplinks, new[] { Ship }, command.Delay, Ship);
             while (route.Step()) { }
             otherOrder = ctx.Uplinks.CanDefer(route.Competing) ? route.Competing : null;
+            if (otherOrder != previousOrder) yielding = false;
             string window = route.ContactStart < 0 ? "No contact" : $"Contact +{route.ContactStart:0.#} s" +
                 (route.ContactEnd < 0 ? "" : $" to +{route.ContactEnd:0.#} s");
             if (otherOrder != null && yielding)
@@ -227,6 +261,13 @@ internal sealed class ConjunctionPanel
                 while (route.Step()) { }
             }
             bool received = route.Receipts.TryGetValue(Ship, out double eta);
+            if (received && eta > GroundUplinks.Seconds)
+            {
+                command.EstimatedReceipts = route.Receipts;
+                review = command.Preview(ctx, Ship);
+                next = Estimate(review.Node, Other);
+                ready = next.HasValue && review.Error == null;
+            }
             string receipt = received ? $"ACK +{eta:0.#} s" : "<color=#FF978D>No ACK</color>";
             radio.text = $"{window}     /     6 s upload     /     {receipt}     /     Ignition +{command.Delay} s";
             ready &= received;
@@ -237,6 +278,20 @@ internal sealed class ConjunctionPanel
             if (yielding && otherOrder != null && otherOrder.Data.deadline <= Now + command.Delay)
                 conflict.text += "   •   Will expire";
         }
+        revised.text = next.HasValue ? Range(next.Value.Meters) : "Unavailable";
+        bool impact = next.HasValue && next.Value.Meters <= contact;
+        bool clear = next.HasValue && !impact && (target > 0 ? next.Value.Meters >= target :
+            next.Value.Meters > ConjunctionSweep.WarningMeters);
+        bool closing = next is { ClosingAtEnd: true };
+        revised.color = !clear ? FlightTheme.Coral : closing ? FlightTheme.Amber : FlightTheme.Accent;
+        double span = Math.Max(limit, Math.Max(alert.Pass.Meters, next?.Meters ?? 0));
+        before.Show(alert.Pass, limit, span);
+        after.Show(next, limit, span);
+        if (otherOrder == null) yielding = false;
+        bool map = !ready && next.HasValue && review.Error == null && otherOrder == null &&
+            ctx.GroundControl && ctx.UIRoot.CanShowContactMap;
+        contactMap.gameObject.SetActive(map);
+        if (map) conflict.text = "Try a later burn or place a station under the flight path.";
         defer.gameObject.SetActive(otherOrder != null);
         Caption(defer, yielding ? "Keep original order" : "Defer order");
         bool overBudget = command.Amount > remaining + .0001;
@@ -244,8 +299,11 @@ internal sealed class ConjunctionPanel
         Caption(send, monitor.AutoPaused ? "Send & resume" : ctx.GroundControl ? "Queue upload" : "Schedule burn");
         status.text = review.Error ?? (!next.HasValue ? "Burn must finish before the pass."
             : overBudget ? "Over budget. Reduce delta-v or change direction."
-            : !ready ? "No delivery before ignition." : clear ? "Preview only. Confirm to send."
-            : target > 0 ? "The new pass is below your minimum." : "The new pass is still within warning range.");
+            : !ready ? "No delivery before ignition."
+            : review.Node.ignitionErrorDegrees >= .05 ? $"<color=#FFC166>{review.Node.ignitionErrorDegrees:0.#}° off at ignition. Try a later burn.</color>"
+            : impact ? "<color=#FF978D>Collision still predicted.</color>"
+            : closing ? "Still closing at forecast end. Recheck the pass."
+            : Margin(next.Value.Meters, limit, clear));
     }
 
     internal void Back()

@@ -23,7 +23,16 @@ internal sealed partial class GroundTrackMap
                 if (plane.Spacing.Eligible >= 2) available++;
                 observed += plane.Spacing.Observing;
             }
-            review = drifting + planes + observed > 0;
+            int open = group.Definition.TotalSatellites - group.Planes.Sum(p => p.Members.Count);
+            review = drifting + planes + observed + open > 0;
+            if (open > 0)
+            {
+                string vacancies = open == 1 ? "1 open slot" : $"{open} open slots";
+                if (planes > 0) return $"{vacancies}   /   {planes} to check";
+                if (drifting > 0) return $"{vacancies}   /   {drifting} drifting";
+                if (observed > 0) return $"{vacancies}   /   {observed} to watch";
+                return vacancies;
+            }
             if (planes > 0 && drifting > 0) return $"{drifting} drifting   /   {planes} {(planes == 1 ? "plane" : "planes")} to check";
             if (planes > 0) return planes == 1 ? "1 plane needs review" : $"{planes} planes need review";
             if (drifting > 0) return drifting == 1 ? "1 satellite drifting" : $"{drifting} satellites drifting";
@@ -50,7 +59,8 @@ internal sealed partial class GroundTrackMap
             spacingStatus.text = SpacingSummary(group, out bool show);
             spacingStatus.color = show ? Amber : Muted;
             spacingStatus.gameObject.SetActive(true);
-            reviewSpacing.gameObject.SetActive(show);
+            reviewSpacing.gameObject.SetActive(show || !Ctx.IsMission);
+            Caption(reviewSpacing).text = show ? "Review" : "Slots";
         }
 
         private void ReviewSpacing()
@@ -139,6 +149,13 @@ internal sealed partial class GroundTrackMap
             activitySummary.text = SpacingSummary(spacingGroup, out _);
             activityHint.text = "Spacing follows time around the orbit. Positive values mean ahead. Check means review the plane.";
             Caption(groupAction).text = "Preview corrections";
+            slotAction.interactable = true;
+            Caption(slotAction).text = focus?.Vacancy != null ? "Assign spare" : "Slot options";
+            if (focus?.Vacancy != null)
+            {
+                DrawVacancy();
+                return;
+            }
             if (focus?.Live == null) return;
             var reading = focus.Live.Member.Spacing;
             ShowSpacingState(reading);
@@ -146,7 +163,16 @@ internal sealed partial class GroundTrackMap
                 reading.State == Status.Ambiguous ? "No majority agrees on the spacing. Compare the whole plane in the preview." :
                 "This satellite is outside the current spacing calculation.";
             cellNumbers.text = $"Fuel    {focus.Live.FuelDetail}\nReserve    {focus.Live.Reserve}";
-            cellExtra.text = "Preview checks the entire constellation. Fleet selections stay unchanged.";
+            if (reading.State == Status.Observing)
+            {
+                double interval = FormationMonitor.IntervalSeconds;
+                double due = Math.Ceiling((reading.Since + FormationSpacing.HoldSeconds) / interval) * interval;
+                cellExtra.text = $"Drift check in {FleetClock(Math.Max(0, due - now))}\n" +
+                    "A sustained offset is required before a correction can be planned.";
+            }
+            else if (reading.State == Status.Drifting)
+                cellExtra.text = "Preview corrections to check the fuel and flight time needed to restore spacing.";
+            else cellExtra.text = "Preview checks the entire constellation. Fleet selections stay unchanged.";
         }
     }
 }

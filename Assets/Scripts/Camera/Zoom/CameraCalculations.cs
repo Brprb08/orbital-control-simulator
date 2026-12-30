@@ -6,6 +6,23 @@ using UnityEngine;
 /// </summary>
 public static class CameraCalculations
 {
+    // Each edge defines a different frustum plane when panels cover one side.
+    // "local" is the sphere's offset from the focus in camera axes.
+    internal static float RangeToFit(Camera camera, Vector3 local, float radius, Rect area)
+    {
+        float vertical = Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * .5f);
+        float horizontal = vertical * camera.aspect;
+        float ToPlane(float slope, float side)
+        {
+            slope = Mathf.Max(.01f, slope);
+            return (radius * Mathf.Sqrt(1 + slope * slope) + side) / slope;
+        }
+        float width = Mathf.Max(ToPlane(horizontal * (1 - 2 * area.xMin), -local.x),
+            ToPlane(horizontal * (2 * area.xMax - 1), local.x));
+        float height = Mathf.Max(ToPlane(vertical * (1 - 2 * area.yMin), -local.y),
+            ToPlane(vertical * (2 * area.yMax - 1), local.y));
+        return Mathf.Max(width, height) - local.z;
+    }
 
     /// <summary>
     /// Clamps an angle between a minimum and maximum value.

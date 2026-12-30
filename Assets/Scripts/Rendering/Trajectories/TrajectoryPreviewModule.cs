@@ -357,7 +357,7 @@ public sealed class TrajectoryPreviewModule
         bool hasApogee = orbit.apogeeRadius > 0f;
         bool nearCircular = hasApogee &&
             (orbit.eccentricity <= OrbitalCalculations.SmallEccentricity ||
-             Mathf.Abs(orbit.apogeeRadius - orbit.perigeeRadius) < TrajectoryRenderer.NearCircularUnitsThreshold);
+             Mathf.Abs(orbit.apogeeRadius - orbit.perigeeRadius) < CoastApsides.MinimumSpan);
 
         DrawApsides(
             center + orbit.apogeePosition,

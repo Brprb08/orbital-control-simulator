@@ -53,6 +53,9 @@ public class CameraController : MonoBehaviour, ICameraTracker
 
     /// <summary>True if the camera is in Earth view mode.</summary>
     public bool IsEarthView => _state.IsEarthView;
+    internal bool IsRendezvousView => _cameraMovement && _cameraMovement.IsRendezvousView;
+    internal CloseUpFrame CloseUp => _cameraMovement ? _cameraMovement.CloseUp : null;
+    internal bool ShowingImpact => _cameraMovement && _cameraMovement.ShowingImpact;
 
     /// <summary>True if the camera is tracking a placeholder Transform.</summary>
     public bool IsTrackingPlaceholder => _state.IsTrackingPlaceholder;

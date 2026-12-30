@@ -78,7 +78,7 @@ public partial class UIRoot : MonoBehaviour
     internal bool FleetOpen => groundTrack?.FleetOpen == true;
     internal bool HasContact(NBody body) => ctx.Uplinks.Contact(body).Site > 0;
     internal bool FlightPickerOpen => FleetOpen || groundTrack?.FlightPickerOpen == true;
-    internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
+    internal bool HideCurrentOrbit => HudHidden || groundTrack?.HideCurrentOrbit == true;
     internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
     public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
     internal bool FlightViewCovered => GroundTrackOpen || (FleetOpen && !ViewingFleetNodes) ||
@@ -165,6 +165,11 @@ public partial class UIRoot : MonoBehaviour
             groundTrack.ToggleFlightCommunications();
             EventSystem.current?.SetSelectedGameObject(null);
         });
+        hideHudButton = Instantiate(displayButton, displayButton.transform.parent, false);
+        hideHudButton.name = "Hide HUD";
+        var hideLabel = hideHudButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+        if (hideLabel) hideLabel.text = "Hide HUD   [H]";
+        buttons.Bind(hideHudButton, ToggleHud);
         buttons.Bind(displayButton, () =>
         {
             displayExpanded = !displayExpanded;
@@ -204,6 +209,12 @@ public partial class UIRoot : MonoBehaviour
 
     internal bool DismissTool()
     {
+        if (HudHidden)
+        {
+            SetHudHidden(false);
+            return true;
+        }
+        if (warpMenu?.Dismiss() == true) return true;
         // The fleet console handles its own stack of commands during Tick.
         if (FleetOpen) return true;
         if (groundTrack?.Back() == true) return true;
@@ -224,6 +235,16 @@ public partial class UIRoot : MonoBehaviour
             return true;
         }
         return false;
+    }
+
+    internal bool CanShowContactMap => !ctx.IsMission && !FleetOpen && !GroundTrackOpen &&
+        mapButton && mapButton.gameObject.activeInHierarchy;
+
+    internal void ShowContactMap(NBody body)
+    {
+        if (!CanShowContactMap || !ctx.BodyService.IsRegistered(body)) return;
+        ToggleMap();
+        if (GroundTrackOpen) groundTrack.FocusContact(body);
     }
 
     private void ToggleMap()
@@ -262,11 +283,35 @@ public partial class UIRoot : MonoBehaviour
         }
     }
 
+    private bool sampleAfterWarp;
+    internal void RequestFlightSample() => sampleAfterWarp = true;
+
+    private void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.H) && !Input.GetMouseButton(0) &&
+            !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl) &&
+            !Input.GetKey(KeyCode.LeftAlt) && !Input.GetKey(KeyCode.RightAlt))
+            ToggleHud();
+    }
+
     private void LateUpdate()
     {
+        // An entire trip can finish between two HUD samples. Read after
+        // physics and before the compact and detailed strips copy their sources.
+        if (sampleAfterWarp)
+        {
+            sampleAfterWarp = false;
+            ctx.Scenarios?.RefreshUtcLabel(immediate: true);
+            ctx.CameraInfoUIController?.Refresh(immediate: true);
+            ctx.TrajectoryRenderer?.RefreshFlightReadouts();
+            nextFleetStatus = 0;
+        }
+        if (HudHidden && (HudRequired || Input.GetKeyDown(KeyCode.M) || Input.GetKeyDown(KeyCode.F)))
+            SetHudHidden(false);
         bool covered = FlightViewCovered;
         // The 3D fleet editor manages its own temporary visibility and camera snapshot.
-        if (!ViewingFleetNodes) Reveal(flightHud, !covered);
+        if (!ViewingFleetNodes)
+            Reveal(flightHud, !covered && groundTrack?.Editing != true && ctx?.CameraMovement?.ShowingImpact != true);
         if (flightUI != null) flightUI.Rendezvous.MarkersCovered = covered;
         if (ctx?.Scenarios?.Open == true)
         {
@@ -281,11 +326,10 @@ public partial class UIRoot : MonoBehaviour
         trackingPicker?.Sync();
         targetPicker?.Sync();
         groundTrack?.CheckDropdown();
+        UpdateWorkspace();
         groundTrack?.TickTransfer(cameraTracker.IsEarthView && mapButton && mapButton.gameObject.activeInHierarchy &&
             ctx.CanCommandFleet && !ctx.TimeController.IsPlanningHeld && ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true &&
-            tutorialController?.IsOpen!=true && !flightUI.Rendezvous.IsModeActive,
-            flightUI.PanelState!=0);
-        UpdateWorkspace();
+            tutorialController?.IsOpen!=true && !flightUI.Rendezvous.IsModeActive);
         if (groundTrack != null && groundTrack.Editing)
         {
             groundTrack.TickEditor();
@@ -302,7 +346,7 @@ public partial class UIRoot : MonoBehaviour
             if (FleetOpen) return;
         }
         bool mapKey = Input.GetKeyDown(KeyCode.M);
-        bool coneKey = Input.GetKeyDown(KeyCode.C) && !GroundTrackOpen &&
+        bool coneKey = Input.GetKeyDown(KeyCode.C) && !HudHidden && !GroundTrackOpen &&
             commsButton && commsButton.isActiveAndEnabled && commsButton.interactable;
         if ((mapKey || coneKey) && groundTrack?.FlightPickerOpen != true && !Input.GetMouseButton(0) &&
             !ctx.TimeController.IsPlanningHeld && !UIHelpers.EditingField)
@@ -325,6 +369,7 @@ public partial class UIRoot : MonoBehaviour
     {
         // Disposing a scheduled rendezvous clears its nodes and requests a HUD refresh.
         initialized = false;
+        warpMenu?.Dispose();
         UnbindCameraEvents();
         buttons.Clear();
         if (refs && refs.placement.placementModeDropdown)
@@ -425,6 +470,7 @@ public partial class UIRoot : MonoBehaviour
         displayButton.gameObject.SetActive(available);
         var label = displayButton.GetComponentInChildren<TMPro.TMP_Text>(true);
         if (label) label.text = displayExpanded ? "Collapse overlays" : "Orbit overlays";
+        UIHelpers.SetActive(hideHudButton.gameObject, available && displayExpanded);
         UIHelpers.SetActive(refs.trajectory.toggleOptionsPanel, available && displayExpanded);
         UIHelpers.SetActive(refs.trajectory.vectorToggleButton?.gameObject, available && displayExpanded);
     }
@@ -451,8 +497,6 @@ public partial class UIRoot : MonoBehaviour
         if (commsButton) commsButton.gameObject.SetActive(inspect);
         if (editOrbitButton) editOrbitButton.gameObject.SetActive(inspect && ctx.CanEditOrbits && !view.BurnActive);
         if (GroundTrackOpen && (view.Free || !mapButton.gameObject.activeSelf)) groundTrack.Toggle();
-        tutorialController?.SetRightSide(flightUI.Rendezvous.IsModeActive ||
-            (view.Flight && flightUI.PanelState != 0));
         if (!ctx.CanPlace) UIHelpers.SetActive(refs.navigation.removeSatellite?.gameObject, false);
         if (!ctx.UsesWorkspace || ctx.IsMissionReview)
         {

@@ -77,6 +77,7 @@ internal sealed partial class GroundTrackMap
 
     private void ToggleAnalysis()
     {
+        CloseSurvey();
         if (Analyzing) { CloseAnalysis(); return; }
         if (!analysis) BuildAnalysis();
         panel.gameObject.SetActive(false);

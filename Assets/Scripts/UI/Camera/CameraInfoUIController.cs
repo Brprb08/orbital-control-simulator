@@ -40,7 +40,7 @@ public class CameraInfoUIController : MonoBehaviour
         Refresh();
     }
 
-    private void Refresh()
+    internal void Refresh(bool immediate = false)
     {
         NBody body = cameraTracker?.CurrentBody;
         if (body == null)
@@ -52,7 +52,7 @@ public class CameraInfoUIController : MonoBehaviour
         // Sample at 10 Hz in real time. Target and pause changes need an immediate reading.
         bool paused = Time.timeScale == 0f;
         double now = Time.unscaledTimeAsDouble;
-        if (body == displayedBody && paused == wasPaused && now < nextRefresh)
+        if (!immediate && body == displayedBody && paused == wasPaused && now < nextRefresh)
             return;
 
         displayedBody = body;

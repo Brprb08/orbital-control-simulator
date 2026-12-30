@@ -88,7 +88,7 @@ public sealed class GlobeComms : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (map == null || ctx.UIRoot.FlightViewCovered || map.HideCurrentOrbit) return;
+        if (map == null || ctx.UIRoot.FlightViewCovered || ctx.UIRoot.HideCurrentOrbit) return;
         var earth = ctx.BodyService.CentralBody;
         if (!view) view = Camera.main;
         if (!earth || !view) return;
@@ -104,6 +104,8 @@ public sealed class GlobeComms : MonoBehaviour
         }
 
         var origin = earth.RenderPosition;
+        // DrawMesh captures its matrix before the render pipeline moves the globe.
+        var globeOrigin = ctx.CameraMovement ? ctx.CameraMovement.CloseUp.Relative(earth.RenderPositionDouble) : origin;
         bool links = display == Display.Links && map.Stations.Count > 0;
         int count = 0;
         if (map.ConeEnabled || links)
@@ -114,7 +116,7 @@ public sealed class GlobeComms : MonoBehaviour
                 var mask = map.FootprintMask;
                 for (int i = 0; i < count; i++)
                     if (i == primary || map.ConstellationCones)
-                        DrawCone(endpoints[i], origin, earth.radius, i != primary, mask);
+                        DrawCone(endpoints[i], globeOrigin, earth.radius, i != primary, mask);
             }
         }
         if (display == Display.Off || map.Stations.Count == 0) return;
@@ -190,7 +192,7 @@ public sealed class GlobeComms : MonoBehaviour
         mesh.SetTriangles(indices, 0, split, 0, false);
         mesh.SetTriangles(indices, split, indices.Count - split, 1, false);
         mesh.RecalculateBounds();
-        var matrix = Matrix4x4.Translate(origin);
+        var matrix = Matrix4x4.Translate(globeOrigin);
         if (split > 0) Graphics.DrawMesh(mesh, matrix, linkMaterial, 0, view, 0, null, ShadowCastingMode.Off, false);
         if (indices.Count > split) Graphics.DrawMesh(mesh, matrix, stationMaterial, 0, view, 1, null, ShadowCastingMode.Off, false);
         vertices.Clear();

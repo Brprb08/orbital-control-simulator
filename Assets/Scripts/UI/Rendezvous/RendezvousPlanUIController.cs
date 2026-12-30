@@ -16,8 +16,6 @@ public sealed class RendezvousPlanUIController : IDisposable
     private readonly BodyRuntimeCoordinator runtime;
     private readonly ManeuverNodeManager nodes;
     private readonly TrajectoryRenderer renderer;
-    private readonly Action<RendezvousPlanner.Result, double> showProposal;
-    private readonly Action clearProposal;
     private NBody controlled, target, requestedBody, requestedTarget;
     private Task<RendezvousPlanner.Result> task;
     private System.Diagnostics.Stopwatch planningClock;
@@ -38,7 +36,11 @@ public sealed class RendezvousPlanUIController : IDisposable
     private bool visible;
     private string pendingOutcome;
     private bool pendingSuccess;
+    internal bool KeepTargetOnSuccess { get; private set; }
     public bool IsCalculating => task != null;
+    internal bool Reviewing => IsCalculating || proposal != null;
+    internal (RendezvousPlanner.Result plan, double epoch) DisplayedTransfer =>
+        proposal != null ? (proposal, epoch) : (activePlan, activeEpoch);
     private float nextReadoutTime;
     private (float thrust, double dryMass, double fuel, float isp, bool unlimited) engineConfig;
     private (float radius, float drag, double area) controlledConfig;
@@ -49,11 +51,9 @@ public sealed class RendezvousPlanUIController : IDisposable
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
 
     public RendezvousPlanUIController(UIReferences.Rendezvous refs, BodyService bodies, BodyRuntimeCoordinator runtime,
-        ManeuverNodeManager nodes, TrajectoryRenderer renderer,
-        Action<RendezvousPlanner.Result, double> showProposal, Action clearProposal)
+        ManeuverNodeManager nodes, TrajectoryRenderer renderer)
     {
         this.refs = refs; this.bodies = bodies; this.runtime = runtime; this.nodes = nodes; this.renderer = renderer;
-        this.showProposal = showProposal; this.clearProposal = clearProposal;
     }
 
     private UnityEngine.UI.Button settings;
@@ -218,7 +218,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             CancelDraft("Plan review closed; build a new proposal when ready.");
         if ((proposal != null || task != null && jobGeneration == generation) &&
             (controlled == null || target == null || controlled.isThrusting || target.isThrusting ||
-             nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan || !ConfigurationMatches()))
+             target.NextCommand != null || nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan || !ConfigurationMatches()))
             CancelDraft("Flight or maneuver configuration changed; rebuild the plan.");
 
         if (task != null && task.IsCompleted)
@@ -254,7 +254,7 @@ public sealed class RendezvousPlanUIController : IDisposable
                 ? refs.rendezvousTimingPreferenceDropdown.value : 0;
             if (RerankAvailablePlans(preference))
                 message = "Previous departure expired; previewing another valid choice.";
-            else CancelDraft("Proposals expired or flight state changed; rebuild the plan.");
+            else CancelDraft("No time to point or flight changed. Rebuild the plan.");
         }
         if (Time.unscaledTime >= nextReadoutTime)
         { nextReadoutTime = Time.unscaledTime + 0.1f; Refresh(); }
@@ -275,7 +275,8 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (proposal == null || runtime == null || controlled != requestedBody || target != requestedTarget ||
             controlled == null || target == null || nodes == null || blockingNode || !ConfigurationMatches()) return false;
         double age = runtime.SimulationTimeSeconds - epoch;
-        if (age < 0 || age >= proposal.Burns[0].Start - 5 || !proposal.CoastReference.TrySample(age, out var expected)) return false;
+        if (age < 0 || !ManeuverNodeManager.DepartureOpen(controlled, proposal, age) ||
+            !proposal.CoastReference.TrySample(age, out var expected)) return false;
         return proposal.MatchesFlight(expected, controlled.state.position, controlled.state.velocity,
             target.state.position, target.state.velocity);
     }
@@ -301,7 +302,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         bool replacingScheduledPlan = nodes != null && nodes.HasRendezvousPlan;
         if (!visible || task != null || controlled == null || target == null || nodes == null ||
             nodes.HasNode && !replacingScheduledPlan ||
-            runtime == null || controlled.isThrusting || target.isThrusting) return;
+            runtime == null || controlled.isThrusting || target.isThrusting || target.NextCommand != null) return;
         if (AlreadyRendezvoused())
         { message = "Already within rendezvous distance and relative-speed limits."; Refresh(); return; }
         if (!TryArrivalGoal(out var goal))
@@ -418,7 +419,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (proposal == null || runtime == null) return false;
         double age = runtime.SimulationTimeSeconds - epoch;
         var available = Array.FindAll(proposal.Candidates ?? new[] { proposal },
-            candidate => age < candidate.Burns[0].Start - 5);
+            candidate => controlled && ManeuverNodeManager.DepartureOpen(controlled, candidate, age));
         if (available.Length == 0) return false;
         proposal = RendezvousPlanner.RankPlans(available,
             (RendezvousPlanner.TimingPreference)Math.Clamp(preference, 0, Fastest), activePlannerSettings);
@@ -479,9 +480,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     private void PreviewSelectedPlan()
     {
         proposalBurnReadouts = BuildBurnReadouts(proposal);
-        showProposal?.Invoke(proposal, epoch);
-        renderer?.ShowRendezvousPlan(proposal.Prediction, proposal.Burns[0].Start,
-            proposal.ArrivalSeconds);
+        renderer?.ShowRendezvousPlan(proposal, 0);
     }
 
     private void ReleasePlanningHold()
@@ -503,7 +502,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(false);
         }
         message = reason;
-        if (hadProposal) { if (nodes == null || !nodes.HasNode) renderer?.ClearPlannedManeuver(); clearProposal?.Invoke(); }
+        if (hadProposal && (nodes == null || !nodes.HasNode)) renderer?.ClearPlannedManeuver();
     }
 
     public void CancelAll()
@@ -536,6 +535,8 @@ public sealed class RendezvousPlanUIController : IDisposable
     {
         pendingOutcome = reason;
         pendingSuccess = outcome == ManeuverNodeManager.RendezvousOutcome.Succeeded;
+        KeepTargetOnSuccess = pendingSuccess && activePlan != null &&
+            activePlan.Goal.Mode != RendezvousPlanner.ArrivalMode.Intercept;
         message = reason;
     }
 
@@ -561,12 +562,13 @@ public sealed class RendezvousPlanUIController : IDisposable
     private RectTransform controls;
     internal RectTransform Surface => controls;
     private TMP_Text heading;
-    private const float Center = -676, Bottom = -499;
+    private const float Bottom = -432;
 
     private void StyleControls()
     {
         if (!refs.rendezvousPanel) return;
-        controls = FlightPanelStyle.Background(refs.rendezvousPanel.transform, "Rendezvous background");
+        Transform parent = refs.rendezvousPlanArea ? refs.rendezvousPlanArea : refs.rendezvousPanel.transform;
+        controls = FlightPanelStyle.Background(parent, "Rendezvous background");
         var selection = refs.rendezvousSelectionText;
         heading = FlightPanelStyle.Heading(controls, selection, "RENDEZVOUS");
         var font = selection ? selection.font : null;
@@ -584,7 +586,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         {
             if (!field) return;
             if (field is TMP_Dropdown dropdown) FlightPanelStyle.Dropdown(dropdown, font);
-            FlightPanelStyle.Place(field, Center + offset, 0, width, 40);
+            FlightPanelStyle.Place(field, offset, 0, width, 40);
             // Arrival and settings captions are siblings of the dropdown's value.
             foreach (Transform child in field.transform)
             {
@@ -605,12 +607,12 @@ public sealed class RendezvousPlanUIController : IDisposable
         Field(refs.rendezvousTimingPreferenceDropdown, 114, 212);
         Field(refs.rendezvousPlanChoiceDropdown);
 
-        FlightPanelStyle.StyleButton(refs.rendezvousViewTargetButton, Center - 114, 0, 212, font: font);
-        FlightPanelStyle.StyleButton(refs.rendezvousCancelTargetButton, Center + 114, 0, 212, font: font);
-        FlightPanelStyle.StyleButton(settings, Center, 0, 440, font: font);
-        FlightPanelStyle.StyleButton(refs.rendezvousBuildPlanButton, Center - 150, Bottom + 36, primary: true, font: font);
-        FlightPanelStyle.StyleButton(refs.rendezvousSchedulePlanButton, Center, Bottom + 36, primary: true, font: font);
-        FlightPanelStyle.StyleButton(refs.rendezvousCancelPlanButton, Center + 150, Bottom + 36, destructive: true, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousViewTargetButton, -114, 0, 212, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousCancelTargetButton, 114, 0, 212, font: font);
+        FlightPanelStyle.StyleButton(settings, 0, 0, 440, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousBuildPlanButton, -150, Bottom + 36, primary: true, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousSchedulePlanButton, 0, Bottom + 36, primary: true, font: font);
+        FlightPanelStyle.StyleButton(refs.rendezvousCancelPlanButton, 150, Bottom + 36, destructive: true, font: font);
         if (refs.rendezvousPlanText)
         {
             refs.rendezvousPlanText.color = FlightPanelStyle.Ink;
@@ -668,14 +670,14 @@ public sealed class RendezvousPlanUIController : IDisposable
         if (readout && !string.IsNullOrEmpty(readout.text))
         {
             // Cap the review at the top HUD and let TMP fit longer four-burn plans.
-            float height = Mathf.Min(321 - header, Mathf.Ceil(readout.GetPreferredValues(readout.text, 440, Mathf.Infinity).y) + 4);
-            FlightPanelStyle.Place(readout, Center, y + 36 + height / 2, 440, height);
+            float height = Mathf.Min(-Bottom - 44 - header, Mathf.Ceil(readout.GetPreferredValues(readout.text, 440, Mathf.Infinity).y) + 4);
+            FlightPanelStyle.Place(readout, 0, y + 36 + height / 2, 440, height);
             header += height + 16;
         }
-        FlightPanelStyle.Place(refs.rendezvousSelectionText, Center + 80, header, 280, 32);
+        FlightPanelStyle.Place(refs.rendezvousSelectionText, 80, header, 280, 32);
         float top = header + 28;
         float middle = (top + Bottom) / 2;
-        FlightPanelStyle.Place(controls, Center, middle, 488, top - Bottom);
+        FlightPanelStyle.Place(controls, 0, middle, 488, top - Bottom);
         FlightPanelStyle.Place(heading, -144, header - middle, 152, 32);
     }
 
@@ -716,7 +718,10 @@ public sealed class RendezvousPlanUIController : IDisposable
             refs.rendezvousPlanChoiceDropdown.gameObject.SetActive(proposal != null && choices?.Length > 1);
         }
         bool canReplaceScheduledPlan = scheduled && runtime != null && !runtime.IsTrackedBurnInProgress;
-        if (refs.rendezvousBuildPlanButton != null) refs.rendezvousBuildPlanButton.interactable = visible && validGoal && task == null && nodes != null && (!nodes.HasNode || canReplaceScheduledPlan) && !controlled.isThrusting && !target.isThrusting && !alreadyRendezvoused;
+        if (refs.rendezvousBuildPlanButton != null)
+            refs.rendezvousBuildPlanButton.interactable = visible && validGoal && task == null &&
+                nodes != null && (!nodes.HasNode || canReplaceScheduledPlan) && !controlled.isThrusting &&
+                !target.isThrusting && target.NextCommand == null && !alreadyRendezvoused;
         if (refs.rendezvousSchedulePlanButton != null) refs.rendezvousSchedulePlanButton.interactable = visible && proposal != null && task == null &&
             (!scheduled || runtime != null && !runtime.IsTrackedBurnInProgress) && !alreadyRendezvoused;
         if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || task != null || scheduled;
@@ -752,8 +757,10 @@ public sealed class RendezvousPlanUIController : IDisposable
         {
             refs.rendezvousPlanText.text = !validGoal && controlled != null && target != null
                 ? $"Enter a distance from target center between {Math.Ceiling((Math.Max(0d, controlled.radius) + Math.Max(0d, target.radius)) * SimulationUnits.MetersPerUnit + 1):N0} and 100,000 m."
+                : target && target.NextCommand != null
+                ? "Target burn queued. The plot includes it. Build a transfer after cutoff."
                 : alreadyRendezvoused && !scheduled
-                ? "Already within rendezvous distance and relative-speed limits. No new plan is needed."
+                ? completedMessage ?? "Already within rendezvous distance and relative-speed limits. No new plan is needed."
                 : nodes != null && nodes.HasNode && !scheduled
                     ? "Clear the existing maneuver node before building a rendezvous plan." : message;
             return;
@@ -773,7 +780,10 @@ public sealed class RendezvousPlanUIController : IDisposable
         // Give mixed-axis directions the whole row, even on a four-burn plan.
         text.Append(Gap).Append(Accent).Append("BURN ").Append(number).Append(EndAccent)
             .Append("<pos=24%>").AppendLine(direction ?? "");
-        text.Append("In ").Append(UIHelpers.FormatCountdown(delay)).Append("<pos=37%>Δv ");
+        if (delay <= 0 && delay + duration > 0)
+            text.Append("<color=#FFB16B>Firing </color>").Append((duration + delay).ToString("0.0", Numbers)).Append(" s");
+        else text.Append("In ").Append(UIHelpers.FormatCountdown(UIHelpers.BurnCountdown(delay)));
+        text.Append("<pos=37%>Δv ");
         if (deltaV.HasValue) text.Append(deltaV.Value.ToString("0.0##", Numbers)).Append(" m/s");
         else text.Append("-");
         text.Append("<pos=74%>").Append(duration.ToString("0.0##", Numbers)).AppendLine(" s");
@@ -785,7 +795,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         var text = new StringBuilder(512);
         text.Append(Accent).Append("SCHEDULED").Append(EndAccent);
         if (activePlan != null)
-            text.Append("<pos=45%>Arrival in ").Append(UIHelpers.FormatCountdown(activeEpoch + activePlan.ArrivalSeconds - now));
+            text.Append("<pos=45%>Arrival in ").Append(UIHelpers.FormatCountdown(UIHelpers.BurnCountdown(activeEpoch + activePlan.ArrivalSeconds - now)));
         text.AppendLine();
         if (remaining == 0) return text.Append("Coasting to arrival").ToString();
 
@@ -816,7 +826,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             text.Append("<pos=42%>").AppendLine(goal.Mode == RendezvousPlanner.ArrivalMode.Safe ? "Safe · 24 h clearance" : goal.Mode.ToString());
 
         text.Append(Gap).Append(Caption).Append("ARRIVAL IN<pos=35%>SEPARATION<pos=67%>REL. SPEED").AppendLine(EndCaption)
-            .Append(UIHelpers.FormatCountdown(epoch + proposal.ArrivalSeconds - now))
+            .Append(UIHelpers.FormatCountdown(UIHelpers.BurnCountdown(epoch + proposal.ArrivalSeconds - now)))
             .Append("<pos=35%>").Append(proposal.SeparationMeters.ToString("N1", Numbers)).Append(" m")
             .Append("<pos=67%>").Append(proposal.RelativeSpeed.ToString("N2", Numbers)).AppendLine(" m/s");
         for (int i = 0; i < proposal.Burns.Length; i++)

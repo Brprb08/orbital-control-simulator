@@ -11,6 +11,18 @@ public class BodyService : MonoBehaviour, IBodyService
     private readonly List<NBody> predictionSources = new();
     private int sourceFrame = -1;
     internal int MembershipVersion { get; private set; }
+    // A paused clock alone cannot identify an unpowered path. Edits,
+    // propulsion and the first onboard ignition also change its validity.
+    internal int CoastRevision { get; private set; }
+    // Thrust and order changes are identifiable from a spacecraft's own
+    // command and impulse history. All other edits invalidate every path.
+    internal int CoastEnvironmentRevision { get; private set; }
+    internal void FlightPlanChanged() => CoastRevision++;
+    internal void InvalidateCoasts()
+    {
+        CoastEnvironmentRevision++;
+        CoastRevision++;
+    }
 
     // Prediction and the Kepler display must agree about additional attractors.
     internal static bool IsPredictionSource(NBody body) => body.isCentralBody || body.CompareTag("Planet");
@@ -74,13 +86,35 @@ public class BodyService : MonoBehaviour, IBodyService
     private void FixedUpdate()
     {
         // Unity may still dispatch queued ticks when warp drops just before a pause.
-        if (DrivePhysics && (ctx?.TimeController == null || ctx.TimeController.ActiveTimeScale > 0))
+        if (!DrivePhysics) return;
+        var clock = ctx?.TimeController;
+        if (clock == null) physicsStepper?.Step(Time.fixedDeltaTime);
+        else if (clock.Destination == null && clock.ActiveTimeScale > 0)
+            physicsStepper?.Step(clock.SimulationStepSeconds);
+    }
+
+    private void Update()
+    {
+        if (DrivePhysics && ctx?.TimeController?.Destination != null && Time.timeScale > 0)
+            AdvanceEventWarp();
+    }
+
+    // Run complete ticks until the render budget expires or a forecast is pending.
+    internal void AdvanceEventWarp()
+    {
+        double frameBudgetSeconds = SatelliteCount >= 128 ? .012 : .009;
+        var clock = ctx.TimeController;
+        double until = Time.realtimeSinceStartupAsDouble + frameBudgetSeconds;
+        do
         {
-            float stepDt = ctx?.TimeController != null
-                ? ctx.TimeController.SimulationStepSeconds
-                : Time.fixedDeltaTime;
-            physicsStepper?.Step(Mathf.Max(0f, stepDt));
-        }
+            if (clock.Destination == null || clock.ActiveTimeScale <= 0) return;
+            if (ctx.Approaches != null && !ctx.Approaches.ReadyForWarp()) return;
+            double step = clock.NextPhysicsStep();
+            var stop = clock.Destination;
+            if (stop == null) return;
+            if (step > 0) physicsStepper.StepUntil(step, stop.StopAfterRadio);
+            clock.CheckArrival(stop);
+        } while (Time.realtimeSinceStartupAsDouble < until);
     }
 
     private void OnDestroy() => physicsStepper?.Dispose();
@@ -102,6 +136,7 @@ public class BodyService : MonoBehaviour, IBodyService
         _bodies.Add(body);
         registered.Add(body);
         MembershipVersion++;
+        InvalidateCoasts();
         sourceFrame = -1;
         if (satellite) SatelliteCount++;
         if (body.isCentralBody) { _central = body; }
@@ -141,6 +176,7 @@ public class BodyService : MonoBehaviour, IBodyService
         else body.ClearOnboard();
         registered.Remove(body);
         MembershipVersion++;
+        InvalidateCoasts();
         sourceFrame = -1;
         if (CountsTowardLimit(body)) SatelliteCount--;
 

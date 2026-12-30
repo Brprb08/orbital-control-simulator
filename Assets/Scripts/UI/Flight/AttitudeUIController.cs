@@ -19,7 +19,6 @@ public class AttitudeUIController : MonoBehaviour
 
     // ui state
     [SerializeField] private TMP_Text slewLabel;
-    private AttitudeController.PointingMode lastAutoMode = AttitudeController.PointingMode.Velocity;
 
     AttitudeController CurrentAtt =>
         cameraTracker?.CurrentBody
@@ -121,9 +120,6 @@ public class AttitudeUIController : MonoBehaviour
         var att = CurrentAtt;
         if (!att) return;
 
-        if (m != AttitudeController.PointingMode.HoldCurrent)
-            lastAutoMode = m;
-
         att.SetMode(m);
 
         // mirror state immediately so Update() doesn’t stop it
@@ -142,21 +138,10 @@ public class AttitudeUIController : MonoBehaviour
         var att = CurrentAtt;
         if (!att) return;
 
-        bool goingToHold = att.mode != AttitudeController.PointingMode.HoldCurrent;
-
-        if (goingToHold)
-        {
-            // entering hold remember current auto mode, then freeze
-            if (att.mode != AttitudeController.PointingMode.HoldCurrent)
-                lastAutoMode = att.mode;
-
-            att.FreezeCurrentAttitude();
-        }
+        if (att.mode == AttitudeController.PointingMode.HoldCurrent)
+            att.ResumeTracking();
         else
-        {
-            // leaving hold restore last auto mode
-            att.SetMode(lastAutoMode);
-        }
+            att.FreezeCurrentAttitude();
 
         _lastModeMirror = att.mode; // keep mirror in sync
         _haveMirror = true;
@@ -176,6 +161,7 @@ public class AttitudeUIController : MonoBehaviour
     {
         bool lockedByNodeBurn = IsLockedByNodeBurn();
         SetHoldUI(active == AttitudeController.PointingMode.HoldCurrent);
+        if (lockedByNodeBurn && currentAttitudeLockText) currentAttitudeLockText.text = "Auto pointing";
         foreach (var kv in modeToButton)
         {
             var button = kv.Value;
@@ -201,11 +187,6 @@ public class AttitudeUIController : MonoBehaviour
     {
         var att = CurrentAtt;
         if (!att) return;
-
-        bool lockedNow = att.mode == AttitudeController.PointingMode.HoldCurrent;
-
-        if (!lockedNow)
-            lastAutoMode = att.mode;
 
         _lastModeMirror = att.mode;
         _haveMirror = true;
@@ -235,6 +216,7 @@ public class AttitudeUIController : MonoBehaviour
         if (att)
         {
             att.snapAttitude = snap;
+            maneuverNodes?.PointingChanged();
             scenarioContext?.Scenarios?.Modified();
         }
     }
@@ -248,6 +230,7 @@ public class AttitudeUIController : MonoBehaviour
         if (att)
         {
             att.maxSlewRateDegPerSec = degs;
+            maneuverNodes?.PointingChanged();
             ShowSlewRate(degs);
             scenarioContext?.Scenarios?.Modified();
         }
@@ -269,7 +252,9 @@ public class AttitudeUIController : MonoBehaviour
 
     private bool IsLockedByNodeBurn()
     {
-        return maneuverNodes?.TrackedBurnInProgress == true;
+        var body = cameraTracker?.CurrentBody;
+        return maneuverNodes?.TrackedBurnInProgress == true || (body && scenarioContext?.BodyRuntimeCoordinator &&
+            ScheduledBurn.ControlsAttitude(body.NextCommand, scenarioContext.BodyRuntimeCoordinator.SimulationTimeSeconds));
     }
 
     private void RefreshAuxiliaryControls()

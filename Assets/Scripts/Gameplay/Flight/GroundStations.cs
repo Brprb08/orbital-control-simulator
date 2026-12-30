@@ -101,13 +101,14 @@ internal sealed class GroundStations
                 .Where(t => t > 0).OrderBy(t => t).ToArray();
         }
 
-        internal double Begin(double now, double duration)
+        internal double Begin(double now, double duration, bool continuous = false)
         {
             Available = 0;
             for (int i = 0; i < Count; i++)
             {
                 ref readonly var rule = ref sites[i].Rule;
-                free[i] = rule.Online(now) ? rule.Capacity : 0;
+                bool available = continuous ? rule.Available(now, duration) : rule.Online(now);
+                free[i] = available ? rule.Capacity : 0;
                 Available += free[i];
             }
             foreach (double change in transitions)
@@ -127,6 +128,16 @@ internal sealed class GroundStations
             if (i < 0) return false;
             ref readonly var s = ref sites[i];
             return s.Rule.Mask.Linked(p, s.Normal, s.Surface);
+        }
+
+        // A command is already using this channel. The survey can only use
+        // the remaining capacity, regardless of who originally held the link.
+        internal void Reserve(int id)
+        {
+            int index = Array.IndexOf(ids, id);
+            if (index < 0 || free[index] == 0) return;
+            free[index]--;
+            Available--;
         }
 
         internal int Claim(double3 p, int required = 0)

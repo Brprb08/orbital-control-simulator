@@ -8,14 +8,14 @@ internal sealed partial class GroundTrackMap
 {
     private TransferPanel transferPanel;
 
-    internal void TickTransfer(bool visible,bool flightTools=false)
+    internal void TickTransfer(bool visible)
     {
         if (transferPanel==null)
         {
             if (ctx.Uplinks.Journal.Records.Count==0) return;
             transferPanel=new TransferPanel(this);
         }
-        transferPanel.Tick(visible && !IsOpen && !FleetOpen && !Editing && !FlightCommunications && !FlightPickerOpen,flightTools);
+        transferPanel.Tick(visible && !IsOpen && !FleetOpen && !Editing && !FlightCommunications && !FlightPickerOpen);
     }
 
     private sealed class TransferPanel
@@ -27,7 +27,7 @@ internal sealed partial class GroundTrackMap
         private TMP_Text title, toggle, percent, remaining, issues, outcome;
         private readonly TMP_Text[] counts=new TMP_Text[4];
         private float nextRefresh, hideAfter;
-        private bool folded, besideTools;
+        private bool folded;
         private static readonly Color32 Cyan=FlightTheme.Accent, Green=new(107,241,195,255), Amber=FlightTheme.Amber;
         private const float Width=330;
 
@@ -100,12 +100,15 @@ internal sealed partial class GroundTrackMap
             map.operations.OpenTransfer(current,progress.FirstIssue);
         }
 
-        internal void Tick(bool visible,bool flightTools)
+        internal void Tick(bool visible)
         {
-            besideTools=flightTools;
             float now=Time.unscaledTime;
             if (card && !visible) card.gameObject.SetActive(false);
-            if (now<nextRefresh) return;
+            if (now<nextRefresh)
+            {
+                if (card && card.gameObject.activeSelf) Place();
+                return;
+            }
             nextRefresh=now+.25f;
             var history=map.ctx.Uplinks.Journal.Records;
             // Ignore unrelated commands. Prefer a transfer involving the tracked
@@ -140,12 +143,20 @@ internal sealed partial class GroundTrackMap
             card.gameObject.SetActive(true);
         }
 
+        private void Place()
+        {
+            const float margin=40, header=86, notificationBottom=195, gap=14;
+            var corner=map.ctx.UIRoot ? map.ctx.UIRoot.FlightStackCorner() : new Vector2(0,float.PositiveInfinity);
+            // Keep the warning strip and transient notifications clear even
+            // if a tall stack forces the card out of the left column.
+            var position=header+card.sizeDelta.y+gap<=corner.y
+                ? new Vector2(margin,-header)
+                : new Vector2(corner.x+gap,-notificationBottom-gap);
+            if (card.anchoredPosition!=position) card.anchoredPosition=position;
+        }
+
         private void Draw()
         {
-            var parent=(RectTransform)card.parent;
-            float scale=Mathf.Min(1,Mathf.Min(parent.rect.width/1550,parent.rect.height/990));
-            card.localScale=Vector3.one*scale;
-            card.anchoredPosition=new Vector2(besideTools ? 418 : 30,-90)*scale;
             string group=current.results.FirstOrDefault(r=>r.state!=FleetState.Blocked)?.group;
             title.text=current.maintainSpacing ? folded ? $"Spacing    {progress.InPosition} / {progress.Total}" : "Station keeping" :
                 folded ? $"Transfer    {progress.InPosition} / {progress.Total}" :
@@ -156,6 +167,7 @@ internal sealed partial class GroundTrackMap
             content.gameObject.SetActive(!folded);
             bool exceptions=progress.Attention>0;
             card.sizeDelta=new Vector2(Width,folded ? 65 : exceptions ? 322 : 295);
+            Place();
             if (folded) return;
             outcome.text=current.maintainSpacing ? "Completed" : "In position";
             percent.text=$"{progress.Total} spacecraft    /    {100*progress.InPosition/progress.Total}% "+

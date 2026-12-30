@@ -2,6 +2,37 @@ using UnityEngine;
 
 public static class ManeuverNodeTiming
 {
+    // Center the finite burn on the high or low point of the *coast*. The burn
+    // itself changes that orbit. Later drafts use the preceding cutoff, including
+    // its mass, just as the maneuver predictor does.
+    internal static string FindApsis(ManeuverNode node, NBody earth, double now, FleetTiming apsis,
+        out double center)
+    {
+        center = 0;
+        if (!earth || node == null || !node.targetBody || node.isFinalized ||
+            node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2 ||
+            apsis is not (FleetTiming.Perigee or FleetTiming.Apogee))
+            return "Open a burn draft first.";
+
+        var body = node.targetBody;
+        bool later = node.hasPredictionSeed;
+        double epoch = later ? node.predictionSeedTime : now;
+        double first = System.Math.Max(now + BodyRuntimeCoordinator.BaseSimulationStep, later ? epoch + 1 : epoch);
+        double last = node.snapshotStartTime + (node.trajectorySnapshot.Count - 1) * (double)node.snapshotDeltaTime;
+        double half = ScheduledDuration(node.duration) / 2;
+        const string outside = "No crossing left in this draft. Move the marker or open a new draft.";
+        if (first > last) return outside;
+
+        return FleetEvents.Find(body, earth, later ? node.predictionSeedMassKg : body.TotalMassKilograms,
+            (later ? node.predictionSeedPosition : body.state.position) - earth.state.position,
+            (later ? node.predictionSeedVelocity : body.state.velocity) - earth.state.velocity,
+            epoch, first + half, System.Math.Min(last + half, epoch + 48 * 3600), apsis, 0,
+            out center, out _, out _);
+    }
+
+    internal static double ScheduledDuration(double seconds) =>
+        DurationSteps(seconds) * BodyRuntimeCoordinator.BaseSimulationStep;
+
     public static double DurationSteps(double seconds)
     {
         double steps = seconds / BodyRuntimeCoordinator.BaseSimulationStep;

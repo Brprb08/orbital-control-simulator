@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.EventSystems;
 
 /// <summary>
 /// Simple free-fly camera used when not tracking a target. Supports WASD + Space/Ctrl movement
@@ -14,6 +13,8 @@ public class FreeCamera : MonoBehaviour
     [Header("Free Camera State")]
     private bool isFreeMode = false;
     private bool rotating;
+    internal bool MovedHorizontally { get; private set; }
+    internal bool RotatedThisFrame { get; private set; }
 
     [Header("Camera Rotation")]
     private float yaw = 0f;
@@ -27,20 +28,22 @@ public class FreeCamera : MonoBehaviour
         this.ctx = ctx;
     }
 
+    private void OnDisable()
+    {
+        rotating = MovedHorizontally = RotatedThisFrame = false;
+    }
+
     void Update()
     {
-        if (!isFreeMode) return;
-        if (IsTypingInInputField()) return;
+        MovedHorizontally = RotatedThisFrame = false;
+        if (!isFreeMode || UIHelpers.EditingField || ctx?.UIRoot?.FlightViewCovered == true)
+        {
+            rotating = false;
+            return;
+        }
 
         HandleMovement();
         HandleRotation();
-    }
-
-    /// <summary>Returns true if a TMP input field is currently focused.</summary>
-    private bool IsTypingInInputField()
-    {
-        var selected = EventSystem.current?.currentSelectedGameObject;
-        return selected != null && selected.GetComponent<TMPro.TMP_InputField>() != null;
     }
 
     /// <summary>Processes WASD/Space/Ctrl movement in local space using unscaled time.</summary>
@@ -58,7 +61,9 @@ public class FreeCamera : MonoBehaviour
         if (move != Vector3.zero)
         {
             move.Normalize();
-            transform.Translate(move * movementSpeed * Time.unscaledDeltaTime, Space.Self);
+            Vector3 displacement = move * movementSpeed * Time.unscaledDeltaTime;
+            MovedHorizontally = displacement.x != 0 || displacement.z != 0;
+            transform.Translate(displacement, Space.Self);
         }
     }
 
@@ -71,10 +76,12 @@ public class FreeCamera : MonoBehaviour
         {
             // Mouse axes already report displacement. Preserve the old sensitivity at 60 FPS.
             float degreesPerUnit = rotationSensitivity / 60f;
+            float beforeYaw = yaw, beforePitch = pitch;
             yaw += Input.GetAxis("Mouse X") * degreesPerUnit;
             pitch -= Input.GetAxis("Mouse Y") * degreesPerUnit;
 
             pitch = Mathf.Clamp(pitch, -89f, 89f);
+            RotatedThisFrame = pitch != beforePitch || yaw != beforeYaw;
             transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
         }
     }
@@ -84,7 +91,7 @@ public class FreeCamera : MonoBehaviour
     /// </summary>
     public void TogglePlacementMode(bool enable)
     {
-        rotating = false;
+        rotating = MovedHorizontally = RotatedThisFrame = false;
         isFreeMode = enable;
 
         if (isFreeMode)

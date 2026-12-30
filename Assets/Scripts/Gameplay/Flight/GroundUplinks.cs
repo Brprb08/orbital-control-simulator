@@ -52,7 +52,13 @@ internal sealed class GroundUplinks
         internal NBody Body;
         internal Upload Data;
         internal string Failure;
+        internal GroundReport Result;
         internal Kind Action => (Kind)Data.kind;
+
+        // Observers sample the integrated states just before Finish records
+        // the acknowledgement. Channel reservations are half-open intervals.
+        internal bool ReservesChannel(double at, double elapsed) =>
+            Data.station != 0 && at < Data.deadline - 1e-7 && Data.progress + elapsed < Seconds - 1e-7;
         internal string Name => Action switch {
             Kind.Burn=>Data.maintainSpacing ? "Station keeping" : Data.burns.Length==2 ? "Transfer" : ((BurnType)Data.burns[0].type).ToDisplayName(),
             Kind.Point=>"Point "+((AttitudeController.PointingMode)Data.pointing).ToDisplayName(), Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
@@ -75,7 +81,7 @@ internal sealed class GroundUplinks
         var p=t.Data;
         Journal.Transfer(t,state,Now,reason);
         if (!t.Body) return;
-        reports[p.body]=new GroundReport {
+        reports[p.body]=t.Result=new GroundReport {
             body=p.body, command=t.Name, ended=Now, state=state, reason=reason,
             station=p.station!=0 ? p.station : p.lastStation
         };
@@ -461,7 +467,7 @@ internal sealed class GroundUplinks
                 (p.replacesArrival==0 && (manager.HasNode || manager.HasRendezvousPlan)) ||
                 b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
                 b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return false;
-            return manager.ReceiveGuidance(p,b,target);
+            return manager.ReceiveGuidance(p, b, target, out var reason) || Reject(reason);
         }
         var cmd=new FleetCommand {Action=t.Action,Epoch=Now,Timing=(FleetTiming)p.timing,Pointing=(AttitudeController.PointingMode)p.pointing,
             Amount=p.thrust,Isp=p.isp,Scale=p.scale};
@@ -605,8 +611,7 @@ internal sealed class GroundUplinks
             {
                 if (!radios.TryGetValue(body, out var radio))
                 {
-                    var path = new CoastPath((local * (body.state.position - earth.state.position).ToVector3()).ToDouble3(),
-                        (local * (body.state.velocity - earth.state.velocity).ToVector3()).ToDouble3(), body);
+                    var path = CoastPath.ForGroundForecast(body, earth, local);
                     radios.Add(body, radio = new Radio(body, path));
                 }
                 var packet = new Packet {
@@ -802,7 +807,7 @@ internal sealed class GroundUplinks
         for(int i=0;i<pending.Count;)
         {
             var t=pending[i];
-            if (!t.Body || ctx.BodyRuntimeCoordinator.IsImpactHeld(t.Body)) Fail(t,"failed / spacecraft lost");
+            if (!t.Body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(t.Body)) Fail(t,"failed / spacecraft lost");
             else if (now>=t.Data.deadline-1e-7) Fail(t,DeadlineMiss(t),FleetState.Expired);
             else if (!ExpireCancellation(t)) i++;
         }

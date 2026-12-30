@@ -120,6 +120,7 @@ internal sealed partial class GroundTrackMap
     {
         if (Editing || !body || body.isCentralBody || body.isReferenceOrbit || !ctx.CanEditOrbits ||
             ctx.TimeController.IsPlanningHeld) return;
+        CloseSurvey();
         ctx.TimeController.BeginPlanningHold();
         if (!shield) BuildEditor();
         panel.gameObject.SetActive(false);

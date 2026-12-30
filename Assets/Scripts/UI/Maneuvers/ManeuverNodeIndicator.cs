@@ -28,6 +28,7 @@ public class ManeuverNodeIndicator : MonoBehaviour
     [Header("Label Layout")]
     [Tooltip("Offset of the label relative to the indicator icon.")]
     [SerializeField] private Vector2 _labelOffset = new(0f, 38f);
+    [SerializeField] private RectTransform[] _labelObstacles;
 
     [Header("State Colors")]
     [SerializeField] private Color _previewColor = new(0.3f, 1f, 0.7f, 1f);
@@ -108,20 +109,13 @@ public class ManeuverNodeIndicator : MonoBehaviour
         {
             _iconRect.anchoredPosition = localPoint;
 
-            if (_labelRect != null)
-            {
-                float inset = _labelRect.rect.width * .5f + 8;
-                float x = Mathf.Clamp(localPoint.x + _labelOffset.x, canvasRect.rect.xMin + inset, canvasRect.rect.xMax - inset);
-                float y = viewportPos.y >= .5f ? -_labelOffset.y : _labelOffset.y;
-                _labelRect.anchoredPosition = new Vector2(x - localPoint.x, y);
-            }
-
             if (_label != null)
             {
                 // A scheduled burn already has a countdown in the open plan.
                 bool inPlan = node.isFinalized && _nodeManager.uiController && _nodeManager.uiController.TimelineVisible;
-                UIHelpers.SetActive(_label.gameObject, !inPlan);
-                if (!inPlan) RefreshLabel(node);
+                bool show = !inPlan && PositionLabel(canvasRect, localPoint);
+                UIHelpers.SetActive(_label.gameObject, show);
+                if (show) RefreshLabel(node);
             }
 
             ApplyNodeColor(node);
@@ -131,6 +125,39 @@ public class ManeuverNodeIndicator : MonoBehaviour
         {
             SetIndicatorVisible(false);
         }
+    }
+
+    private bool PositionLabel(RectTransform canvas, Vector2 marker)
+    {
+        // The HUD is axis aligned. Restrict the label to the free interval
+        // containing its marker, including after a window resize or Fit orbit.
+        float dy = marker.y >= 0 ? -_labelOffset.y : _labelOffset.y;
+        return TryPlaceLabel(canvas, marker, marker.y + dy) || TryPlaceLabel(canvas, marker, marker.y - dy);
+    }
+
+    private bool TryPlaceLabel(RectTransform canvas, Vector2 marker, float y)
+    {
+        float left = canvas.rect.xMin, right = canvas.rect.xMax;
+        var half = _labelRect.rect.size * .5f;
+        if (y - half.y < canvas.rect.yMin + 88 || y + half.y > canvas.rect.yMax - 76) return false;
+        if (_labelObstacles != null)
+        {
+            foreach (var obstacle in _labelObstacles)
+            {
+                if (!obstacle || !obstacle.gameObject.activeInHierarchy) continue;
+                var min = canvas.InverseTransformPoint(obstacle.TransformPoint(obstacle.rect.min));
+                var max = canvas.InverseTransformPoint(obstacle.TransformPoint(obstacle.rect.max));
+                if (y + half.y < min.y || y - half.y > max.y) continue;
+                if (marker.x >= max.x) left = Mathf.Max(left, max.x);
+                else if (marker.x <= min.x) right = Mathf.Min(right, min.x);
+                else return false;
+            }
+        }
+        float inset = half.x + 8;
+        if (right - left < 2 * inset) return false;
+        float x = Mathf.Clamp(marker.x + _labelOffset.x, left + inset, right - inset);
+        _labelRect.anchoredPosition = new Vector2(x, y) - marker;
+        return true;
     }
 
     private ManeuverNode GetCurrentNode()

@@ -155,6 +155,7 @@ public sealed class UIReferences : MonoBehaviour
         public Button rendezvousPanelButton;
         [Tooltip("Rendezvous controls, excluding the mode button and orbit markers.")]
         public GameObject rendezvousPanel;
+        public RectTransform rendezvousPlanArea;
         public TMP_Dropdown rendezvousTargetDropdown;
         public Button rendezvousCancelTargetButton;
         public TMP_Text rendezvousSelectionText;
@@ -172,6 +173,7 @@ public sealed class UIReferences : MonoBehaviour
         [Tooltip("Canvas input for waypoint distance from target center in meters. Visible only in Waypoint mode.")]
         public TMP_InputField rendezvousWaypointDistanceInput;
         public TMP_Text rendezvousEncounterText;
+        public RelativePlot relativePlot;
         public RectTransform rendezvousControlledEncounterMarker;
         public RectTransform rendezvousTargetEncounterMarker;
 

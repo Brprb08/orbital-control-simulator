@@ -7,11 +7,11 @@ using UnityEngine;
 internal static class ScenarioSnapshot
 {
     private const double Unit = SimulationUnits.MetersPerUnit;
-    private static double[] SI(double3 v) => new[] { v.x*Unit, v.y*Unit, v.z*Unit };
+    internal static double[] SI(double3 v) => new[] { v.x*Unit, v.y*Unit, v.z*Unit };
     private static double3 World(double[] a) => new double3(a[0],a[1],a[2])/Unit;
     internal static float[] Vec(Vector3 v) => new[] { v.x,v.y,v.z };
     internal static Vector3 Vec(float[] a) => new(a[0],a[1],a[2]);
-    private static float[] Rot(Quaternion q) => new[] { q.x,q.y,q.z,q.w };
+    internal static float[] Rot(Quaternion q) => new[] { q.x,q.y,q.z,q.w };
     private static Quaternion Rot(float[] a) => new Quaternion(a[0],a[1],a[2],a[3]).normalized;
 
     internal static ScenarioData.SpacingTimer CaptureSpacing(FormationSpacing.Reading reading)
@@ -70,6 +70,7 @@ internal static class ScenarioSnapshot
                 unlimited=b.UnlimitedPropellant, deltaVMps=b.DeliveredDeltaVMetersPerSecond,
                 density=b.atmosphericDensity0, dragAreaM2=b.ConfiguredArea, dragCoefficient=b.dragCoefficient,
                 rotation=Rot(b.transform.rotation), direction=Vec(att.inertialDirection), pointing=(int)att.mode,
+                resumePointing=(int)att.ResumeMode,
                 slew=att.maxSlewRateDegPerSec, roll=att.rollHold, snap=att.snapAttitude,
                 group=member?.constellationId, plane=member?.planeIndex ?? 0, slot=member?.slotIndex ?? 0,
                 departed=member && member.hasDepartedIdealSlot,
@@ -92,8 +93,9 @@ internal static class ScenarioSnapshot
             utcTicks=ctx.Sky?.Utc.Ticks ?? 0, sidereal=ctx.Sky?.Sidereal == true, dynamicSun=ctx.Sky?.DynamicSun == true,
             saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=plan, name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
             simulationSeconds=clock.SimulationTimeSeconds, step=clock.simulationStep, earthRotation=Rot(earth.transform.rotation),
-            paused=ctx.TimeController.Paused, warp=ctx.TimeController.RequestedScale,
+            paused=ctx.TimeController.Paused, warp=ctx.TimeController.SavedScale,
             cameraMode=(int)ctx.CameraTracker.Mode, selectedId=tracked && !tracked.isCentralBody ? tracked.ScenarioId : null,
+            formation = ctx.Approaches?.CaptureFormation(clock.SimulationTimeSeconds),
             distance=cam.distance, pivotRotation=Rot(cam.cameraPivotTransform.rotation),
             cameraRotation=Rot(cam.cameraTransform.rotation), cameraPosition=Vec(cam.cameraTransform.position),
             satellites=craft.ToArray(), constellations=layouts.ToArray(), communications=communications
@@ -143,7 +145,7 @@ internal static class ScenarioSnapshot
                 att.maxSlewRateDegPerSec=c.slew;
                 att.rollHold=c.roll;
                 att.snapAttitude=c.snap;
-                att.SetMode((AttitudeController.PointingMode)c.pointing);
+                att.RestoreMode((AttitudeController.PointingMode)c.pointing, (AttitudeController.PointingMode)c.resumePointing);
                 byId.Add(c.id,b);
                 if (string.IsNullOrEmpty(c.group)) continue;
                 var d = designs[c.group];
@@ -178,6 +180,10 @@ internal static class ScenarioSnapshot
         ctx.UIRoot.RefreshAllUi();
         if (data.plan != null) ctx.ManeuverNodeManager.RestorePlan(data.plan,byId);
         RestoreSpacing(data,ctx,byId);
-        ctx.UIRoot.RestoreWorkspace(data.workspace);
+        ctx.Approaches?.RestoreFormation(data.formation, byId);
+        NBody observed = null;
+        if (data.workspace?.rendezvousTarget != null && ctx.CameraTracker.CurrentBody?.ScenarioId == data.selectedId)
+            byId.TryGetValue(data.workspace.rendezvousTarget, out observed);
+        ctx.UIRoot.RestoreWorkspace(data.workspace, observed);
     }
 }

@@ -45,19 +45,10 @@ internal sealed class FormationTransfer
         yaw=math.radians(layout.RaanSpreadDeg*planes/layout.Planes);
         phase=layout.SlotTurns(b.slotIndex,b.planeIndex)-layout.SlotTurns(a.slotIndex,a.planeIndex);
         phase-=Math.Floor(phase);
-        period=Period(anchor.Position,anchor.Velocity,mu);
+        period=OrbitalCalculations.OsculatingPeriod(anchor.Position,anchor.Velocity,mu);
     }
 
-    internal static double Period(double3 p,double3 v,double mu)
-    {
-        double a=1/(2/math.length(p)-math.lengthsq(v)/mu);
-        return 2*Math.PI*Math.Sqrt(a*a*a/mu);
-    }
-
-    private double3 Rotate(double3 p) => Rotate(p,yaw);
-
-    private static double3 Rotate(double3 p,double angle) => new(
-        p.x*Math.Cos(angle)-p.z*Math.Sin(angle),p.y,p.x*Math.Sin(angle)+p.z*Math.Cos(angle));
+    private double3 Rotate(double3 p) => FormationSpacing.RotateNode(p, yaw);
 
     internal const double SlotMeters=100, SlotMps=.05;
     internal static bool WithinSlot(double meters,double metersPerSecond) =>
@@ -73,43 +64,9 @@ internal sealed class FormationTransfer
 
     // The integrator can supply a reference state at an exact cutoff inside
     // a warp tick, before either spacecraft's scene state has been updated.
-    internal bool TargetFrom(double3 r,double3 u,out double3 p,out double3 v)
-    {
-        p=v=default;
-        double orbitPeriod=Period(r,u,mu);
-        if (!double.IsFinite(orbitPeriod)) return false;
-        if (followJ2) return SpacedTarget(r,u,orbitPeriod,out p,out v);
-        return KeplerPropagator.TryPropagateUniversal(Rotate(r),Rotate(u),mu,phase*orbitPeriod,out p,out v);
-    }
-
-    // Different latitudes on a J2 orbit have different instantaneous energy.
-    // Match the monitor's mean phase on the perturbed orbit, undoing the
-    // extra nodal precession. A phase offset adds no elapsed drag exposure.
-    private bool SpacedTarget(double3 r,double3 u,double orbitPeriod,out double3 p,out double3 v)
-    {
-        p=v=default;
-        var normal=math.normalize(math.cross(r,u));
-        double shift=phase*orbitPeriod;
-        double angle=2*Math.PI*phase+FormationSpacing.MeanPhaseOffset(r,u,mu);
-        if (!double.IsFinite(angle)) return false;
-        var direction=math.normalize(r*Math.Cos(angle)+math.cross(normal,r)*Math.Sin(angle));
-        var path=new CoastPath(r,u,anchor.DryMass+anchor.Fuel,anchor.J2,0,0);
-        for(int i=0;i<4;i++)
-        {
-            if (!path.At(mu,shift,out var point,out var speed)) return false;
-            var h=math.cross(point,speed);
-            double turn=math.lengthsq(normal.xz)<1e-12 ? 0 :
-                Math.Atan2(normal.z,normal.x)-Math.Atan2(h.z,h.x);
-            p=Rotate(point,turn);
-            v=Rotate(speed,turn);
-            double error=Math.Atan2(math.dot(math.cross(direction,p),normal),math.dot(direction,p))
-                + FormationSpacing.MeanPhaseOffset(p,v,mu);
-            if (!double.IsFinite(error)) return false;
-            if (Math.Abs(error)<1e-9) return true;
-            shift-=error*orbitPeriod/(2*Math.PI);
-        }
-        return false;
-    }
+    internal bool TargetFrom(double3 r, double3 u, out double3 p, out double3 v) =>
+        FormationSpacing.TryPhaseOffset(Rotate(r), Rotate(u), mu, phase,
+            followJ2 ? anchor.J2 : 0, anchor.DryMass + anchor.Fuel, out p, out v);
 
     internal bool Clear(double3 p,double3 v)
     {
@@ -135,7 +92,7 @@ internal sealed class FormationTransfer
     {
         var initialP=Rotate(anchor.Position);
         var initialV=Rotate(anchor.Velocity);
-        double own=Period(p,v,mu), span=(period+own)*.5;
+        double own=OrbitalCalculations.OsculatingPeriod(p,v,mu), span=(period+own)*.5;
         if (!double.IsFinite(span) || span<=0) yield break;
         double acceleration=vehicle.Thrust/mass/SimulationUnits.MetersPerUnit;
         double budget=vehicle.Unlimited ? double.PositiveInfinity :

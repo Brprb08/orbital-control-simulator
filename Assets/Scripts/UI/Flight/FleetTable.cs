@@ -68,7 +68,7 @@ internal sealed partial class GroundTrackMap
         private readonly List<Entry> entries = new();
         private readonly List<Item> items = new();
         private readonly Dictionary<NBody,Entry> cache = new();
-        private int cacheVersion = -1;
+        private int cacheVersion = -1, layoutVersion = -1;
         private int pageIndex, tab, filter, sort;
         private bool flat, descending, reveal;
         private string selectedId;
@@ -172,8 +172,10 @@ internal sealed partial class GroundTrackMap
 
         private void BuildList()
         {
-            if (cacheVersion != Ctx.BodyService.MembershipVersion)
+            int layout = Ctx.ConstellationRegistry ? Ctx.ConstellationRegistry.LayoutVersion : 0;
+            if (cacheVersion != Ctx.BodyService.MembershipVersion || layoutVersion != layout)
             {
+                layoutVersion = layout;
                 cache.Clear();
                 cacheVersion = Ctx.BodyService.MembershipVersion;
             }
@@ -188,7 +190,11 @@ internal sealed partial class GroundTrackMap
             {
                 if (!b || !b.isActiveAndEnabled || b.isReferenceOrbit || !b.CompareTag("Satellite")) continue;
                 if (!cache.TryGetValue(b,out var e))
-                    cache.Add(b,e=new Entry(b));
+                {
+                    e = new Entry(b);
+                    if (e.Member && string.IsNullOrEmpty(e.Member.constellationId)) e.Member = null;
+                    cache.Add(b, e);
+                }
                 e.RefreshIdentity();
                 e.Upload=null;
                 all.Add(e);

@@ -13,8 +13,6 @@ using UnityEngine;
 public class TrajectoryRenderer : MonoBehaviour
 {
     private const float UiIntervalSeconds = 0.5f;
-    // 100 m of radial separation, above the near-circular direction fallback in LEO.
-    internal const float NearCircularUnitsThreshold = 0.1f / SimulationUnits.KilometersPerUnit;
 
     [Header("Prediction")]
     [Tooltip("Runtime diagnostic only. The prediction planner chooses the actual step count per request.")]
@@ -380,7 +378,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearPlannedManeuver()
     {
-        plannedManeuverLine?.Clear();
+        lines?.ClearPlan();
     }
 
     public void QuickPreviewOnceLong(
@@ -473,18 +471,48 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private readonly Vector3[] interceptPoints = new Vector3[513];
 
-    public void ShowRendezvousPlan(TrajectoryMatchedPredictor.EncounterTimeline timeline, double start, double end)
+    // Keep every burn and the exact arrival. On a multi-day phasing coast
+    // show the departure and arrival revolutions instead of stacking dozens
+    // of undersampled loops. This never trims the planner's timed samples.
+    internal static IEnumerable<(double start, double end)> TransferArcs(RendezvousPlanner.Result plan, int first)
     {
-        if (timeline == null || end <= start) { ClearPlannedManeuver(); return; }
-        var points = interceptPoints;
-        for (int i = 0; i < points.Length; i++)
+        for (int i = first; i < plan.Burns.Length; i++)
         {
-            if (!timeline.TrySample(start + (end - start) * i / (points.Length - 1), out var sample))
-            { ClearPlannedManeuver(); return; }
-            points[i] = sample.A.ToVector3();
+            var burn = plan.Burns[i];
+            double end = i + 1 < plan.Burns.Length ? plan.Burns[i + 1].Start : plan.ArrivalSeconds;
+            if (end <= burn.Start) continue;
+            if (plan.Prediction.TrySample(burn.End, out var cutoff))
+            {
+                double period = OrbitalCalculations.OsculatingPeriod(cutoff.A, cutoff.VA, plan.Mu);
+                if (period > 0 && end - burn.End > 2 * period)
+                {
+                    yield return (burn.Start, burn.End + period);
+                    yield return (end - period, end);
+                    continue;
+                }
+            }
+            yield return (burn.Start, end);
         }
-        plannedManeuverLine?.UpdateLine(points);
-        plannedManeuverLine?.SetVisibility(true);
+    }
+
+    public void ShowRendezvousPlan(RendezvousPlanner.Result plan, int first)
+    {
+        ClearPlannedManeuver();
+        if (lines == null || plan?.Prediction == null || !plan.Success) return;
+        int index = 0;
+        foreach (var (start, end) in TransferArcs(plan, first))
+        {
+            var points = interceptPoints;
+            for (int i = 0; i < points.Length; i++)
+            {
+                double at = i == points.Length - 1 ? end : start + (end - start) * i / (points.Length - 1);
+                if (!plan.Prediction.TrySample(at, out var sample)) { ClearPlannedManeuver(); return; }
+                points[i] = sample.A.ToVector3();
+            }
+            var arc = lines.TransferArc(index++);
+            arc.UpdateLine(points);
+            arc.SetVisibility(true);
+        }
     }
 
     private NBody rendezvousOrbitBody;
@@ -516,9 +544,10 @@ public class TrajectoryRenderer : MonoBehaviour
     private void UpdateRendezvousOrbit()
     {
         NBody central = bodyService != null ? bodyService.CentralBody : null;
-        bool visible = showRendezvousOrbit && rendezvousOrbitBody != null &&
+        bool visible = ctx?.UIRoot?.HudHidden != true && showRendezvousOrbit && rendezvousOrbitBody != null &&
             rendezvousOrbitBody.isActiveAndEnabled && central != null &&
-            cameraController != null && cameraController.Mode != CameraMode.Free;
+            cameraController != null && cameraController.Mode != CameraMode.Free &&
+            CameraVisibilityPolicy.IsOutsideCloseUp(mainCamera, rendezvousOrbitBody, lineDisableDistance);
         if (!visible)
         {
             rendezvousOrbitLine?.SetVisibility(false);
@@ -649,7 +678,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (lines == null || trackedBody == null)
             return;
 
-        if (ctx?.UIRoot?.HideCurrentOrbit == true || (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsImpactHeld(trackedBody)))
+        if (ctx?.UIRoot?.HideCurrentOrbit == true || (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsPendingRemoval(trackedBody)))
         {
             lines.ApplyEffectiveVisibility(false, false, false, false, false);
             return;
@@ -1077,7 +1106,13 @@ public class TrajectoryRenderer : MonoBehaviour
         bool paused = Time.timeScale == 0f;
         if (paused == uiWasPaused && Time.unscaledTime < uiNextTick)
             return;
-        uiWasPaused = paused;
+        RefreshFlightReadouts();
+    }
+
+    internal void RefreshFlightReadouts()
+    {
+        if (!trackedBody || bodyRuntimeCoordinator?.IsPendingRemoval(trackedBody) == true) return;
+        uiWasPaused = Time.timeScale == 0f;
 
         OrbitalParameters orbitalParameters = OrbitalCalculations.TryParams(trackedBody, bodyService);
 
@@ -1173,71 +1208,25 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         if (orbit.orbitalPeriod <= 0 || orbit.apogeeRadius < 0) return true;
         bool resolved = orbit.eccentricity > OrbitalCalculations.SmallEccentricity &&
-            orbit.apogeeRadius - orbit.perigeeRadius >= NearCircularUnitsThreshold;
-        if (!body || !earth || body.J2Scale == 0 || orbit.semiMajorAxis <= 0) return resolved;
+            orbit.apogeeRadius - orbit.perigeeRadius >= CoastApsides.MinimumSpan;
+        if (!body || !earth || !CoastApsides.NeedsScan(orbit.semiMajorAxis, orbit.eccentricity, body.J2Scale))
+            return resolved;
 
-        double scale = body.J2Scale / ((double)orbit.semiMajorAxis * orbit.semiMajorAxis);
-        if (orbit.eccentricity > 2.5 * scale) return resolved;
-
-        // J2 can produce multiple high and low points in a revolution. Bracket
-        // radial velocity zeros on the same coast used for altitude telemetry.
-        double3 r = body.state.position - earth.state.position;
-        double3 v = body.state.velocity - earth.state.velocity;
-        var path = new CoastPath(r, v, body);
+        var path = new CoastPath(body.state.position - earth.state.position, body.state.velocity - earth.state.velocity, body);
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
-        double min = math.length(r), max = min, radial = math.dot(r, v);
-        double lowTime = -1, highTime = -1;
-        double3 lowPoint = default, highPoint = default;
-        const int samples = 128;
-        double step = (double)orbit.orbitalPeriod / samples;
-        for (int i = 1; i <= samples; i++)
+        if (!CoastApsides.TryFind(path, mu, earth.radius, orbit.orbitalPeriod, out var turns)) return false;
+        if (!turns.Resolved)
         {
-            var start = path;
-            if (!path.At(mu, i * step, out var point, out var speed)) return false;
-            double radius = math.length(point);
-            if (Wgs84.Inside(point, earth.radius)) return false;
-            min = Math.Min(min, radius);
-            max = Math.Max(max, radius);
-            double next = math.dot(point, speed);
-            bool rising = next > 0;
-            if ((radial <= 0 && rising) || (radial >= 0 && next < 0))
-            {
-                double left = (i - 1) * step, right = i * step;
-                // Refine a copy so the forward sampling path stays untouched.
-                while (right - left > .005)
-                {
-                    double mid = (left + right) * .5;
-                    var probe = start;
-                    if (!probe.At(mu, mid, out var p, out var velocity)) return false;
-                    if ((math.dot(p, velocity) > 0) == rising) right = mid;
-                    else left = mid;
-                }
-                double time = (left + right) * .5;
-                if (!start.At(mu, time, out var turn)) return false;
-                if (rising && (lowTime < 0 || math.lengthsq(turn) < math.lengthsq(lowPoint)))
-                {
-                    lowPoint = turn;
-                    lowTime = time;
-                }
-                if (!rising && (highTime < 0 || math.lengthsq(turn) > math.lengthsq(highPoint)))
-                {
-                    highPoint = turn;
-                    highTime = time;
-                }
-            }
-            radial = next;
+            orbit.perigeeRadius = (float)turns.MinRadius;
+            orbit.apogeeRadius = (float)turns.MaxRadius;
+            return false;
         }
-        orbit.perigeeRadius = (float)min;
-        orbit.apogeeRadius = (float)max;
-        if (lowTime < 0 || highTime < 0 ||
-            math.length(highPoint) - math.length(lowPoint) < NearCircularUnitsThreshold) return false;
-
-        orbit.perigeeRadius = (float)math.length(lowPoint);
-        orbit.apogeeRadius = (float)math.length(highPoint);
-        orbit.perigeePosition = (earth.state.position + lowPoint).ToVector3();
-        orbit.apogeePosition = (earth.state.position + highPoint).ToVector3();
-        orbit.timeToPerigee = (float)lowTime;
-        orbit.timeToApogee = (float)highTime;
+        orbit.perigeeRadius = (float)math.length(turns.Low);
+        orbit.apogeeRadius = (float)math.length(turns.High);
+        orbit.perigeePosition = (earth.state.position + turns.Low).ToVector3();
+        orbit.apogeePosition = (earth.state.position + turns.High).ToVector3();
+        orbit.timeToPerigee = (float)turns.LowTime;
+        orbit.timeToApogee = (float)turns.HighTime;
         return true;
     }
 

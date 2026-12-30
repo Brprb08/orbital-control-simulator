@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using static PlotMesh;
 
 // A single batched graphic for either the station strip or the two pass curves.
 [RequireComponent(typeof(CanvasRenderer))]
@@ -28,17 +29,6 @@ public sealed class PassGraphic : MaskableGraphic, IPointerMoveHandler, IPointer
     public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
     public void OnPointerClick(PointerEventData e) => Point(e, true);
     public void OnDrag(PointerEventData e) => Point(e, true);
-
-    private static void Quad(VertexHelper mesh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color32 tint)
-    {
-        int n = mesh.currentVertCount;
-        mesh.AddVert(a, tint, Vector2.zero);
-        mesh.AddVert(b, tint, Vector2.zero);
-        mesh.AddVert(c, tint, Vector2.zero);
-        mesh.AddVert(d, tint, Vector2.zero);
-        mesh.AddTriangle(n, n + 1, n + 2);
-        mesh.AddTriangle(n, n + 2, n + 3);
-    }
 
     protected override void OnPopulateMesh(VertexHelper mesh)
     {
@@ -71,8 +61,7 @@ public sealed class PassGraphic : MaskableGraphic, IPointerMoveHandler, IPointer
                 var next = new Vector2(r.xMin + r.width * i / (Pass.Samples.Length - 1), y + (float)f * 70);
                 if (i > 0)
                 {
-                    Vector2 side = Vector2.Perpendicular(next - last).normalized * 1.6f;
-                    Quad(mesh, last - side, last + side, next + side, next - side, k == 0 ? Blue : Gold);
+                    Line(mesh, last, next, k == 0 ? Blue : Gold, 3.2f);
                 }
                 last = next;
             }

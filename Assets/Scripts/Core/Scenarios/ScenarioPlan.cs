@@ -120,14 +120,15 @@ public partial class ManeuverNodeManager
     }
 
     // Rebuild the prediction from the restored epoch. Never run the optimizer again.
-    internal bool ReceiveGuidance(ScenarioData.Upload packet,NBody body,NBody target)
+    internal bool ReceiveGuidance(ScenarioData.Upload packet, NBody body, NBody target, out string failure)
     {
+        failure = null;
         try
         {
             RestoreEncounter(packet.guided,body,target,packet);
             return true;
         }
-        catch (InvalidDataException) { return false; }
+        catch (InvalidDataException error) { failure = error.Message; return false; }
     }
 
     private void RestoreEncounter(ScenarioPlan p,NBody body,NBody target,ScenarioData.Upload packet=null)
@@ -162,6 +163,8 @@ public partial class ManeuverNodeManager
         };
         if (packet!=null)
         {
+            if (!DepartureOpen(body, result, 0))
+                throw new InvalidDataException("Not enough time to point for the departure burn. Plan a later transfer.");
             var d=packet.departure;
             double3 At(int i)=>new double3(d[i],d[i+1],d[i+2]);
             if (!timeline.TrySample(burns[0].Start,out var actual) ||

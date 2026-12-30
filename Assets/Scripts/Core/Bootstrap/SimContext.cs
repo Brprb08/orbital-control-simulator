@@ -14,8 +14,16 @@ public class SimContext
     }
 
     private bool enableJ2, disableDrag, requireUplink;
-    internal bool EnableJ2 { get => Mission?.EnableJ2 ?? enableJ2; set => enableJ2 = value; }
-    internal bool DisableDrag { get => Mission?.DisableDrag ?? disableDrag; set => disableDrag = value; }
+    internal bool EnableJ2
+    {
+        get => Mission?.EnableJ2 ?? enableJ2;
+        set { if (enableJ2 != value) BodyService?.InvalidateCoasts(); enableJ2 = value; }
+    }
+    internal bool DisableDrag
+    {
+        get => Mission?.DisableDrag ?? disableDrag;
+        set { if (disableDrag != value) BodyService?.InvalidateCoasts(); disableDrag = value; }
+    }
     internal bool RequireUplink { get => Mission?.GroundControl ?? requireUplink; set => requireUplink = value; }
     internal bool GroundControl => RequireUplink;
     internal bool UsesWorkspace => Mission?.UsesWorkspace ?? true;
@@ -43,6 +51,16 @@ public class SimContext
     }
     internal double J2Scale => EnableJ2 ? PhysicsConstants.EarthJ2Scale : 0;
     internal ScenarioMenu Scenarios { get; set; }
+    internal ConjunctionMonitor Approaches { get; set; }
+    internal SurfaceSurvey Survey { get; private set; }
+
+    internal void SetSurvey(SurfaceSurvey survey)
+    {
+        if (Survey == survey) return;
+        Survey?.Dispose();
+        Survey = survey;
+        Survey?.Connect();
+    }
     internal SimulationSky Sky { get; set; }
     public bool IsMission => Mission != null;
     public bool IsMissionReview { get; internal set; }

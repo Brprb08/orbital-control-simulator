@@ -52,6 +52,7 @@ internal sealed partial class GroundTrackMap
     private void OpenNetwork()
     {
         if (!stations.Editable || network!=null || ctx.TimeController.IsPlanningHeld) return;
+        CloseSurvey();
         CloseAnalysis();
         ClosePicker();
         panel.gameObject.SetActive(false);
@@ -240,7 +241,9 @@ internal sealed partial class GroundTrackMap
                 view==Scope.Single ? members[0].name : $"Group ({members.Length})";
             scopeButton.text=$"Test group   /   {group}    >";
             string countText=budget>0 ? $"{draft.Count}/{budget}" : draft.Count.ToString();
-            meta.text=$"{countText} sites   /   {draft.Where(s=>new StationRule(s,map.Mask,epoch).Online()).Sum(s=>s.Capacity)} channels   /   Clock held";
+            int available = draft.Where(s => new StationRule(s,map.Mask,epoch).Online()).Sum(s => s.Capacity);
+            string unit = (budget > 0 ? budget : draft.Count) == 1 ? "site" : "sites";
+            meta.text = $"{countText} {unit}   /   {available} {(available == 1 ? "channel" : "channels")}   /   Clock held";
             int pages=Math.Max(1,(draft.Count+rows.Length-1)/rows.Length);
             page=Math.Clamp(page,0,pages-1);
             range.text=$"Page {page+1} of {pages}";
@@ -453,7 +456,8 @@ internal sealed partial class GroundTrackMap
                     {
                         var sites=slot<n ? GroundNetwork.Preset(slot) : GroundNetwork.Read(files[slot-n]);
                         Show(label);
-                        Label(pane,$"{sites.Length} sites   /   {sites.Sum(x=>x.Capacity)} configured channels",-277,316,554);
+                        int channels = sites.Sum(x => x.Capacity);
+                        Label(pane,$"{sites.Length} {(sites.Length == 1 ? "site" : "sites")}   /   {channels} configured {(channels == 1 ? "channel" : "channels")}",-277,316,554);
                         Label(pane,slot==5 ? "Deep-space locations only. Disabled until explicitly enabled." :
                             slot<n ? "Approximate sites. One simulated channel per station, 10° minimum." :
                             "Local layout. Maintenance stays with the scenario.",-277,273,554,17).color=Warn;
@@ -719,8 +723,7 @@ internal sealed partial class GroundTrackMap
             var token=cancel.Token;
             var central=map.ctx.BodyService.CentralBody;
             var local=Quaternion.Inverse(central.transform.rotation);
-            var paths=members.Select(b=>new CoastPath((local*(b.state.position-central.state.position).ToVector3()).ToDouble3(),
-                (local*(b.state.velocity-central.state.velocity).ToVector3()).ToDouble3(),b)).ToArray();
+            var paths=members.Select(b=>CoastPath.ForGroundForecast(b,central,local)).ToArray();
             var mask=map.Mask;
             float radius=central.radius;
             double mu=PhysicsConstants.GDouble*central.TotalMassKilograms;

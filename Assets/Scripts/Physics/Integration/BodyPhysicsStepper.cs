@@ -14,6 +14,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private readonly SimContext ctx;
     private readonly List<NBody> satellites = new();
     private readonly List<AttitudeController> satelliteAttitudes = new();
+    private double[] attitudeEpoch;
     private double3[] positionBuffer;
     private double3[] velocityBuffer;
     private double3[] stepStartPositionBuffer;
@@ -34,12 +35,14 @@ internal sealed class BodyPhysicsStepper : IDisposable
         public readonly int Index;
         public readonly double3 Min, Max;
         public readonly double Reach;
-        public SweptBounds(int index, double3 min, double3 max, double reach = 0)
+        public readonly bool HighCoast;
+        public SweptBounds(int index, double3 min, double3 max, double reach = 0, bool highCoast = false)
         {
             Index = index;
             Min = min;
             Max = max;
             Reach = reach;
+            HighCoast = highCoast;
         }
     }
     private double[] massBuffer;
@@ -62,7 +65,6 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
     // Future ground tracks and station passes use the same rate as the UTC globe.
     internal const float EarthRotationRate = (float)(SimulationSky.GreenwichDegreesPerDay / 86400);
-    private const float AtmosphericDragCutoffUnits = PhysicsConstants.AtmosphericDragCutoffAltitudeKm / SimulationUnits.KilometersPerUnit;
 
 
     public BodyPhysicsStepper(BodyService bodyService, SimContext ctx)
@@ -75,30 +77,18 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
     public void Dispose() => bodyService.MembershipChanged -= RebuildSatelliteCache;
 
-    public void Step(float stepDt)
+    public void Step(float stepDt) => StepUntil(stepDt, null);
+
+    // During an event warp the caller may stop on a completed radio slice.
+    // The entire fleet, sky and maintenance clock must end on the same epoch.
+    internal void StepUntil(double stepDt, Func<bool> stopAfterRadio)
     {
-        if (!float.IsFinite(stepDt) || stepDt <= 0f) return;
-        var bodies = bodyService.Bodies;
-        for (int i = 0; i < bodies.Count; i++)
-        {
-            NBody body = bodies[i];
-            if (body == null)
-                continue;
-            ReportNaNPosition(body);
-
-        }
-
+        if (!double.IsFinite(stepDt) || stepDt <= 0 || stepDt > float.MaxValue) return;
         // Radio boundaries can add batches. All spacecraft share the same burn
         // boundaries inside each batch, regardless of the current camera target.
-        var center = CentralBody ? CentralBody.transform.position : Vector3.zero;
-        for (int i = 0; i < satellites.Count; i++)
-        {
-            var attitude = satelliteAttitudes[i];
-            if (attitude) attitude.Advance(stepDt, center);
-        }
-
         bool clearCoast = false;
         int membership = bodyService.MembershipVersion;
+        bool eventWarp = ctx?.TimeController?.Destination != null;
         double remaining = stepDt;
         while (remaining > 0f)
         {
@@ -108,10 +98,24 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 if (ctx?.Sky != null) ctx.BodyRuntimeCoordinator.AdvanceSimulation((float)remaining);
                 break;
             }
+            // A coast target is a double epoch. Integrate the representable
+            // part first and carry its residual through the same physical path.
+            float chunk = BoundedStep(remaining);
+            if (chunk <= 0) break;
+            var observe = ctx?.BodyRuntimeCoordinator?.ObservationInterval;
+            if (observe != null)
+            {
+                // A rounded float slice may land a few nanoseconds short of
+                // cutoff. Resolve that tail without charging an extra 20 ms.
+                const float minimumSlice = .00001f;
+                double limit = observe();
+                if (limit > 0 && limit < chunk && chunk > minimumSlice)
+                    chunk = Math.Max(minimumSlice, (float)limit);
+            }
             bool transmit=ctx?.GroundControl==true && ctx.Uplinks.Active;
-            float chunk=transmit ? ctx.Uplinks.Begin((float)remaining) : (float)remaining;
+            if (transmit) chunk = ctx.Uplinks.Begin(chunk);
             if (membership != bodyService.MembershipVersion) clearCoast = false;
-            StepAllBodiesBatch(chunk, remaining, remaining == stepDt, ref clearCoast);
+            chunk = StepAllBodiesBatch(chunk, remaining, remaining == stepDt, ref clearCoast);
             if (ctx?.Sky==null && CentralBody) RotateCentralBodyVisual(CentralBody,chunk);
             if (transmit)
             {
@@ -119,6 +123,18 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 ctx.Uplinks.Finish(chunk, moreSlices: chunk < remaining);
             }
             remaining -= chunk;
+            bool interrupted = eventWarp && membership != bodyService.MembershipVersion;
+            if (interrupted) ctx.TimeController.SetTimeScale(1);
+            if (remaining > 0 && (interrupted || ctx?.BodyRuntimeCoordinator?.EndTickRequested == true ||
+                (transmit && stopAfterRadio?.Invoke() == true)))
+            {
+                // Intermediate slices publish velocities but normally defer
+                // transforms and force clearing to the end of the tick.
+                foreach (var body in satellites)
+                    if (body) body.SyncAfterBatch();
+                stepDt -= remaining;
+                break;
+            }
         }
         ctx?.Sky?.Refresh();
         if (refreshSpacing)
@@ -128,19 +144,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         }
         // Planning is independent of radio availability and the transmission
         // substeps inside a physics tick.
-        using (MaintenanceMarker.Auto()) ctx?.Maintenance.Tick(stepDt);
-    }
-
-    private static void ReportNaNPosition(NBody body)
-    {
-        Vector3 pos = body.transform.position;
-        if (!float.IsNaN(pos.x) && !float.IsNaN(pos.y) && !float.IsNaN(pos.z))
-            return;
-
-        Debug.LogError(
-            $"[NBODY]: {body.name} has NaN transform.position! " +
-            $"velocity={body.velocity}, force={body.state.force}"
-        );
+        using (MaintenanceMarker.Auto()) ctx?.Maintenance.Tick((float)stepDt);
     }
 
     private static void RotateCentralBodyVisual(NBody body, float stepDt)
@@ -161,6 +165,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         ResizeBuffer(ref sweepOrder, n);
         ResizeBuffer(ref positionBuffer, n);
         ResizeBuffer(ref velocityBuffer, n);
+        ResizeBuffer(ref attitudeEpoch, n);
         ResizeBuffer(ref stepStartPositionBuffer, n);
         ResizeBuffer(ref stepStartVelocityBuffer, n);
         ResizeBuffer(ref massBuffer, n);
@@ -179,23 +184,18 @@ internal sealed class BodyPhysicsStepper : IDisposable
         ResizeBuffer(ref normalSignBuffer, n);
     }
 
-    private void StepAllBodiesBatch(float stepDt, double remaining, bool firstBatch, ref bool clearCoast)
+    private float StepAllBodiesBatch(float stepDt, double remaining, bool firstBatch, ref bool clearCoast)
     {
         using var sample = BatchMarker.Auto();
-        if (satellites.Count == 0)
-            return;
         int n = satellites.Count;
-        if (stepDt <= 0f)
-            return;
 
         EnsureBufferCapacity(n);
         UpdateGravitationalParameter();
         BodyRuntimeCoordinator runtime = ctx?.BodyRuntimeCoordinator;
         double simulationTime = runtime != null ? runtime.SimulationTimeSeconds : 0;
 
-        Vector3 center = CentralBody != null
-            ? CentralBody.state.position.ToVector3()
-            : Vector3.zero;
+        double3 center = CentralBody != null ? CentralBody.state.position : double3.zero;
+        integrationTime = simulationTime;
         bool coasting = PrepareBodyBuffers(n);
         // Test the entire coast before suppressing distant drag. The same swept
         // bounds cover every radio slice until a command, force or new member
@@ -204,7 +204,6 @@ internal sealed class BodyPhysicsStepper : IDisposable
         else if (firstBatch && stepDt < remaining)
             clearCoast = !MayReachEarth(remaining) && !MayContact(remaining);
         FilterDistantDrag(n, stepDt);
-        integrationTime = simulationTime;
         using (CoastMarker.Auto())
         {
             if (clearCoast && ctx?.ManeuverNodeManager?.HasRendezvousPlan != true)
@@ -213,18 +212,16 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 IntegrateSlice(n, stepDt, center);
                 integrationTime += stepDt;
             }
-            else IntegrateChunk(n, stepDt, center);
+            else stepDt = (float)IntegrateChunk(n, stepDt, center.ToVector3());
         }
 
         foreach (int index in onboardIndices)
             FinishOnboard(index,simulationTime+stepDt);
-        using (SyncMarker.Auto()) ApplyIntegratedBodyStates(n, runtime, stepDt >= remaining, firstBatch);
+        using (SyncMarker.Auto()) ApplyIntegratedBodyStates(n, runtime, stepDt >= remaining, firstBatch, simulationTime + stepDt);
 
         ctx?.BodyRuntimeCoordinator?.AdvanceSimulation(stepDt);
         ctx?.BodyRuntimeCoordinator?.FlushPendingRemovals();
-        // Impact objects remain registered as camera anchors, but leave the integrator.
-        if (runtime != null && runtime.HasHeldImpacts && satellites.Exists(runtime.IsImpactHeld))
-            RebuildSatelliteCache();
+        return stepDt;
     }
 
     // Only skip native stage checks when the entire coast stays outside the
@@ -232,7 +229,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
     private void FilterDistantDrag(int n, double duration)
     {
         var center = CentralBody != null ? CentralBody.state.position : double3.zero;
-        const double cutoff = PhysicsConstants.EarthRadiusUnits + AtmosphericDragCutoffUnits;
+        const double cutoff = PhysicsConstants.AtmosphereRadius;
         double gravityTravel = .5 * SurfaceGravity(cutoff) * duration * duration;
         for (int i = 0; i < n; i++)
         {
@@ -268,8 +265,14 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 continue;
             }
 
+            // A render transform can still contain the last displayed frame
+            // during warp. Check the actual integrator inputs instead.
+            if (!math.all(math.isfinite(b.state.position)) || !math.all(math.isfinite(b.state.velocity)))
+                Debug.LogError($"[NBODY]: {b.name} has a non-finite state at {integrationTime:R} s");
+
             positionBuffer[i] = b.state.position;
             velocityBuffer[i] = b.state.velocity;
+            attitudeEpoch[i] = integrationTime;
             massBuffer[i] = b.state.mass;
             dryMassBuffer[i] = b.DryMassKilograms;
             fuelMassBuffer[i] = b.FuelMassKilograms;
@@ -297,25 +300,23 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return coasting && onboardIndices.Count == 0;
     }
 
-    private void ApplyIntegratedBodyStates(int n, BodyRuntimeCoordinator runtime, bool endOfTick, bool firstBatch)
+    private void ApplyIntegratedBodyStates(int n, BodyRuntimeCoordinator runtime, bool endOfTick, bool firstBatch, double time)
     {
         var earth = CentralBody;
         bool checkRemoval = runtime && earth;
-        bool held = checkRemoval && runtime.HasHeldImpacts;
         for (int i = 0; i < n; i++)
         {
             var b = satellites[i];
-            if (b == null || held && runtime.IsImpactHeld(b))
+            if (b == null)
                 continue;
+            AdvanceAttitude(i, time);
             double3 previousPosition = b.state.position;
             b.state.position = positionBuffer[i];
             b.state.velocity = velocityBuffer[i];
 
             b.SyncAfterBatch(previousPosition, endOfTick, firstBatch);
-            if (checkRemoval) runtime.CheckSatellitePosition(b, earth);
+            if (checkRemoval && !runtime.IsPendingRemoval(b)) runtime.CheckSatellitePosition(b, earth);
         }
-
-
     }
 
     private void CheckSweptContacts(BodyRuntimeCoordinator runtime, double stepDt, bool checkPairs, bool checkEarth)
@@ -383,10 +384,16 @@ internal sealed class BodyPhysicsStepper : IDisposable
         foreach (var contact in contacts)
         {
             var body = satellites[contact.A];
+            double at = integrationTime + contact.Fraction * stepDt;
             if (contact.B >= 0)
-                runtime.HandleSatelliteCollision(body, satellites[contact.B], contact.Position);
+            {
+                double3 dv = math.lerp(stepStartVelocityBuffer[contact.A] - stepStartVelocityBuffer[contact.B],
+                    velocityBuffer[contact.A] - velocityBuffer[contact.B], contact.Fraction);
+                runtime.ResolveCollision(body, satellites[contact.B], contact.Position, at,
+                    math.length(dv) * SimulationUnits.MetersPerUnit);
+            }
             else if (!runtime.IsPendingRemoval(body))
-                runtime.HandleCollision(body, earth);
+                runtime.HandleEarthImpact(body, at);
         }
     }
 
@@ -401,10 +408,29 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return hit;
     }
 
+    // Project the four Bezier controls onto the initial separation. If
+    // even the nearest projection clears the sphere, so does the whole
+    // cubic. Fall through to the detailed test at the numerical margin.
+    internal static bool ArcClearsSphere(double3 p, double3 v, double3 q, double3 w,
+        double duration, double radius)
+    {
+        double third = duration / 3;
+        double pp = math.lengthsq(p);
+        double low = math.min(pp + math.min(0, math.dot(p, v) * third),
+            math.dot(p, q) - math.max(0, math.dot(p, w) * third));
+        double limit = radius + ContactTolerance;
+        return low > 0 && low * low > pp * limit * limit;
+    }
+
     // Flight and the unpowered orbit preview use the same first-entry test.
     internal static bool RelativeContact(double3 r0, double3 v0, double3 r3, double3 v3,
         double duration, double radius, out double fraction)
     {
+        if (ArcClearsSphere(r0, v0, r3, v3, duration, radius))
+        {
+            fraction = 0;
+            return false;
+        }
         double3 r1 = r0 + v0 * (duration / 3);
         double3 r2 = r3 - v3 * (duration / 3);
         return ContactOnCurve(r0, r1, r2, r3, radius, 0, 1, out fraction);
@@ -463,15 +489,43 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return gravitationalParameter / r2 * (1 + 2 * (ctx?.J2Scale ?? 0) / r2);
     }
 
-    private double AccelerationBound(int i, double gravity)
+    private const double DragCap = .1 / SimulationUnits.KilometersPerUnit;
+
+    private double AccelerationBound(int i, double gravity, out double withoutDrag)
     {
         double thrust = baseThrustBuffer[i].magnitude;
-        if (satellites[i].Onboard.Count>0)
+        if (satellites[i].Onboard.Count > 0)
             thrust += satellites[i].EffectiveThrustNewtons / SimulationUnits.MetersPerUnit;
-        double accel = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
-        if (dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0)
-            accel += 0.1 / SimulationUnits.KilometersPerUnit; // native drag cap
-        return accel;
+        withoutDrag = gravity + thrust / Math.Max(1e-9, dryMassBuffer[i]);
+        return dragCoefficientBuffer[i] > 0 && dragAreaBuffer[i] > 0
+            ? withoutDrag + DragCap : withoutDrag;
+    }
+
+    private double ContactAcceleration(int i, double duration, double gravity, out bool highCoast)
+    {
+        highCoast = false;
+        double bound = AccelerationBound(i, gravity, out double withoutDrag);
+        if (duration <= 1) return bound;
+
+        // First prove altitude for the ENTIRE interval using the unrestricted
+        // drag cap. Tangential travel cannot shorten the radial projection.
+        const double km = SimulationUnits.KilometersPerUnit;
+        const double floor = PhysicsConstants.EarthRadiusUnits + 300 / km;
+        double radius = math.length(positionBuffer[i]);
+        if (radius <= floor) return bound;
+        double inward = math.max(0, -math.dot(positionBuffer[i], velocityBuffer[i]) / radius);
+        if (radius - duration * (inward + .5 * duration * bound) < floor) return bound;
+        highCoast = true;
+        if (dragCoefficientBuffer[i] <= 0 || dragAreaBuffer[i] <= 0) return withoutDrag;
+
+        // Dopri54Physics.cpp has monotonically decreasing density above 300 km
+        // (0.019159 kg/km³ there). Bound relative speed including co-rotation
+        // at the 1,100 km cutoff. Only collision culling uses this envelope.
+        const double densityBound = .1, rotationSpeedKm = .56;
+        double speedKm = (math.length(velocityBuffer[i]) + duration * bound) * km + rotationSpeedKm;
+        double drag = .5 * dragCoefficientBuffer[i] * dragAreaBuffer[i] * km * densityBound *
+            speedKm * speedKm / math.max(1e-9, dryMassBuffer[i]);
+        return withoutDrag + math.min(DragCap, drag);
     }
 
     private bool MayReachEarth(double duration)
@@ -493,7 +547,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             // reduce that projection, even when both endpoints are above ground.
             double inward = Math.Max(0, -math.dot(r, velocityBuffer[i])) / distance;
             if (distance - surface <= inward * duration +
-                halfTimeSquared * AccelerationBound(i, gravity) + ContactTolerance)
+                halfTimeSquared * AccelerationBound(i, gravity, out _) + ContactTolerance)
                 return true;
         }
         return false;
@@ -518,7 +572,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 runtime.IsPendingRemoval(body) || !(body.radius > 0) ||
                 !math.all(math.isfinite(positionBuffer[i])) || !math.all(math.isfinite(velocityBuffer[i])))
                 continue;
-            double accel = AccelerationBound(i, gravity);
+            double accel = ContactAcceleration(i, duration, gravity, out bool highCoast);
             double reach = body.radius + ContactTolerance + halfTimeSquared * accel;
             // A common translation preserves every pair's separation and keeps convoy
             // bounds tight even when the group travels much farther than its spacing.
@@ -527,7 +581,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             min = math.min(min, positionBuffer[i]);
             max = math.max(max, positionBuffer[i]);
             sweptBounds.Add(new SweptBounds(i, math.min(positionBuffer[i], end) - reach,
-                math.max(positionBuffer[i], end) + reach, reach));
+                math.max(positionBuffer[i], end) + reach, reach, highCoast));
         }
         // Sweep along the widest axis so a tightly spaced column doesn't degenerate
         // into comparing every pair when its x coordinates nearly coincide.
@@ -540,6 +594,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
             sweepOrder[i] = i;
         }
         Array.Sort(sweepKeys, sweepOrder, 0, sweptBounds.Count);
+        double polarRadius = earthRadius * Wgs84.AxisRatio;
+        double pointGravity = gravitationalParameter / (polarRadius * polarRadius);
         for (int i = 0; i < sweptBounds.Count; i++)
         {
             var a = sweptBounds[sweepOrder[i]];
@@ -547,15 +603,28 @@ internal sealed class BodyPhysicsStepper : IDisposable
             for (int j = i + 1; j < sweptBounds.Count && sweepKeys[j] <= end; j++)
             {
                 var b = sweptBounds[sweepOrder[j]];
-                if (math.any(b.Min > a.Max) || math.any(b.Max < a.Min))
-                    continue;
+                if (b.Min.z > a.Max.z || b.Max.z < a.Min.z ||
+                    b.Min.y > a.Max.y || b.Max.y < a.Min.y ||
+                    b.Min.x > a.Max.x || b.Max.x < a.Min.x) continue;
                 // Swept boxes can overlap at different times, especially in a convoy.
                 double3 r = positionBuffer[a.Index] - positionBuffer[b.Index];
                 double3 v = velocityBuffer[a.Index] - velocityBuffer[b.Index];
                 double speedSq = math.lengthsq(v);
                 double t = speedSq > 0 ? math.clamp(-math.dot(r, v) / speedSq, 0, duration) : 0;
                 double reach = a.Reach + b.Reach;
-                if (math.lengthsq(r + t * v) <= reach * reach) return true;
+                double closestSq = math.lengthsq(r + t * v);
+                if (closestSq > reach * reach) continue;
+                if (a.HighCoast && b.HighCoast)
+                {
+                    // The point-gravity difference for two radii >= R is at most
+                    // 2 mu |r1-r2| / R³ (resolve the radial and angular terms).
+                    // Bound their separation by the larger linear endpoint plus
+                    // the original reaches. Retain both full J2 and drag margins.
+                    double separation = math.sqrt(math.max(math.lengthsq(r), math.lengthsq(r + duration * v))) + reach;
+                    if (separation < polarRadius)
+                        reach -= duration * duration * pointGravity * (1 - separation / polarRadius);
+                }
+                if (closestSq <= reach * reach) return true;
             }
         }
         return false;
@@ -579,6 +648,25 @@ internal sealed class BodyPhysicsStepper : IDisposable
         return dt > seconds && dt > float.Epsilon ? math.asfloat(math.asint(dt) - 1) : dt;
     }
 
+    // A single tick can enter the pointing lead, complete an ignition and
+    // start preparing for another. Charge only the elapsed time to each slew.
+    // The last integrated state is authoritative even between radio slices.
+    private void AdvanceAttitude(int index, double time)
+    {
+        var attitude = satelliteAttitudes[index];
+        double from = attitudeEpoch[index];
+        if (time < from) return;
+        attitudeEpoch[index] = time;
+        var center = CentralBody ? CentralBody.state.position : default;
+        var node = satellites[index].NextCommand;
+        var r = positionBuffer[index] - center;
+        var v = velocityBuffer[index];
+        var nozzle = node?.guidance?.PointAt(time, r, v);
+        if (attitude) attitude.Advance((float)(time - from), r.ToVector3(), v.ToVector3(), nozzle);
+        if (node != null && node.guidance == null && time >= node.burnTime - ScheduledBurn.Lead(attitude))
+            node.guidance = new ScheduledBurn(node, attitude, time, gravitationalParameter, r, v);
+    }
+
     private void FinishOnboard(int index,double time)
     {
         var body=satellites[index];
@@ -589,6 +677,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         if (!body.HasUsableThrust)
             node.earlyCutoff = Math.Min(time, node.earlyCutoff ?? node.burnTime);
         else if (time<ManeuverBurnMath.GetBurnEndTime(node)) return;
+        AdvanceAttitude(index, time);
         refreshSpacing |= TransferProgress.RecordArrival(ctx,node,time,index,satellites,positionBuffer,velocityBuffer);
         body.CompleteCommand(node);
     }
@@ -604,8 +693,16 @@ internal sealed class BodyPhysicsStepper : IDisposable
             FinishOnboard(index,integrationTime);
             var node=body.NextCommand;
             if (node==null || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body)) continue;
-            var attitude=satelliteAttitudes[index];
-            ScheduledBurn.UpdateAttitude(attitude,node,integrationTime);
+            if (node.guidance == null)
+            {
+                double untilTurn = node.burnTime - ScheduledBurn.Lead(satelliteAttitudes[index]) - integrationTime;
+                if (untilTurn > 0)
+                {
+                    slice = Math.Min(slice, untilTurn);
+                    continue;
+                }
+                AdvanceAttitude(index, integrationTime);
+            }
             double lead=node.burnTime-integrationTime;
             if (lead>0)
             {
@@ -613,30 +710,37 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 continue;
             }
             slice=Math.Min(slice,ManeuverBurnMath.GetBurnEndTime(node)-integrationTime);
+            if (!body.isThrusting) AdvanceAttitude(index, integrationTime);
             body.isThrusting=body.HasUsableThrust;
             if (body.isThrusting) poweredIndices.Add(index);
         }
         return slice;
     }
 
-    private void IntegrateChunk(int n, double chunkDt, Vector3 center)
+    private double IntegrateChunk(int n, double chunkDt, Vector3 centerPosition)
     {
+        var center = centerPosition.ToDouble3();
         double remaining = chunkDt;
         var manager = ctx?.ManeuverNodeManager;
         const float burnStep = BodyRuntimeCoordinator.BaseSimulationStep;
-        bool canSeparate = n > 1 && onboardIndices.Count > 0 && manager?.HasRendezvousPlan != true &&
-            ctx?.BodyRuntimeCoordinator?.HasHeldImpacts == false;
+        bool canSeparate = n > 1 && onboardIndices.Count > 0 && manager?.HasRendezvousPlan != true;
+        bool cleared = false;
         // Tiny burn tails still deliver impulse. Discarding them makes the
         // result depend on how warp splits a command across ticks.
         while (remaining > 0)
         {
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
             double slice = LimitForCommands(remaining);
+            // A single bound through the end of the batch also covers every
+            // smaller guidance slice. AccelerationBound assumes full thrust
+            // at dry mass for every craft with an order, even before ignition.
+            if (canSeparate && remaining == chunkDt && slice < remaining)
+                cleared = CanSeparateFlight(n, remaining);
             if (poweredIndices.Count > 0 && slice > burnStep)
             {
                 if (canSeparate && slice >= 2 * burnStep)
                 {
-                    canSeparate = CanSeparateBurns(n, slice);
+                    canSeparate = cleared || CanSeparateFlight(n, slice);
                     if (canSeparate)
                     {
                         IntegrateFleetWindow(n, slice, center);
@@ -647,16 +751,27 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 }
                 slice = burnStep;
             }
+            foreach (int i in poweredIndices)
+                slice = Math.Min(slice, satellites[i].NextCommand.guidance.StepLimit(
+                    positionBuffer[i] - center, velocityBuffer[i], gravitationalParameter, massBuffer[i]));
             if (manager != null && manager.HasRendezvousPlan)
             {
-                slice = Math.Min(slice, 1.0);
                 double toArrival = manager.RendezvousArrivalTime - integrationTime;
                 if (toArrival > 0)
                     slice = Math.Min(slice, toArrival);
+                if (slice > 1 && poweredIndices.Count == 0 && CanSeparateFlight(n, slice))
+                {
+                    double window = BoundedStep(slice);
+                    IntegrateRendezvousCoast(manager, n, window);
+                    integrationTime += window;
+                    remaining -= window;
+                    continue;
+                }
+                slice = Math.Min(slice, 1.0);
             }
             // Test the exact float duration that native integration will receive.
             float dt = BoundedStep(slice);
-            bool contact = MayContact(dt);
+            bool contact = !cleared && MayContact(dt);
             while (contact && dt > BodyRuntimeCoordinator.BaseSimulationStep)
             {
                 dt = Math.Max(BodyRuntimeCoordinator.BaseSimulationStep, dt * .5f);
@@ -664,7 +779,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
             // Limit interpolation near the surface without forcing every orbit
             // to run at the close-contact cadence. Always sweep the last slice.
-            bool earthContact = MayReachEarth(dt);
+            bool earthContact = !cleared && MayReachEarth(dt);
             while (earthContact && dt > .25f)
             {
                 dt *= .5f;
@@ -679,20 +794,53 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
             IntegrateSlice(n, dt, center);
             if (contact || earthContact)
+            {
                 CheckSweptContacts(ctx?.BodyRuntimeCoordinator, dt, contact, earthContact);
+                // Publish the complete fleet at this substep boundary. Removal
+                // must precede any later ignition or sensor update in this tick.
+                if (contacts.Count != 0) return chunkDt - remaining + dt;
+            }
             integrationTime += dt;
             remaining -= dt;
             manager?.ValidateRendezvousFlight(integrationTime, satellites, positionBuffer, velocityBuffer);
         }
+        return chunkDt;
     }
 
-    private bool CanSeparateBurns(int n, double duration)
+    private bool CanSeparateFlight(int n, double duration)
     {
         for (int i = 0; i < n; i++)
             if (baseThrustBuffer[i].sqrMagnitude > 0 || ctx.BodyRuntimeCoordinator.IsPendingRemoval(satellites[i]))
                 return false;
         return !MayReachEarth(duration) && !MayContact(duration);
     }
+
+    // The full fleet has passed the swept bounds through this window, which
+    // ends no later than the next ignition or arrival. Only the rendezvous
+    // pair needs a state at each one-second guidance check.
+    private void IntegrateRendezvousCoast(ManeuverNodeManager manager, int n, double duration)
+    {
+        int first = -1, second = -1;
+        for (int i = 0; i < n; i++)
+        {
+            if (!manager.RendezvousUses(satellites[i])) Coast(i, duration);
+            else if (first < 0) first = i;
+            else second = i;
+        }
+        double elapsed = 0;
+        while (elapsed < duration)
+        {
+            double dt = Math.Min(1, duration - elapsed);
+            Coast(first, dt);
+            Coast(second, dt);
+            elapsed += dt;
+            manager.ValidateRendezvousFlight(integrationTime + elapsed, satellites, positionBuffer, velocityBuffer);
+        }
+    }
+
+    private void Coast(int i, double duration) =>
+        NativePhysics.CoastEarth(ref positionBuffer[i], ref velocityBuffer[i], gravitationalParameter,
+            duration, massBuffer[i], dragCoefficientBuffer[i], dragAreaBuffer[i], ctx.J2Scale);
 
     // Dense, reusable native inputs for just the firing spacecraft. The full fleet
     // remains in registration order for collision detection and command ownership.
@@ -729,7 +877,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
 
     private BurnBatch firingBatch;
 
-    private void IntegrateFleetWindow(int n, double duration, Vector3 center)
+    private void IntegrateFleetWindow(int n, double duration, double3 center)
     {
         int count = poweredIndices.Count;
         if (firingBatch == null || firingBatch.position.Length < count)
@@ -742,12 +890,11 @@ internal sealed class BodyPhysicsStepper : IDisposable
         {
             if (k == count || poweredIndices[k] != i)
             {
-                NativePhysics.CoastEarth(ref positionBuffer[i], ref velocityBuffer[i], gravitationalParameter,
-                    duration, massBuffer[i], dragCoefficientBuffer[i], dragAreaBuffer[i], j2);
+                Coast(i, duration);
                 continue;
             }
             var body = satellites[i];
-            batch.commands[k] = new ScheduledBurn(body.NextCommand, body.EffectiveThrustNewtons);
+            batch.commands[k] = body.NextCommand.guidance;
             batch.position[k] = positionBuffer[i];
             batch.velocity[k] = velocityBuffer[i];
             batch.mass[k] = massBuffer[i];
@@ -771,13 +918,17 @@ internal sealed class BodyPhysicsStepper : IDisposable
         double remaining = duration;
         while (remaining > 0)
         {
-            float dt = BoundedStep(Math.Min(remaining, commandStep));
+            double slice = Math.Min(remaining, commandStep);
+            for (int k = 0; k < count; k++)
+                slice = Math.Min(slice, batch.commands[k].StepLimit(batch.position[k] - center,
+                    batch.velocity[k], gravitationalParameter, batch.mass[k]));
+            float dt = BoundedStep(slice);
             for (int k = 0; k < count; k++)
             {
                 int i = poweredIndices[k];
                 var body = satellites[i];
-                batch.commands[k].TryBuildCommand(batch.position[k].ToVector3(), batch.velocity[k].ToVector3(),
-                    center, ref body.CommandVelocity, ref body.CommandNormal,
+                batch.commands[k].TryBuildCommand(batch.position[k], batch.velocity[k],
+                    center, dt, ref body.CommandVelocity, ref body.CommandNormal,
                     out batch.force[k], out batch.sign[k]);
                 batch.firing[k] = batch.force[k].sqrMagnitude > 1e-12f ? (byte)1 : (byte)0;
 
@@ -787,7 +938,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
                 if (dt > baseStep && Math.Abs((int)batch.sign[k]) == 1)
                 {
                     var r = batch.position[k];
-                    double speedMargin = 8 * dt * AccelerationBound(i, gravity);
+                    double speedMargin = 8 * dt * AccelerationBound(i, gravity, out _);
                     if (math.lengthsq(math.cross(r, batch.velocity[k])) <= math.lengthsq(r) * speedMargin * speedMargin)
                         dt = baseStep;
                 }
@@ -818,16 +969,9 @@ internal sealed class BodyPhysicsStepper : IDisposable
             CommitImpulse(i, body, batch.commands[k].SourceNode, batch.delivered[k], duration);
             batch.commands[k] = default;
         }
-        // A waiting satellite may have entered its pointing lead during another burn.
-        foreach (int i in onboardIndices)
-        {
-            var node = satellites[i].NextCommand;
-            if (node != null && node.burnTime > integrationTime)
-                ScheduledBurn.UpdateAttitude(satelliteAttitudes[i], node, integrationTime + duration);
-        }
     }
 
-    private void IntegrateSlice(int n, float chunkDt, Vector3 center)
+    private void IntegrateSlice(int n, float chunkDt, double3 center)
     {
         if (chunkDt <= 0f)
             return;
@@ -840,9 +984,9 @@ internal sealed class BodyPhysicsStepper : IDisposable
         foreach (int index in poweredIndices)
         {
             var body=satellites[index];
-            var command=new ScheduledBurn(body.NextCommand,body.EffectiveThrustNewtons);
-            if (command.TryBuildCommand(positionBuffer[index].ToVector3(),velocityBuffer[index].ToVector3(),
-                center,ref body.CommandVelocity,ref body.CommandNormal,out var force,out var sign))
+            var command = body.NextCommand.guidance;
+            if (command.TryBuildCommand(positionBuffer[index], velocityBuffer[index],
+                center, chunkDt, ref body.CommandVelocity, ref body.CommandNormal, out var force, out var sign))
             {
                 thrustBuffer[index]=force;
                 normalSignBuffer[index]=sign;
@@ -850,15 +994,8 @@ internal sealed class BodyPhysicsStepper : IDisposable
             }
         }
 
-        var runtime = ctx?.BodyRuntimeCoordinator;
-        bool held = runtime != null && runtime.HasHeldImpacts;
         for (int i = 0; i < n; i++)
         {
-            if (held && runtime.IsImpactHeld(satellites[i]))
-            {
-                thrustBuffer[i] = Vector3.zero;
-                normalSignBuffer[i] = 0;
-            }
             isThrustingBuffer[i] = thrustBuffer[i].sqrMagnitude > 1e-12f ? (byte)1 : (byte)0;
             if (isThrustingBuffer[i] != 0)
             {
@@ -887,8 +1024,6 @@ internal sealed class BodyPhysicsStepper : IDisposable
             if (deltaVBuffer[i] == 0 && finiteFuelBuffer[i] == 0)
                 continue;
             NBody body = satellites[i];
-            if (held && runtime.IsImpactHeld(body))
-                continue;
             if (body != null)
                 CommitImpulse(i, body, body.NextCommand, deltaVBuffer[i], chunkDt);
         }
@@ -928,7 +1063,7 @@ internal sealed class BodyPhysicsStepper : IDisposable
         for (int i = 0; i < bodyService.Bodies.Count; i++)
         {
             var b = bodyService.Bodies[i];
-            if (b && !b.isCentralBody && !(ctx?.BodyRuntimeCoordinator != null && ctx.BodyRuntimeCoordinator.IsImpactHeld(b)))
+            if (b && !b.isCentralBody)
             {
                 satellites.Add(b);
                 satelliteAttitudes.Add(b.GetComponent<AttitudeController>());

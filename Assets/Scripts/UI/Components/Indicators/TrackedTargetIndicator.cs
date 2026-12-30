@@ -30,6 +30,7 @@ public class TrackedTargetIndicator : MonoBehaviour
     [SerializeField] private bool _hideWhenOccludedByCentralBody = true;
 
     private Transform _currentTarget;
+    private float _modelRadius = 1;
     private Transform _lastRenderedTarget;
     private Vector2 _smoothedPos;
     private float _showAtDistanceSqr;
@@ -110,7 +111,11 @@ public class TrackedTargetIndicator : MonoBehaviour
         if (_cameraController == null)
             return;
 
-        _currentTarget = _cameraController.IndicatorTarget;
+        var next = _cameraController.IndicatorTarget;
+        if (_currentTarget == next) return;
+        _currentTarget = next;
+        var body = _cameraController.CurrentBody;
+        _modelRadius = body && body.transform == next ? SatelliteModel.Radius(SatelliteModel.Measure(body)) : 1;
     }
 
     private void LateUpdate()
@@ -147,13 +152,22 @@ public class TrackedTargetIndicator : MonoBehaviour
             }
         }
 
-        if (!CameraVisibilityPolicy.IsTargetIndicatorFarEnough(_cameraController, camPos, targetPos, _showAtDistanceSqr))
+        bool needsMarker = CameraVisibilityPolicy.IsTargetIndicatorFarEnough(
+            _cameraController, camPos, targetPos, _showAtDistanceSqr);
+        // At intermediate zoom the vehicle itself can be smaller than one pixel.
+        var body = _cameraController.CurrentBody;
+        bool onBody = body && body.transform == _currentTarget;
+        var viewportPos = onBody && _cameraController.CloseUp is { Active: true } close
+            ? close.Viewport(_mainCamera, body.RenderPositionDouble + _worldOffset.ToDouble3())
+            : _mainCamera.WorldToViewportPoint(targetPos);
+        if (!needsMarker && onBody)
+            needsMarker = CameraVisibilityPolicy.ProjectedRadius(
+                _mainCamera, viewportPos.z, _currentTarget.lossyScale.x * _modelRadius) < 10;
+        if (!needsMarker)
         {
             SetIconVisible(false);
             return;
         }
-
-        Vector3 viewportPos = _mainCamera.WorldToViewportPoint(targetPos);
 
         float viewportInset = isEarthCam ? -_earthViewViewportMargin : _innerViewportMargin;
         if (!CameraVisibilityPolicy.IsInsideViewport(viewportPos, viewportInset))
@@ -173,7 +187,8 @@ public class TrackedTargetIndicator : MonoBehaviour
             bool wasHidden = !_iconRect.gameObject.activeSelf;
             bool targetChanged = _lastRenderedTarget != _currentTarget;
 
-            if (wasHidden || targetChanged || _followSmoothing <= 0f)
+            if (wasHidden || targetChanged || _followSmoothing <= 0f || _cameraController.IsRendezvousView ||
+                (localPoint - _smoothedPos).sqrMagnitude > 80 * 80)
                 _smoothedPos = localPoint;
             else
                 _smoothedPos = Vector2.Lerp(

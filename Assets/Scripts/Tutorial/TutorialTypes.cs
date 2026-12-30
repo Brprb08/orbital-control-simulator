@@ -3,7 +3,7 @@ public enum RequirementType
     RotateViewRMB, ZoomScroll, SwitchSatelliteTrack, SwitchToEarthCam, ChangedTimeScale,
     SwitchToFreeCam, MoveFree, RotateViewRMBFree, EnterPosition, EnterMass, EnterRadius,
     PlaceSatellite, AddVelocity, SetVelocity, Engine, ApplyThrust, ClickSetupForNode,
-    PlaceManeuverNode, Rendezvous, Target
+    PlaceManeuverNode, Rendezvous, Target, SurveyStarted, SurveyDelivered
 }
 
 public readonly struct TutorialStep
