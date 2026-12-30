@@ -56,13 +56,14 @@ public sealed class RendezvousPanelUIController : IDisposable
     private NBody controlled;
     private NBody target;
     private bool open;
-    private bool gameplayVisible = true;
     private bool optionsDirty = true;
     private float nextReadoutTime;
 
     public NBody TargetBody => target;
+    internal bool MarkersCovered { private get; set; }
+    internal RectTransform DetailedTelemetry { private get; set; }
     internal bool HasOpenDraft => open;
-    public bool IsModeActive => open && gameplayVisible && controlled != null;
+    public bool IsModeActive => open && controlled != null;
 
     public RendezvousPanelUIController(UIReferences.Rendezvous refs, ICameraTracker tracker, BodyService bodies,
         CameraMovement cameraMovement = null, TrajectoryRenderer trajectories = null,
@@ -200,18 +201,11 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (controlled == null) open = false;
         ApplyVisibility();
         if (wasActive != IsModeActive) modeChanged?.Invoke();
-        if (open && gameplayVisible)
+        if (open)
         {
             if (optionsDirty) RebuildOptions();
             RefreshReadouts();
         }
-    }
-
-    public void SetGameplayVisible(bool visible)
-    {
-        gameplayVisible = visible;
-        ApplyVisibility();
-        if (!visible) SetMarkerVisible(false);
     }
 
     public void Tick()
@@ -224,14 +218,14 @@ public sealed class RendezvousPanelUIController : IDisposable
             RefreshSelection();
         UpdateTargetOrbit();
         UpdateEncounter();
-        // Target tracking and scheduled flight continue while gameplay UI is paused.
-        planPanel.Tick(controlled, target, gameplayVisible);
+        // Keep the proposal available while the pilot pauses to review it.
+        planPanel.Tick(controlled, target, open);
         if (planPanel.ConsumePlanOutcome(out string outcome, out bool succeeded))
         {
             if (succeeded) { ClearTarget(outcome, true); RefreshSelection(); return; }
 
         }
-        if (!open || !gameplayVisible || Time.unscaledTime < nextReadoutTime) return;
+        if (!open || Time.unscaledTime < nextReadoutTime) return;
         nextReadoutTime = Time.unscaledTime + 0.1f;
         if (optionsDirty) RebuildOptions();
         RefreshReadouts();
@@ -248,7 +242,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private void Toggle()
     {
         RefreshSelection();
-        if (controlled == null || !gameplayVisible || refs.rendezvousPanel == null) return;
+        if (controlled == null || refs.rendezvousPanel == null) return;
         if (open)
         {
             ClearTarget("Rendezvous canceled. Select another satellite to begin.");
@@ -267,13 +261,13 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private void ApplyVisibility()
     {
-        if (!open || !gameplayVisible)
+        if (!open)
         {
             encounterCancellation?.Cancel();
             HideEncounterMarkers();
         }
         UpdateTargetOrbit();
-        bool available = gameplayVisible && controlled != null;
+        bool available = controlled != null;
         UIHelpers.SetActive(refs.rendezvousPanelButton != null ? refs.rendezvousPanelButton.gameObject : null, available);
         UIHelpers.SetActive(refs.rendezvousPanel, available && open);
         UpdateTargetActionVisibility();
@@ -327,7 +321,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         NBody previousControlled = controlled;
         NBody candidate = index > 0 && index <= options.Count ? options[index - 1] : null;
         RefreshSelection();
-        if (!open || !gameplayVisible || controlled == null || controlled != previousControlled) return;
+        if (!open || controlled == null || controlled != previousControlled) return;
         if (index == 0) { CancelTarget(); return; }
         if (candidate != target && maneuvers?.HasRendezvousPlan == true && !maneuvers.CanCancelNow(controlled))
         {
@@ -348,7 +342,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         SetMissionTarget(candidate);
         open = true;
         // Bind before installing the schedule. The first tick cancels plans on a target change.
-        planPanel.Tick(controlled,target,gameplayVisible);
+        planPanel.Tick(controlled,target,open);
         planPanel.RestoreFlight(plan,epoch);
         ApplyVisibility();
         RebuildOptions();
@@ -438,7 +432,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private void UpdateTargetActionVisibility()
     {
-        bool show = open && gameplayVisible && target != null;
+        bool show = open && target != null;
         UIHelpers.SetActive(refs.rendezvousCancelTargetButton != null
             ? refs.rendezvousCancelTargetButton.gameObject : null, show);
         UIHelpers.SetActive(refs.rendezvousViewTargetButton != null
@@ -470,7 +464,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private void UpdateEncounter()
     {
-        bool available = open && gameplayVisible && controlled != null && target != null && runtime != null;
+        bool available = open && controlled != null && target != null && runtime != null;
         if (available) ObserveEncounterPlan();
         bool burning = available && (controlled.isThrusting || target.isThrusting || runtime.IsTrackedBurnInProgress);
         if (burning)
@@ -718,23 +712,92 @@ public sealed class RendezvousPanelUIController : IDisposable
         Vector2 gap = both ? you.anchoredPosition - other.anchoredPosition : Vector2.zero;
         mergedPass = both && gap.magnitude < (mergedPass ? 40 : 32);
         if (mergedPass) you.anchoredPosition -= gap * .5f;
-        bool stagger = both && !mergedPass && Mathf.Abs(gap.x) < 180;
         if (controlledPassLabel != null)
-        {
             controlledPassLabel.text = mergedPass ? "Closest pass" : "You at pass";
-            controlledPassLabel.rectTransform.anchoredPosition = Vector2.up * (stagger && gap.y < 0 ? -30 : 30);
-        }
-        if (targetPassLabel != null)
-            targetPassLabel.rectTransform.anchoredPosition = Vector2.up * (stagger && gap.y >= 0 ? -30 : 30);
         if (you != null) UIHelpers.SetActive(you.gameObject, showYou);
         if (other != null) UIHelpers.SetActive(other.gameObject, showOther && !mergedPass);
+    }
+
+    private readonly Rect[] occupied = new Rect[10]; // three panels, four dots and three captions
+
+    private void PlaceEncounterLabels(Camera camera)
+    {
+        var live = refs.rendezvousTargetMarker;
+        var you = refs.rendezvousControlledEncounterMarker;
+        var other = refs.rendezvousTargetEncounterMarker;
+        var anchor = live ?? you ?? other;
+        if (!anchor || anchor.parent is not RectTransform area) return;
+
+        // The markers share a centered parent. Keep the dots at the projected locations
+        // and try the free sides of each dot, giving the live spacecraft name priority.
+        int count = 0;
+        void Reserve(RectTransform item)
+        {
+            if (!item || !item.gameObject.activeInHierarchy) return;
+            Vector2 min = area.InverseTransformPoint(item.TransformPoint(item.rect.min));
+            Vector2 max = area.InverseTransformPoint(item.TransformPoint(item.rect.max));
+            occupied[count++] = new Rect(min, max - min);
+        }
+        Reserve(planPanel.Surface);
+        Reserve(encounterPanel);
+        Reserve(DetailedTelemetry);
+        Reserve(live);
+        Reserve(you);
+        Reserve(other);
+        var craft = camera.WorldToViewportPoint(controlled.RenderPosition);
+        if (CameraVisibilityPolicy.IsInsideViewport(craft, 0))
+        {
+            var center = Rect.NormalizedToPoint(area.rect, craft);
+            occupied[count++] = new Rect(center - Vector2.one * 12, Vector2.one * 24);
+        }
+
+        var space = area.rect;
+        space.yMin += 96; // flight tabs and telemetry
+        space.yMax -= 90; // time controls
+        void Caption(RectTransform marker, TMP_Text label, bool name)
+        {
+            if (!marker || !marker.gameObject.activeInHierarchy || !label) return;
+            var point = marker.anchoredPosition;
+            var size = label.rectTransform.rect.size;
+            bool visible = TryPlaceCaption(point, size, name, space, occupied.AsSpan(0, count), out var offset);
+            if (label.enabled != visible) label.enabled = visible;
+            if (!visible) return;
+            label.rectTransform.anchoredPosition = offset;
+            label.alignment = offset.x > 0 ? TextAlignmentOptions.MidlineLeft :
+                offset.x < 0 ? TextAlignmentOptions.MidlineRight : TextAlignmentOptions.Midline;
+            occupied[count++] = new Rect(point + offset - size * .5f, size);
+        }
+        Caption(live, refs.rendezvousTargetMarkerText, true);
+        Caption(you, controlledPassLabel, false);
+        Caption(other, targetPassLabel, false);
+    }
+
+    internal static bool TryPlaceCaption(Vector2 point, Vector2 size, bool preferSide, Rect space,
+        ReadOnlySpan<Rect> occupied, out Vector2 offset)
+    {
+        var side = Vector2.right * ((point.x < 0 ? -1 : 1) * (size.x * .5f + 22));
+        var above = Vector2.up * (size.y * .5f + 18);
+        for (int i = 0; i < 4; i++)
+        {
+            offset = (i < 2) == preferSide ? side : above;
+            if (i % 2 != 0) offset = -offset;
+            var box = new Rect(point + offset - size * .5f, size);
+            if (!space.Contains(box.min) || !space.Contains(box.max)) continue;
+            bool free = true;
+            foreach (var rect in occupied)
+                if (box.Overlaps(rect)) { free = false; break; }
+            if (free) return true;
+        }
+        // At a crowded screen edge the dot still identifies the position.
+        offset = default;
+        return false;
     }
 
     private void UpdateTargetOrbit()
     {
         Color color = markerGraphic != null ? markerGraphic.color : new Color(1f, 0.65f, 0.1f);
         trajectories?.SetRendezvousOrbit(target,
-            gameplayVisible && controlled != null && target != null &&
+            controlled != null && target != null &&
             tracker != null && tracker.Mode != CameraMode.Free, color);
     }
 
@@ -749,7 +812,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private void ViewTarget()
     {
         RefreshSelection();
-        if (!open || !gameplayVisible || controlled == null || target == null || cameraMovement == null) return;
+        if (!open || controlled == null || target == null || cameraMovement == null) return;
         if (cameraMovement.IsRendezvousView) cameraMovement.ClearRendezvousFocus();
         else
         {
@@ -771,13 +834,25 @@ public sealed class RendezvousPanelUIController : IDisposable
     {
         if (markerFrame == Time.frameCount) return;
         markerFrame = Time.frameCount;
+        if (MarkersCovered)
+        {
+            SetMarkerVisible(false);
+            HideEncounterMarkers();
+            return;
+        }
         Camera camera = cameraMovement != null ? cameraMovement.MainCamera : null;
         // A pass happening now is already marked by the two live spacecraft.
-        if (camera != null && hasEncounter && open && gameplayVisible && target != null && runtime != null &&
+        if (camera != null && hasEncounter && open && target != null && runtime != null &&
             encounterEpoch + encounter.Seconds > runtime.SimulationTimeSeconds + .01)
             DrawPassMarkers(camera);
         else HideEncounterMarkers();
-        if (!gameplayVisible || tracker == null || tracker.Mode == CameraMode.Free ||
+        UpdateLiveMarker(camera);
+        if (open && camera && target && controlled) PlaceEncounterLabels(camera);
+    }
+
+    private void UpdateLiveMarker(Camera camera)
+    {
+        if (tracker == null || tracker.Mode == CameraMode.Free ||
             !IsEligible(controlled) || !IsEligible(target) || camera == null || markerCanvas == null ||
             refs.rendezvousTargetMarker == null)
         {
@@ -790,17 +865,45 @@ public sealed class RendezvousPanelUIController : IDisposable
             return;
         }
         SetMarkerVisible(true);
-        if (refs.rendezvousTargetMarkerText != null && Time.unscaledTime >= nextMarkerTextTime)
+        var caption = refs.rendezvousTargetMarkerText;
+        if (caption == null) return;
+        if (!open)
+        {
+            if (!caption.enabled) caption.enabled = true;
+            PlaceTargetLabel(refs.rendezvousTargetMarker, caption);
+        }
+        if (Time.unscaledTime >= nextMarkerTextTime)
         {
             nextMarkerTextTime = Time.unscaledTime + 0.1f;
-            string label = "Target: " + target.name;
+            string label = target.name;
             if (!open)
             {
                 double meters = math.distance(target.state.position, controlled.state.position) * SimulationUnits.MetersPerUnit;
                 if (double.IsFinite(meters)) label += "\n" + FormatDistance(meters);
             }
-            refs.rendezvousTargetMarkerText.text = label;
+            caption.text = label;
         }
+    }
+
+    // Leave the dot exactly on the spacecraft. Put the caption on the space
+    // side of the orbit, turning it inward before it reaches the side panels.
+    private static void PlaceTargetLabel(RectTransform marker, TMP_Text label)
+    {
+        if (marker.parent is not RectTransform area) return;
+        var point = marker.anchoredPosition;
+        var size = label.rectTransform.rect.size;
+        float side = point.x >= 0 ? 1 : -1;
+        float gap = Mathf.Abs(point.y) > 185 ? 56 : 24;
+        float inset = side > 0 ? 308 : 420;
+        if (Mathf.Abs(point.x) + size.x + gap > area.rect.width * .5f - inset)
+            side = -side;
+
+        // Keep the caption next to its dot, even when panning past the top row.
+        float halfHeight = area.rect.height * .5f;
+        float y = Mathf.Clamp(point.y, -halfHeight + 120, halfHeight - 334);
+        label.alignment = side > 0 ? TextAlignmentOptions.MidlineLeft : TextAlignmentOptions.MidlineRight;
+        label.rectTransform.anchoredPosition = new Vector2(side * (size.x * .5f + gap),
+            Mathf.Clamp(y - point.y, -48, 48));
     }
 
     /// <summary>Same-epoch physics states in world units. Positive range rate means separating.

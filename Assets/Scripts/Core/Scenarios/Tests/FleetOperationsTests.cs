@@ -845,7 +845,19 @@ public sealed partial class FleetOperationsTests
         Click("Choose command (50)");
         Click("Schedule maneuver");
         Click("Prograde");
-        for(int i=0;i<50;i++) map.TickFleet();
+        void Finish() { for(int i=0;i<55;i++) map.TickFleet(); }
+        Finish();
+        TMP_InputField Amount()=>root.GetComponentsInChildren<TMP_InputField>().Single(f=>f.name=="Command input 1");
+        // A fresh high-thrust order starts at one step. An explicitly smaller
+        // impulse still needs the operator to accept that duration.
+        Assert.AreEqual("0.02",Amount().text);
+        Assert.True(root.GetComponentsInChildren<Button>().Any(b=>b.interactable &&
+            b.GetComponentInChildren<TMP_Text>()?.text=="Confirm for 50 ready spacecraft"));
+        Click("Use delta-v");
+        Finish();
+        Amount().text="1";
+        Amount().onEndEdit.Invoke("1");
+        Finish();
         Click("Edit burn in 3D");
         bool Has(string value)=>root.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(value));
         Assert.IsTrue(Has("Preview only"));
@@ -858,7 +870,7 @@ public sealed partial class FleetOperationsTests
         Click("Edit burn in 3D");
         Click("Use 0.02 s");
         map.TickFleet(fleetKey:true);
-        for(int i=0;i<50;i++) map.TickFleet();
+        Finish();
         Assert.IsTrue(craft.All(b=>b.NextCommand==null));
         Click("Confirm for 50 ready spacecraft");
         Assert.IsTrue(craft.All(b=>math.abs(b.NextCommand.duration-.02)<1e-5));
@@ -2208,6 +2220,26 @@ public sealed partial class FleetOperationsTests
         Assert.Less(Quaternion.Angle(rotation,rig.transform.rotation),.1f);
         Assert.Greater(movement.distance,700);
         Assert.GreaterOrEqual(movement.maxCameraDistance,movement.distance);
+
+        // A long transfer extends left, where the maneuver panel would hide apogee.
+        camera.aspect = 16f / 9;
+        var axis = rotation * Vector3.right;
+        var transfer = new OrbitalParameters(true)
+        {
+            semiMajorAxis = 2100, apogeeRadius = 3500, perigeeRadius = 700,
+            apogeePosition = -axis * 3500, perigeePosition = axis * 700
+        };
+        movement.FitSelectedOrbit(planned: transfer);
+        float unobstructed = movement.distance;
+        var viewport = Rect.MinMaxRect(.275f, .08f, .85f, .8f);
+        movement.FitSelectedOrbit(viewport, transfer);
+        Assert.Greater(movement.distance, unobstructed);
+        rig.transform.position = earth ? Vector3.zero : craft[0].state.position.ToVector3();
+        camera.transform.localPosition = Vector3.back * movement.distance;
+        Assert.IsTrue(viewport.Contains(camera.WorldToViewportPoint(transfer.apogeePosition)));
+        Assert.IsTrue(viewport.Contains(camera.WorldToViewportPoint(transfer.perigeePosition)));
+        Assert.AreEqual(mode, ctx.CameraTracker.Mode);
+        Assert.Less(Quaternion.Angle(rotation, rig.transform.rotation), .1f);
     }
 
     [Test]
@@ -2337,6 +2369,42 @@ public sealed partial class FleetOperationsTests
         Assert.AreEqual(3,ctx.Uplinks.Stations.Budget);
         Assert.IsFalse(ctx.TimeController.IsPlanningHeld);
         map.Toggle();
+    }
+
+    [Test]
+    public void Station_pages_stop_at_each_end_and_maintenance_fields_keep_the_scheduled_window()
+    {
+        PrepareNetwork(2);
+        map.OpenFleet();
+        Click("Ground Track");
+        Click("Network setup");
+        Click("Global");
+        Click("Replace draft");
+
+        Button Control(string caption) => root.GetComponentsInChildren<Button>()
+            .Single(b => b.name == caption && b.transform.parent.name == "Network planner");
+        TMP_InputField Field(string title) => root.GetComponentsInChildren<TMP_InputField>().Single(f => f.name == title);
+        Assert.False(Control("Previous").interactable);
+        Click("Next");
+        Assert.False(Control("Next").interactable);
+        Click("Previous");
+        Click("View stations");
+        Field("Starts in (minutes)").text = "10";
+        Field("Duration (minutes)").text = "20";
+        Click("Schedule outage");
+        Assert.AreEqual("10", Field("Starts in (minutes)").text);
+        Assert.AreEqual("20", Field("Duration (minutes)").text);
+        Assert.Zero(map.Stations.Count);
+        Click("Apply network");
+        var applied = ctx.Uplinks.Stations.Capture().First();
+        Assert.AreEqual(1200, applied.offlineUntil - applied.offlineFrom);
+        Click("Network setup");
+        Assert.AreEqual("10", Field("Starts in (minutes)").text);
+        Assert.AreEqual("20", Field("Duration (minutes)").text);
+        Click("Clear outage");
+        Click("Discard");
+        Assert.AreEqual(applied.offlineUntil, ctx.Uplinks.Stations.Capture().First().offlineUntil);
+        Click("Back to Fleet");
     }
 
     [Test]

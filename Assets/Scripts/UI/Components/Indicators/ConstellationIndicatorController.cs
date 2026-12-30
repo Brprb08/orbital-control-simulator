@@ -6,7 +6,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
     private const int MaxInstancesPerBatch = 1023;
 
     [Header("Appearance")]
-    [SerializeField] private Color memberColor = new(0.92f, 0.24f, 1f, 1f);
+    [SerializeField] private Color memberColor = FlightTheme.Member;
     [Tooltip("Diamond diameter in screen pixels, independent of orbit altitude and zoom.")]
     [SerializeField, Min(1f)] private float markerSizePixels = 16f;
 
@@ -43,7 +43,8 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
         // Resolve against the same live camera selection as the coverage cones.
         // Tracking changes can suppress UI notifications during placement.
-        if (simulation?.UIRoot?.HideCurrentOrbit == true || mainCamera == null ||
+        if (simulation?.UIRoot?.FlightViewCovered == true || simulation?.UIRoot?.HideCurrentOrbit == true ||
+            mainCamera == null ||
             !CameraVisibilityPolicy.TryGetSelectedConstellation(cameraController, registry, out var activeConstellation, out _) ||
             !simulation.TrajectoryRenderer ||
             !CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera,
@@ -70,7 +71,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
             for (int m = 0; m < members.Count; m++)
             {
                 NBody body = members[m];
-                // The tracked craft already has the red target indicator.
+                // The tracked craft already has its own selection ring.
                 if (body == null || !body.isActiveAndEnabled || body == tracked)
                     continue;
 
@@ -138,7 +139,7 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
         if (memberMaterial == null)
             memberMaterial = CreateMaterial(memberColor);
-        if (firingMaterial == null) firingMaterial=CreateMaterial(new Color(1f,.63f,.12f,1f));
+        if (firingMaterial == null) firingMaterial=CreateMaterial(FlightTheme.Amber);
     }
 
     private static Mesh CreateDiamondMesh()

@@ -31,7 +31,9 @@ public class CameraController : MonoBehaviour, ICameraTracker
     private bool KeepGuidanceTarget()
     {
         if (_suppressUiSignals || context?.Uplinks.AwaitingGuidance(_state.CurrentBody) != true) return false;
-        context.Scenarios?.Notify("Rendezvous upload in progress. Wait for acknowledgment or withdraw it in Fleet Operations before switching spacecraft.");
+        context.Notify(context.CanCommandFleet
+            ? "Rendezvous upload in progress. Wait for acknowledgment or withdraw it in Fleet Operations before switching spacecraft."
+            : "Wait for the rendezvous upload to finish before switching spacecraft.");
         return true;
     }
 
@@ -543,10 +545,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
         if (_cameraMovement != null)
         {
             _cameraMovement.ClearFocus();
-            _cameraMovement.PointCameraTowardCentralBody(
-                Vector3.zero,
-                _cameraMovement.MainCamera.transform.position
-            );
+            _cameraMovement.FramePlacement();
         }
 
         _freeCamera?.TogglePlacementMode(true);

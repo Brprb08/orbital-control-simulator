@@ -1,6 +1,4 @@
 using TMPro;
-using UnityEngine;
-
 /// <summary>
 /// Controls placement mode and panel visibility. Field contents, feedback text,
 /// and input locking live in PlacementFieldsUI; object spawning lives in
@@ -16,6 +14,7 @@ public class PlacementUIController
 
     private PlacementMode Mode => refs.placementModeDropdown
         ? (PlacementMode)refs.placementModeDropdown.value : PlacementMode.Cartesian;
+    internal bool IsCartesian => Mode == PlacementMode.Cartesian;
     internal bool IsConstellation => Mode == PlacementMode.Constellation;
     private readonly TMP_Text randomLabel;
     private bool wasFree;
@@ -31,94 +30,26 @@ public class PlacementUIController
     public void Apply(UIRoot.Visibility view)
     {
         bool showPlacementControls = view.Placement && !view.Manual;
-        ShowPlacePanels(view.Placement, view.Manual);
+        var mode = Mode;
         UIHelpers.SetActive(refs.placementSelectPanel, showPlacementControls);
         UIHelpers.SetActive(refs.randomPlacementPanel, showPlacementControls);
-        // A pause only hides panels. Keep unfinished input intact for resume.
-        if (!view.Gameplay) return;
-
-        UIHelpers.SetInteractable(refs.placementModeDropdown, showPlacementControls);
-        UIHelpers.SetInteractable(refs.randomSatelliteButton, showPlacementControls);
+        UIHelpers.SetActive(refs.placeTLEPanel, showPlacementControls && mode == PlacementMode.TLE);
+        UIHelpers.SetActive(refs.objectPlacementPanel, showPlacementControls && mode == PlacementMode.Cartesian);
+        UIHelpers.SetActive(refs.placeKeplerPanel, showPlacementControls && mode == PlacementMode.Kepler);
+        UIHelpers.SetActive(refs.placeConstellationPanel, showPlacementControls && mode == PlacementMode.Constellation);
+        // Keep validation attached to its form when the mode or camera changes.
+        if (showPlacementControls && refs.feedbackPanel && mode != PlacementMode.Constellation)
+        {
+            var form = mode == PlacementMode.Kepler ? refs.placeKeplerPanel :
+                mode == PlacementMode.TLE ? refs.placeTLEPanel : refs.objectPlacementPanel;
+            if (form && refs.feedbackPanel.parent != form.transform)
+                refs.feedbackPanel.SetParent(form.transform, false);
+        }
         if (showPlacementControls && randomLabel)
             randomLabel.text = IsConstellation ? "Place Random Constellation" : "Place Random Satellite";
 
-        if (!view.Free && !wasFree) return;
-        SetManualInputState(showPlacementControls);
-        SetManualObjectControlsVisible(showPlacementControls && Mode == PlacementMode.Cartesian);
-
+        // The velocity preview hides the Cartesian form and keeps its draft until Free Cam ends.
         if (wasFree && !view.Free) objectPlacementManager?.ClearAllFields();
         wasFree = view.Free;
-    }
-
-    private void SetManualInputState(bool show)
-    {
-        bool manual = Mode == PlacementMode.Cartesian;
-
-        if (show)
-        {
-            UIHelpers.SetInteractable(refs.nameInputField, manual);
-            UIHelpers.SetInteractable(refs.positionInputField, manual);
-            UIHelpers.SetInteractable(refs.massInputField, manual);
-            UIHelpers.SetInteractable(refs.fuelMassInputField, manual);
-            UIHelpers.SetInteractable(refs.radiusInputField, manual);
-            UIHelpers.SetInteractable(refs.placeObjectButton, manual);
-        }
-        else
-        {
-            ClearAndDisableManualInputs();
-        }
-    }
-
-    private void ShowPlacePanels(bool show, bool showManualVelocityUi)
-    {
-        var mode = showManualVelocityUi ? PlacementMode.Cartesian : Mode;
-        UIHelpers.SetActive(refs.placeTLEPanel, show && mode == PlacementMode.TLE);
-        UIHelpers.SetActive(refs.objectPlacementPanel, show && mode == PlacementMode.Cartesian);
-        UIHelpers.SetActive(refs.placeKeplerPanel, show && mode == PlacementMode.Kepler);
-        UIHelpers.SetActive(refs.placeConstellationPanel, show && mode == PlacementMode.Constellation);
-    }
-
-    private void SetManualObjectControlsVisible(bool visible)
-    {
-        SetInputVisible(refs.nameInputField, visible);
-        SetInputVisible(refs.positionInputField, visible);
-        SetInputVisible(refs.massInputField, visible);
-        SetInputVisible(refs.fuelMassInputField, visible);
-        SetInputVisible(refs.radiusInputField, visible);
-
-        UIHelpers.SetActive(refs.placeObjectButton != null ? refs.placeObjectButton.gameObject : null, visible);
-
-        Transform panelRoot = refs.objectPlacementPanel != null ? refs.objectPlacementPanel.transform : null;
-        UIHelpers.SetChildActive(panelRoot, "Placement surface", visible);
-        UIHelpers.SetChildActive(panelRoot, "Txt_Name", visible);
-        UIHelpers.SetChildActive(panelRoot, "Txt_Position", visible);
-        UIHelpers.SetChildActive(panelRoot, "Txt_Mass", visible);
-        UIHelpers.SetChildActive(panelRoot, "Txt_FuelMass", visible);
-        UIHelpers.SetChildActive(panelRoot, "Txt_Radius", visible);
-    }
-
-    private static void SetInputVisible(TMP_InputField input, bool visible)
-    {
-        UIHelpers.SetActive(input != null ? input.gameObject : null, visible);
-    }
-
-    private void ClearAndDisableManualInputs()
-    {
-        UIHelpers.ClearInputs(
-            false,
-            refs.nameInputField,
-            refs.positionInputField,
-            refs.massInputField,
-            refs.radiusInputField
-        );
-
-        UIHelpers.SetInteractable(
-            false,
-            refs.nameInputField,
-            refs.positionInputField,
-            refs.massInputField,
-            refs.radiusInputField,
-            refs.placeObjectButton
-        );
     }
 }

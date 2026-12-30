@@ -118,8 +118,8 @@ public partial class ManeuverNodeManager
         if (node.marker == null)
             return;
 
-
-        ResolveNodeBurnTimeIntoFuture(node);
+        if (bodyRuntimeCoordinator)
+            node.burnTime = ManeuverNodeTiming.IgnitionTime(node, bodyService, bodyRuntimeCoordinator.SimulationTimeSeconds);
         if (AddingDraft && node.burnTime < GetLastManualBurnEnd() + 1f)
             node.burnTime = GetLastManualBurnEnd() + 1f;
         BuildNodeFixedStepSchedule(node);
@@ -129,13 +129,14 @@ public partial class ManeuverNodeManager
             var review=new FleetCommand.Review {Body=node.targetBody,Node=node};
             if (!context.Uplinks.Queue(new FleetCommand(),review))
             {
-                context.Scenarios?.Notify("Cannot queue burn. Check pending uplinks and allow more than 6 seconds before ignition.");
+                context.Notify("Cannot queue burn. Check pending uplinks and allow more than 6 seconds before ignition.");
                 return;
             }
             if (AddingDraft) RemoveDraftNode();
             else ClearNode();
             uiController?.SetEditingEnabled(false);
-            context.Scenarios?.Notify("Burn queued for upload. Check Fleet Operations > Uplinks.");
+            context.Notify(context.CanCommandFleet ? "Burn queued for upload. Check Fleet Operations > Ground log."
+                : "Burn queued for upload at the next ground contact.");
             return;
         }
 
@@ -157,9 +158,8 @@ public partial class ManeuverNodeManager
         if (tutorialController != null && tutorialController.inTutorialMode)
             tutorialController.hasPlacedNode = true;
 
-        trajectoryRenderer?.CommitPreviewAsPlannedManeuver();
-        trajectoryRenderer?.ClearPreview();
-        previewController?.RequestReadoutRefresh(node, immediate: true);
+        // The last edit may still be waiting for a full preview. Draw the quantized command.
+        previewController?.RestoreScheduledPreview(node);
 
         RefreshSetupNodeButtonState();
         uiController?.ClearManeuverFeedback();
@@ -177,11 +177,7 @@ public partial class ManeuverNodeManager
 
         double currentTime = bodyRuntimeCoordinator.SimulationTimeSeconds;
 
-        // Round upward so placement never starts early or shortens the requested burn.
-        double startStep = System.Math.Max(
-            System.Math.Ceiling((double)currentTime / scheduleDt),
-            System.Math.Ceiling((double)node.burnTime / scheduleDt)
-        );
+        double startStep = ManeuverNodeTiming.ManualStartStep(node.burnTime, currentTime);
         double burnSteps = ManeuverNodeTiming.DurationSteps(node.duration);
 
         // Legacy debug mirrors cannot represent long-running absolute schedules.
@@ -281,6 +277,15 @@ public partial class ManeuverNodeManager
         MarkAdjusted();
     }
 
+    private void OnBurnDirectionChangedFromUI(BurnType direction)
+    {
+        // Before a draft exists the dropdown only chooses the next burn.
+        if (draftNode == null || draftNode.isFinalized || draftNode.burnType == direction) return;
+        draftNode.burnType = direction;
+        previewController?.RequestPreview(draftNode, interactionActive: true);
+        MarkAdjusted();
+    }
+
     private void OnBurnDurationChangedFromUI(float newDuration)
     {
         burnDuration = newDuration;
@@ -314,23 +319,4 @@ public partial class ManeuverNodeManager
             ? uiController.GetBurnChoice()
             : BurnType.Prograde;
     }
-
-    private void ResolveNodeBurnTimeIntoFuture(ManeuverNode node)
-    {
-        if (node == null || bodyRuntimeCoordinator == null)
-            return;
-
-        if (node.hasPredictionSeed)
-            return;
-
-        if (!ManeuverNodeTiming.TryGetBoundOrbitPeriod(bodyService, node.targetBody, out float orbitalPeriod))
-            return;
-
-        node.burnTime = ManeuverNodeTiming.ResolveFutureBurnTime(
-            node.burnTime,
-            bodyRuntimeCoordinator.SimulationTimeSeconds,
-            orbitalPeriod
-        );
-    }
-
 }

@@ -29,58 +29,21 @@ public partial class ManeuverNodeUIController
         private Button precision;
         private TMP_Text precisionLabel;
 
-        public void LayoutRow(TMP_Text caption, float x, float y, float span, float smallStep, string hint = "Seconds")
+        public void BindPrecision(Button button, float span, float smallStep)
         {
-            if (!slider || !input || !decreaseButton || !increaseButton || !caption || precision) return;
-            var track = (RectTransform)slider.transform;
-            var field = (RectTransform)input.transform;
-            if (track.parent != field.parent || track.rect.width < 400) return;
+            if (!button || !slider) return;
             fineSpan = span;
             fineStep = smallStep;
-            FlightPanelStyle.Place(caption, x - 158, y, 124, 40);
-            caption.alignment = TextAlignmentOptions.MidlineLeft;
-            caption.color = FlightPanelStyle.Ink;
-            caption.enableAutoSizing = true;
-            caption.fontSizeMax = 18;
-            caption.fontSizeMin = 15;
-            FlightPanelStyle.Place(field, x + 12, y, 108, 40);
-            field.localScale = Vector3.one;
-            FlightPanelStyle.NumberField(input, caption.font, hint);
-            FlightPanelStyle.Place(track, x, y - 36, 440, 20);
-            FlightPanelStyle.StyleSlider(slider);
+            precision = button;
+            precisionLabel = button.GetComponentInChildren<TMP_Text>(true);
+            precision.onClick.AddListener(TogglePrecision);
+            precision.interactable = slider.interactable;
+            SetWindow(value);
+        }
 
-            void StepButton(Button button, float offset, string symbol)
-            {
-                FlightPanelStyle.StyleButton(button, x + offset, y, 40);
-                if (button.GetComponentInChildren<TMP_Text>(true) is TMP_Text text)
-                {
-                    text.rectTransform.anchoredPosition = Vector2.zero;
-                    text.rectTransform.localRotation = Quaternion.identity;
-                    text.font = caption.font;
-                    text.alignment = TextAlignmentOptions.Center;
-                    text.enableAutoSizing = false;
-                    text.fontSize = 22;
-                    text.text = symbol;
-                }
-            }
-            StepButton(decreaseButton, -70, "-");
-            StepButton(increaseButton, 94, "+");
-            var toggle=new GameObject(slider.name+" precision",typeof(RectTransform),typeof(Image),typeof(Button));
-            toggle.transform.SetParent(field.parent,false);
-            FlightPanelStyle.Place(toggle.transform, x + 171, y, 98, 40);
-            precision=toggle.GetComponent<Button>();
-            precision.targetGraphic=toggle.GetComponent<Image>();
-            precision.navigation=new Navigation {mode=Navigation.Mode.None};
-            precisionLabel=new GameObject("Caption",typeof(RectTransform),typeof(TextMeshProUGUI)).GetComponent<TMP_Text>();
-            precisionLabel.transform.SetParent(toggle.transform,false);
-            precisionLabel.rectTransform.sizeDelta=new Vector2(88,38);
-            precisionLabel.font=caption.font;
-            precisionLabel.fontSize=17;
-            precisionLabel.color=FlightPanelStyle.Ink;
-            precisionLabel.alignment=TextAlignmentOptions.Center;
-            precisionLabel.raycastTarget=false;
-            precision.onClick.AddListener(()=>{ fine=!fine; SetWindow(value); });
-            precision.interactable=slider.interactable;
+        private void TogglePrecision()
+        {
+            fine = !fine;
             SetWindow(value);
         }
 
@@ -95,8 +58,13 @@ public partial class ManeuverNodeUIController
             slider.SetValueWithoutNotify(center);
             suppressSync=false;
             if (!precision) return;
-            precision.image.color = fine ? FlightPanelStyle.Primary : FlightPanelStyle.Secondary;
-            precisionLabel.text=fine ? "Full range" : "Fine";
+            if (precision.image) precision.image.color = fine ? FlightTheme.Primary : FlightTheme.Control;
+            UpdatePrecisionLabel();
+        }
+
+        private void UpdatePrecisionLabel()
+        {
+            if (precisionLabel) precisionLabel.text = !precision.interactable ? "Locked" : fine ? "Full range" : "Fine";
         }
 
         private void OnSubmit(string _)
@@ -186,7 +154,7 @@ public partial class ManeuverNodeUIController
                 input.onSubmit.RemoveListener(OnSubmit);
             }
 
-            if (precision) precision.onClick.RemoveAllListeners();
+            if (precision) precision.onClick.RemoveListener(TogglePrecision);
             ClearStepButton(decreaseButton);
             ClearStepButton(increaseButton);
         }
@@ -222,6 +190,7 @@ public partial class ManeuverNodeUIController
                 input.interactable = interactable;
 
             SetButtonInteractable(precision, interactable);
+            UpdatePrecisionLabel();
             SetButtonInteractable(decreaseButton, interactable);
             SetButtonInteractable(increaseButton, interactable);
         }

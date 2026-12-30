@@ -10,6 +10,10 @@ public class FlightUIController
     }
 
     private readonly UIReferences.Flight refs;
+    private readonly UnityEngine.UI.Button thrust;
+    private readonly TMPro.TMP_Text thrustLabel;
+    private readonly string thrustCaption;
+    private readonly ICameraTracker tracker;
     private readonly ManeuverNodeManager maneuverNodeManager;
     private readonly EnginePanelUIController enginePanel;
     private readonly RendezvousPanelUIController rendezvousPanel;
@@ -20,6 +24,13 @@ public class FlightUIController
     public FlightUIController(UIReferences refs, SimContext ctx, Action onRendezvousModeChanged)
     {
         this.refs = refs.flight;
+        tracker = ctx?.CameraTracker;
+        if (this.refs.thrustButtons)
+        {
+            thrust = this.refs.thrustButtons.GetComponentInChildren<UnityEngine.UI.Button>(true);
+            if (thrust) thrustLabel = thrust.GetComponentInChildren<TMPro.TMP_Text>(true);
+            if (thrustLabel) thrustCaption = thrustLabel.text;
+        }
         maneuverNodeManager = ctx != null ? ctx.ManeuverNodeManager : null;
         enginePanel = new EnginePanelUIController(refs.engine, ctx?.CameraTracker, maneuverNodeManager);
         rendezvousPanel = new RendezvousPanelUIController(refs.rendezvous, ctx?.CameraTracker, ctx?.BodyService,
@@ -84,6 +95,16 @@ public class FlightUIController
         UIHelpers.SetInteractable(attitudeButton, !ShouldLockBurnMode());
         UIHelpers.SetActive(refs.burnControlsPanel, view.FlightTabs);
         UIHelpers.SetActive(refs.thrustButtons, visible && freeThrust);
+        if (thrust && visible && freeThrust)
+        {
+            var ship = tracker?.CurrentBody;
+            UIHelpers.SetInteractable(thrust, view.Running && ship && ship.HasUsableThrust);
+            if (thrustLabel)
+                thrustLabel.text = !ship ? "Select a satellite"
+                    : !ship.HasUsableThrust ? ship.EffectiveThrustNewtons <= 0 ? "Engine thrust is zero" : "Out of fuel"
+                    : !view.Running ? "Resume to thrust"
+                    : ship.isThrusting ? "Release to stop" : thrustCaption;
+        }
         UIHelpers.SetActive(refs.attitudeControlPanel, visible && freeThrust);
         UIHelpers.SetActive(refs.maneuverNodePanel, visible && !freeThrust);
         RefreshButtonLabel();

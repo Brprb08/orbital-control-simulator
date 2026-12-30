@@ -165,8 +165,10 @@ internal sealed partial class GroundTrackMap
         nextStation.gameObject.SetActive(p.Sites.Count > 1);
         liveSites.rectTransform.sizeDelta = new Vector2(p.Sites.Count > 1 ? 370 : 526, 46);
         liveSites.rectTransform.anchoredPosition = new Vector2(p.Sites.Count > 1 ? -78 : 0, 152);
-        liveSites.text = p.ActiveSite < 0 ? "Place a station on the map for contact and outage times." :
-            $"{active}/{p.Sites.Count} online<pos=48%>GS{stations.Id(p.ActiveSite):00}   {focusLinks} links";
+        liveSites.text = p.ActiveSite >= 0
+            ? $"{active}/{p.Sites.Count} online<pos=48%>GS{stations.Id(p.ActiveSite):00}   {focusLinks} links"
+            : stations.Editable ? "Place a station on the map for contact and outage times."
+            : p.Sites.Count > 0 ? "Select a station for contact and outage times." : "No stations in this mission.";
     }
 
     private void LaunchForecast(GroundTrackPlot p, double now)

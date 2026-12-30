@@ -34,7 +34,7 @@ internal sealed partial class GroundTrackMap
         private bool CurrentGroup(out ConstellationRecord group)
         {
             group = null;
-            return !Ctx.IsMission && current?.Member && Ctx.ConstellationRegistry &&
+            return Ctx.CanCommandFleet && current?.Member && Ctx.ConstellationRegistry &&
                 Ctx.ConstellationRegistry.TryGetPlaneForBody(current.Body, out group, out _);
         }
 

@@ -13,6 +13,7 @@ public class FreeCamera : MonoBehaviour
 
     [Header("Free Camera State")]
     private bool isFreeMode = false;
+    private bool rotating;
 
     [Header("Camera Rotation")]
     private float yaw = 0f;
@@ -64,7 +65,9 @@ public class FreeCamera : MonoBehaviour
     /// <summary>Applies right-mouse drag look with clamped pitch.</summary>
     private void HandleRotation()
     {
-        if (Input.GetMouseButton(1))
+        if (Input.GetMouseButtonDown(1)) rotating = !UIHelpers.PointerOverUI(Input.mousePosition);
+        if (!Input.GetMouseButton(1)) rotating = false;
+        if (rotating)
         {
             // Mouse axes already report displacement. Preserve the old sensitivity at 60 FPS.
             float degreesPerUnit = rotationSensitivity / 60f;
@@ -81,13 +84,14 @@ public class FreeCamera : MonoBehaviour
     /// </summary>
     public void TogglePlacementMode(bool enable)
     {
+        rotating = false;
         isFreeMode = enable;
 
         if (isFreeMode)
         {
             Vector3 currentEuler = transform.rotation.eulerAngles;
             yaw = currentEuler.y;
-            pitch = Mathf.Clamp(currentEuler.x, -89f, 89f);
+            pitch = Mathf.Clamp(Mathf.DeltaAngle(0f, currentEuler.x), -89f, 89f);
             transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
         }
     }

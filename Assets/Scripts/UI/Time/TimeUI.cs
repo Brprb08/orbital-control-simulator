@@ -5,6 +5,7 @@ public class TimeUI
 {
     private readonly UIReferences.TimeControls refs;
 
+    private FlightGlyph pauseIcon;
     private UnityAction<float> onSliderChanged;
     private UnityAction onPauseClicked;
     private float selectedWarp = 1f;
@@ -52,6 +53,7 @@ public class TimeUI
 
         if (refs.pauseButton != null)
         {
+            pauseIcon = refs.pauseButton.GetComponentInChildren<FlightGlyph>(true);
             refs.pauseButton.onClick.AddListener(onPauseClicked);
         }
 
@@ -105,7 +107,7 @@ public class TimeUI
     public void SetThrustLimitVisible(bool visible)
     {
         if (refs.timeScaleTitle)
-            refs.timeScaleTitle.text = visible ? "Thrust limit" : "Time Scale";
+            refs.timeScaleTitle.text = visible ? "Thrust limit" : "Time scale";
     }
 
     public void SetTimeScaleText(float scale)
@@ -122,6 +124,7 @@ public class TimeUI
 
     public void SetPauseButtonText(bool paused)
     {
+        if (pauseIcon) pauseIcon.SetSymbol(paused ? FlightGlyph.Symbol.Play : FlightGlyph.Symbol.Pause);
         if (refs.pauseButtonText != null)
             refs.pauseButtonText.text = paused ? "Resume" : "Pause";
     }

@@ -4,6 +4,19 @@ using System.Collections.Generic;
 using Unity.Mathematics;
 using UnityEngine;
 
+// Match the flight panel in the picker, preview, uplink queue and history.
+// Keep enum names and numeric IDs stable for saved scenarios.
+internal static class FleetPointingLabels
+{
+    internal static string ToDisplayName(this AttitudeController.PointingMode mode) => mode switch
+    {
+        AttitudeController.PointingMode.Velocity => "Prograde",
+        AttitudeController.PointingMode.AntiNormal => "Anti-Normal",
+        AttitudeController.PointingMode.HoldCurrent => "Lock attitude",
+        _ => mode.ToString()
+    };
+}
+
 // A review is a proposal, never a live flight node. The UI holds simulation time until
 // dismissal and revalidates locks, membership, contact and queue identity on submission.
 internal sealed class FleetCommand
@@ -46,7 +59,10 @@ internal sealed class FleetCommand
 
     internal string Blocked(SimContext ctx,NBody b,bool receiving=false)
     {
-        if (!b || !b.isActiveAndEnabled || b.isCentralBody || b.isReferenceOrbit || ctx.IsMission ||
+        // Single-ship planning uses the same radio for delivery and cancellation as fleet orders.
+        bool manualCancel = Action == Kind.Cancel && ctx.GroundControl && ctx.CameraTracker?.CurrentBody == b;
+        if (!b || !b.isActiveAndEnabled || b.isCentralBody || b.isReferenceOrbit || ctx.IsMissionReview ||
+            (!receiving && !manualCancel && !ctx.CanCommandFleet) ||
             ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || ctx.BodyRuntimeCoordinator.IsImpactHeld(b)) return "Unavailable";
         var manager=ctx.ManeuverNodeManager;
         if (!receiving && ctx.Maintenance.Busy(b)) return "Station keeping onboard. Cancel it in Activity first.";
@@ -63,10 +79,11 @@ internal sealed class FleetCommand
             if (!b.GetComponent<AttitudeController>()) return "No attitude controller";
             if (manager.NextFor(b)?.burnTime<=Epoch+ScheduledBurn.AttitudeLeadTime) return "Preparing for burn";
         }
+        if (Action==Kind.Engine && !ctx.CanEditEngines) return "Engine settings are fixed for this mission";
         if (Action==Kind.Engine && (!b.CanEditFlightConfiguration || manager.PlanUses(b))) return "Schedule locked";
         if (Action==Kind.Burn)
         {
-            if (b.MissionEngineLocked || manager.CountFor(b) >= ManeuverNodeManager.MaxManualNodes)
+            if (manager.CountFor(b) >= ManeuverNodeManager.MaxManualNodes)
                 return "Queue full or locked";
             if (!receiving && ctx.GroundControl && !Flexible && ctx.Uplinks.Pending.Any(t=>t.Body==b && t.Data.Flexible))
                 return "Wait for flexible orders before fixing ignition";
@@ -96,7 +113,7 @@ internal sealed class FleetCommand
                 r.Description=$"Remove {r.Count} scheduled burn(s)";
                 break;
             case Kind.Point:
-                r.Description=$"{b.GetComponent<AttitudeController>().mode}  to  {Pointing}";
+                r.Description=$"{b.GetComponent<AttitudeController>().mode.ToDisplayName()}  to  {Pointing.ToDisplayName()}";
                 break;
             case Kind.Engine:
                 if (!(Amount>=0 && Amount<=NBody.MaxThrustNewtons && Isp>=SimulationLimits.MinIspSeconds &&
@@ -480,6 +497,7 @@ internal sealed class FleetCommand
 
     internal bool Execute(SimContext ctx,Review review)
     {
+        if (ctx.IsMissionReview || (Action == Kind.Engine && !ctx.CanEditEngines)) return false;
         var manager=ctx.ManeuverNodeManager;
         var b=review.Body;
         switch (Action)
@@ -501,7 +519,7 @@ internal sealed class FleetCommand
                 break;
             case Kind.Point:
                 b.GetComponent<AttitudeController>().SetMode(Pointing);
-                b.LogCommand("Attitude "+Pointing);
+                b.LogCommand("Attitude "+Pointing.ToDisplayName());
                 break;
             case Kind.Cancel:
                 manager.CancelFor(b);

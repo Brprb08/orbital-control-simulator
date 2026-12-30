@@ -27,7 +27,7 @@ internal sealed class GpPlacementUI
                 label.text = "Optional name or batch prefix";
         }
         if (ui.tleMassInputField && ui.tleMassInputField.placeholder is TMP_Text mass)
-            mass.text = "Dry mass per satellite (kg)";
+            mass.text = "500 to 1,000,000 per satellite";
         ui.tleLine1InputField.lineType = TMP_InputField.LineType.MultiLineNewline;
         // The fixed-width TLE row should not wrap a pasted 69-character line.
         if (ui.tleLine1InputField.textComponent)

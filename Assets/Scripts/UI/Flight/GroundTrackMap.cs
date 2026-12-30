@@ -60,8 +60,8 @@ internal sealed partial class GroundTrackMap
         Text(frame, "GROUND TRACK", -663, 531, 210, 25, TextAlignmentOptions.MidlineLeft);
         clock = Text(frame, "", -462, 531, 178, 17, TextAlignmentOptions.MidlineLeft);
         Button("Analysis", -286, 531, 150, ToggleAnalysis);
-        Button("Edit Orbit", -123, 531, 154, () => OpenEditor(selected));
-        Button("Network setup", 56, 531, 180, OpenNetwork);
+        if (ctx.CanEditOrbits) Button("Edit orbit", -123, 531, 154, () => OpenEditor(selected));
+        if (stations.Editable) Button("Network setup", 56, 531, 180, OpenNetwork);
         mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
         bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
@@ -148,7 +148,7 @@ internal sealed partial class GroundTrackMap
         label.fontSizeMax = size;
         label.fontSizeMin = 13;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         label.text = value;
         return label;
     }
@@ -166,6 +166,21 @@ internal sealed partial class GroundTrackMap
         return Text(rect, caption, 0, 0, width - 12, 20);
     }
 
+    // Pop just the top tool. In particular, leaving a station draft uses the
+    // exact same apply/discard guard as the network's Back button.
+    internal bool Back()
+    {
+        if (Editing) CloseEditor();
+        else if (pickerBlock.gameObject.activeSelf) ClosePicker();
+        else if (network != null) network.Back();
+        else if (Analyzing) CloseAnalysis();
+        else if (FlightCommunications) CloseFlightCommunications();
+        else if (panel.gameObject.activeSelf) panel.gameObject.SetActive(false);
+        else if (IsOpen) Toggle();
+        else return false;
+        return true;
+    }
+
     public void Toggle()
     {
         if (IsOpen)
@@ -178,7 +193,7 @@ internal sealed partial class GroundTrackMap
             root.gameObject.SetActive(false);
             bool back=returnToFleet;
             returnToFleet=false;
-            if (back && ctx.BodyService.CentralBody && ctx.BodyService.SatelliteCount>0)
+            if (back && ctx.CanCommandFleet && ctx.BodyService.CentralBody && ctx.BodyService.SatelliteCount>0)
                 operations.Show(returning:true);
             return;
         }
@@ -271,6 +286,7 @@ internal sealed partial class GroundTrackMap
     {
         if (remove)
         {
+            if (!stations.Editable) return;
             ctx.Scenarios?.Modified();
             if (plot.ActiveSite > index) plot.ActiveSite--;
             stations.RemoveAt(index);
@@ -350,6 +366,8 @@ internal sealed partial class GroundTrackMap
         if (coverage == 2 && bodies.Count > GroundTrackPlot.FleetLimit) coverage = 0;
         plot.Coverage = coverage;
         plot.Selected = bodies.IndexOf(selected);
+        plot.Survey = ctx.UIRoot?.References?.Missions?.Survey;
+        if (plot.Survey != null) plot.SurveyHour = plot.Survey.CurrentHour;
         RefreshLive(central, local);
         RefreshCommunications();
         heatLayer.enabled = coverage == 3;
@@ -359,7 +377,9 @@ internal sealed partial class GroundTrackMap
         footprint.text = coverage == 3 ? "Link heatmap" : coverage == 1 ? "Selected footprint" : coverage == 2 ? "All footprints" : "None";
         bodyName.text = selected.name;
         string status = ctx.TimeController.ActiveTimeScale > 0 ? "LIVE" : "PAUSED";
-        clock.text = $"{Cyan}{status}</color>    /    {bodies.Count} of {fleet.Count} shown";
+        clock.text = ctx.UIRoot?.ApproachPending == true
+            ? "<color=#FFC166>Close approach   [M]</color>"
+            : $"{Cyan}{status}</color>    /    {bodies.Count} of {fleet.Count} shown";
         var position = selected.state.position - central.state.position;
         var velocity = selected.state.velocity - central.state.velocity;
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
@@ -428,18 +448,23 @@ internal sealed partial class GroundTrackMap
         }
         if (coverage == 3)
             legend.text = "LINKS AVAILABLE      <color=#A5B4D2>0</color>       <color=#718FFF>1</color>       <color=#42BEFF>2-3</color>       <color=#37E9B8>4-5</color>       <color=#FFCB58>6-8</color>       <color=#FF7967>9+</color>         /         Beam and elevation limits applied";
+        if (plot.Survey is { } survey)
+            legend.text = survey.Stations.Length == 0
+                ? $"NORTH ATLANTIC     /     First hour     /     {survey.Percent(0):F1}%     <color=#44E3BD>Visited</color>    <color=#FF9577>Not yet seen</color>"
+                : $"NORTH ATLANTIC     /     Hour {survey.CurrentHour + 1} of 24     /     {survey.Percent(survey.CurrentHour):F1}%    " +
+                $"<color=#44E3BD>Visited</color>    <color=#FF9577>Not yet seen</color>         Ground contact    {survey.Reached} / {survey.Total}";
         if (site.HasValue)
         {
             var line = current - Wgs84.Site(site.Value, central.radius);
             float elevation = 90 - Vector3.Angle(line, site.Value);
             string reason = !rule.Online() ? "Unavailable" : visible ? "Linked" : Vector3.Dot(line, site.Value) <= 0
                 ? "Below horizon" : !Mask.InBeam(current, line) ? "Outside beam" : "Below min elevation";
-            station.text = $"<color=#79FFD2>{stations.Name(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>Right-click to remove</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
+            string action = !stations.Editable ? "Fixed station" : stations.BudgetFull ? "Station limit reached" :
+                plot.Sites.Count >= 64 ? "64 station limit" : "Right-click to remove";
+            station.text = $"<color=#79FFD2>{stations.Name(plot.ActiveSite)}   /   {(rule.Online() ? counts[plot.ActiveSite]+" links" : "Offline")}</color>    <size=80%>{action}</size>    {GroundTrackPlot.Coordinates(site.Value)}\nSelected  {elevation:F1}\u00b0     /     {reason}    {contact}";
         }
-        else station.text = "Click a satellite to inspect its track\nClick the map to add ground stations";
-        if (stations.BudgetFull) station.text=station.text.Replace("Right-click to remove","Station limit reached");
-        else if (plot.Sites.Count >= 64)
-            station.text = station.text.Replace("Right-click to remove", "64 station limit");
+        else station.text = "Click a satellite to inspect its track\n" +
+            (stations.Editable ? "Click the map to add ground stations" : "Ground stations are fixed for this mission");
         plot.SetVerticesDirty();
     }
 }

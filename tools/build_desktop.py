@@ -88,7 +88,7 @@ def package(player, target, label, release):
     (player / "Start Here.txt").write_text(
         f"Orbital Control Simulator   {label}\n\n"
         f"Extract the entire ZIP first. Keep the files together and open {entry.name}.\n"
-        "Choose Start with tutorial or Default simulation. Try Missions > A Little Higher on Easy.\n"
+        "Choose Start sandbox, Missions or Start with tutorial. Try Missions > Orbital Basics > A Little Higher on Easy.\n"
         "F11 switches between fullscreen and a resizable window. Esc opens the simulation menu. Ctrl+S saves your sandbox.\n", encoding="utf-8")
 
     name = f"{APP}-{label}-{target}.zip"

@@ -55,10 +55,10 @@ internal sealed class GroundUplinks
         internal Kind Action => (Kind)Data.kind;
         internal string Name => Action switch {
             Kind.Burn=>Data.maintainSpacing ? "Station keeping" : Data.burns.Length==2 ? "Transfer" : ((BurnType)Data.burns[0].type).ToDisplayName(),
-            Kind.Point=>"Point "+(AttitudeController.PointingMode)Data.pointing, Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
+            Kind.Point=>"Point "+((AttitudeController.PointingMode)Data.pointing).ToDisplayName(), Kind.Engine=>"Engine", Kind.Guidance=>"Rendezvous",
             Kind.Cancel when Data.cancelMaintenance!=null=>"Cancel correction", _=>"Cancel plan"
         };
-        internal string State => Data.station==0 ? Data.progress>0 ? "Interrupted" : "Queued" :
+        internal string State => Data.deferUntil > 0 ? "Deferred" : Data.station==0 ? Data.progress>0 ? "Interrupted" : "Queued" :
             Data.progress>=Seconds-1 ? "Awaiting ACK" : "Uploading";
     }
 
@@ -90,7 +90,8 @@ internal sealed class GroundUplinks
     internal GroundUplinks(SimContext context)
     {
         ctx = context;
-        Stations = new GroundStations(ReleaseStation);
+        Stations = new GroundStations(ReleaseStation, context.Mission?.AllowNetworkEdit ?? true);
+        context.Mission?.InitializeNetwork(Stations);
         Stations.Changed += () => { pool = null; StationRevision++; };
     }
     internal bool Active => ctx.GroundControl && pending.Count>0;
@@ -104,6 +105,19 @@ internal sealed class GroundUplinks
         foreach(var t in pending) if (t.Body==b) return t;
         return null;
     }
+    internal bool CanDefer(Ticket t) => t != null && t.Body && t.Action == Kind.Burn &&
+        First(t.Body) == t && t.Data.progress == 0 && t.Data.station == 0 && t.Data.deferUntil <= Now;
+
+    // Only a waiting head of queue may yield its place. Its original ignition
+    // deadline and every dependent order remain in force.
+    internal bool Defer(Ticket t, double until)
+    {
+        if (!CanDefer(t) || !double.IsFinite(until) || until <= Now) return false;
+        t.Data.deferUntil = Math.Min(until, t.Data.deadline);
+        Log(t, "deferred for an avoidance upload");
+        return true;
+    }
+
     internal IEnumerable<ManeuverNode> WaitingBurns(NBody b)
     {
         double earliest=Now;
@@ -155,6 +169,8 @@ internal sealed class GroundUplinks
         if (p==null || !Guid.TryParseExact(p.id,"N",out _) || !ids.Contains(p.body) ||
             !Enum.IsDefined(typeof(Kind),p.kind) || !(p.created>=0 && p.created<=now &&
             p.deadline>p.created && double.IsFinite(p.deadline) && p.progress>=0 && p.progress<Seconds)) return false;
+        if (!(p.deferUntil >= 0 && p.deferUntil <= p.deadline) ||
+            p.deferUntil > 0 && (p.progress != 0 || p.station != 0 || (Kind)p.kind != Kind.Burn)) return false;
         bool Plan(ScenarioPlan.Command[] burns) =>
             new ScenarioPlan {body=p.body,burns=burns}.Valid(ids,p.created);
         if (p.prior!=null && !Plan(p.prior)) return false;
@@ -274,7 +290,7 @@ internal sealed class GroundUplinks
     internal bool Queue(FleetCommand command,FleetCommand.Review review)
     {
         var b=review.Body;
-        if (!ctx.GroundControl || Conflict(b,command.Action)!=null) return false;
+        if (!ctx.GroundControl || ctx.IsMissionReview || Conflict(b,command.Action)!=null) return false;
         if (command.Action==Kind.Burn && !command.Flexible && pending.Any(t=>t.Body==b && t.Data.Flexible)) return false;
         var prior=ctx.ManeuverNodeManager.OrdersFor(b).Concat(WaitingBurns(b)).ToArray();
         var packet=new Upload {
@@ -556,7 +572,8 @@ internal sealed class GroundUplinks
             internal Radio Radio;
             internal Packet Next;
             internal int Station;
-            internal double Left, Deadline;
+            internal double Left, Deadline, Wait;
+            internal Ticket Order;
             internal bool Target, Burn, Expired;
         }
 
@@ -569,7 +586,14 @@ internal sealed class GroundUplinks
         internal int Missing { get; private set; }
         internal double Completion => elapsed;
 
-        internal Coordination(GroundUplinks network, NBody[] members, double lifetime = 0)
+        private Radio watch;
+        internal Ticket Competing { get; private set; }
+        internal double ContactStart { get; private set; } = -1;
+        internal double ContactEnd { get; private set; } = -1;
+        private double lastLinked;
+
+        internal Coordination(GroundUplinks network, NBody[] members, double lifetime = 0,
+            NBody inspect = null, Ticket defer = null, double deferSeconds = 0)
         {
             var earth = network.ctx.BodyService.CentralBody;
             var local = Quaternion.Inverse(earth.transform.rotation);
@@ -586,7 +610,8 @@ internal sealed class GroundUplinks
                     radios.Add(body, radio = new Radio(body, path));
                 }
                 var packet = new Packet {
-                    Radio = radio, Deadline = deadline, Station = ticket?.Data.station ?? 0,
+                    Radio = radio, Deadline = deadline, Station = ticket?.Data.station ?? 0, Order = ticket,
+                    Wait = ticket == null ? 0 : ticket == defer ? deferSeconds : ticket.Data.deferUntil - epoch,
                     Left = Seconds - (ticket?.Data.progress ?? 0), Target = ticket == null,
                     Burn = ticket == null || ticket.Action == Kind.Burn
                 };
@@ -601,6 +626,7 @@ internal sealed class GroundUplinks
                 Add(body, lifetime > 0 ? lifetime : Never - epoch);
                 Missing++;
             }
+            if (inspect) radios.TryGetValue(inspect, out watch);
             // Stable ties match submission order. Only each radio's head is eligible.
             packets = packets.OrderBy(p => p.Deadline).ToList();
         }
@@ -640,9 +666,24 @@ internal sealed class GroundUplinks
             {
                 if (p.Expired) continue;
                 targetsLeft |= p.Target;
+                if (p.Wait > elapsed) { dt = Math.Min(dt, p.Wait - elapsed); continue; }
                 if (pool.Available > 0 && p.Radio.Head == p && p.Station == 0) Allocate(p, false);
             }
             if (!targetsLeft) return false;
+            if (watch != null && watch.At(mu, elapsed, out var current))
+            {
+                if (pool.Linked(current, elapsed))
+                {
+                    if (ContactStart < 0) ContactStart = elapsed;
+                    lastLinked = elapsed;
+                    if (watch.Head?.Station == 0 && Competing == null)
+                        foreach (var busy in transmitting)
+                            if (busy.Order != null && busy.Radio != watch && busy.Order.Data.progress == 0 &&
+                                busy.Order.Data.station == 0 && busy.Order.Action == Kind.Burn &&
+                                pool.Visible(current, busy.Station)) { Competing = busy.Order; break; }
+                }
+                else if (ContactStart >= 0 && ContactEnd < 0) ContactEnd = lastLinked;
+            }
             foreach (var p in transmitting) dt = Math.Min(dt, p.Left);
             elapsed += dt;
             foreach (var p in transmitting)
@@ -680,6 +721,8 @@ internal sealed class GroundUplinks
             var p=t.Data;
             dt=Math.Min(dt,p.deadline-now);
             if (!seen.Add(t.Body)) { p.station=0; continue; }
+            if (p.deferUntil > now) { dt = Math.Min(dt, p.deferUntil - now); continue; }
+            p.deferUntil = 0;
             if (PauseForBurn(t)) continue;
             if (p.station!=0 && pool.Claim(Position(t.Body),p.station)==0)
             {

@@ -31,12 +31,14 @@ public class RandomSatelliteSpawner : MonoBehaviour
 
     private ICameraTracker cameraTracker;
     private UIRoot ui;
+    private SimContext context;
 
     /// <summary>
     /// Injects the sim context and caches core references.
     /// </summary>
     public void Initialize(SimContext ctx)
     {
+        context = ctx;
         cameraTracker = ctx.CameraTracker;
         ui = ctx.UIRoot;
         placementManager = ctx.ObjectPlacementManager;
@@ -100,6 +102,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
     /// </summary>
     private bool CanStartPlacement()
     {
+        if (context?.CanPlace == false) return false;
         if (cameraTracker == null)
         {
             Debug.LogWarning("RandomSatelliteSpawner: CameraTracker not set.");
@@ -144,7 +147,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
         int available = satelliteSpawner.RemainingSatelliteSlots;
         if (available == 0)
         {
-            placementManager.SetFeedback(SimulationLimits.SatelliteLimitMessage);
+            placementManager.SetFeedback(context.BodyService.LimitMessage);
             return;
         }
         int placed = 0;
@@ -173,7 +176,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
         }
 
         if (placed == available)
-            placementManager.SetFeedback($"Spawned {placed} satellite(s). {SimulationLimits.SatelliteLimitMessage}");
+            placementManager.SetFeedback($"Spawned {placed} satellite(s). {context.BodyService.LimitMessage}");
         Debug.Log($"RandomSatelliteSpawner: Spawned {placed}/{count} random satellite(s).");
     }
 

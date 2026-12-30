@@ -559,6 +559,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     }
 
     private RectTransform controls;
+    internal RectTransform Surface => controls;
     private TMP_Text heading;
     private const float Center = -676, Bottom = -499;
 
@@ -576,7 +577,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             selection.fontSizeMin = 15;
             selection.alignment = TextAlignmentOptions.MidlineRight;
             selection.textWrappingMode = TextWrappingModes.NoWrap;
-            selection.overflowMode = TextOverflowModes.Ellipsis;
+            selection.overflowMode = TextOverflowModes.Truncate;
         }
 
         void Field(UnityEngine.UI.Selectable field, float offset = 0, float width = 440)

@@ -43,15 +43,19 @@ internal sealed class MissionSession
     }
 
     // Called by the additive scene's bootstrap before BodyService discovers its bodies.
-    public static bool Prepare(Scene scene)
+    public static MissionDefinition Prepare(Scene scene)
     {
-        if (current == null || scene == current.home || scene.path != current.home.path) return false;
+        if (current == null || scene == current.home || scene.path != current.home.path) return null;
         foreach (var body in Object.FindObjectsByType<NBody>(FindObjectsSortMode.None))
             if (body.gameObject.scene == scene && !body.isCentralBody) body.gameObject.SetActive(false);
-        return true;
+        return current.mission;
     }
 
-    public static void Bind(MissionConsole console) => current.flight = console;
+    public static void Bind(MissionConsole console)
+    {
+        current.flight = console;
+        console.RestoreDesignsFrom(current.sandbox);
+    }
 
     private void Load()
     {
@@ -79,15 +83,16 @@ internal sealed class MissionSession
         }
     }
 
-    public static void Leave(MissionDefinition next)
+    public static void Leave(MissionDefinition next, bool returnToSandbox = false)
     {
         if (current?.flight == null) return;
-        current.Unload(current.flight.gameObject.scene, next);
+        current.Unload(current.flight.gameObject.scene, next, returnToSandbox);
     }
 
-    private void Unload(Scene scene, MissionDefinition next)
+    private void Unload(Scene scene, MissionDefinition next, bool returnToSandbox = false)
     {
         TransitionCamera.Begin();
+        if (flight) sandbox.RestoreDesignsFrom(flight);
         flight = null;
         Time.timeScale = 0;
         SceneManager.SetActiveScene(home);
@@ -104,7 +109,7 @@ internal sealed class MissionSession
             foreach (var root in active) if (root) root.SetActive(true);
             current = null;
             TransitionCamera.End();
-            sandbox.Close();
+            sandbox.ReturnFromFlight(mission, returnToSandbox);
         };
     }
 }

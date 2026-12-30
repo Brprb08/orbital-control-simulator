@@ -28,6 +28,7 @@ public class TimeController : MonoBehaviour
     private bool hasTemporaryTimeScaleRestoreValue;
     private bool planningHold;
     internal bool Paused => isPaused;
+    internal bool CanTogglePause => !planningHold && bodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true;
     internal float RequestedScale => previousTimeScale;
 
     public bool IsPlanningHeld => planningHold;
@@ -64,7 +65,7 @@ public class TimeController : MonoBehaviour
             timeUI?.SetPausedLabel();
         }
         timeUI?.SetSliderInteractable(!isPaused && !planningHold);
-        timeUI?.SetPauseButtonInteractable(!planningHold);
+        timeUI?.SetPauseButtonInteractable(CanTogglePause);
         timeUI?.SetPauseButtonText(isPaused);
         timeUI?.SetThrustLimitVisible(temporaryMaxTimeScaleActive && hasTemporaryTimeScaleRestoreValue);
 
@@ -166,7 +167,7 @@ public class TimeController : MonoBehaviour
         if (!planningHold) return;
         planningHold = false;
         timeUI?.SetSliderInteractable(!isPaused);
-        timeUI?.SetPauseButtonInteractable(true);
+        timeUI?.SetPauseButtonInteractable(CanTogglePause);
         if (!isPaused) ApplyTimeScale(previousTimeScale);
     }
 
@@ -223,8 +224,7 @@ public class TimeController : MonoBehaviour
 
     public void TogglePause()
     {
-        if (planningHold) return;
-        if (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsTrackedBurnInProgress)
+        if (!CanTogglePause)
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;
@@ -243,22 +243,21 @@ public class TimeController : MonoBehaviour
         Time.timeScale = 0f;
         ApplyFixedDeltaTimeForScale(Mathf.Min(previousTimeScale, MaxUnityTimeScale));
 
-        uiRoot?.SetGameplayUiVisibleForPause(false);
+        // Pause the physics clock. The planning tools stay available at this epoch.
+        isPaused = true;
+        uiRoot?.RefreshFlightUi();
 
         timeUI?.SetPausedLabel();
         timeUI?.SetPauseButtonText(true);
-
-        isPaused = true;
     }
 
     private void Resume()
     {
         timeUI?.SetSliderInteractable(true);
 
-        uiRoot?.SetGameplayUiVisibleForPause(true);
-
-        timeUI?.SetPauseButtonText(false);
         isPaused = false;
+        uiRoot?.RefreshFlightUi();
+        timeUI?.SetPauseButtonText(false);
         ApplyTimeScale(previousTimeScale);
     }
 

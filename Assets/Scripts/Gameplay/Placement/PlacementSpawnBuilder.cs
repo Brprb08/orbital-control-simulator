@@ -322,7 +322,7 @@ public sealed class PlacementSpawnBuilder
         long totalSatellites = (long)planes * satsPerPlane;
         if (totalSatellites <= 0 || totalSatellites > maxSatellites)
         {
-            error = $"Constellation size must be between 1 and {maxSatellites} satellites.";
+            error = PlacementValidators.ConstellationLimitMessage(maxSatellites);
             return false;
         }
 

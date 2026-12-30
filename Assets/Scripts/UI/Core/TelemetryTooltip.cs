@@ -33,7 +33,7 @@ public sealed class TelemetryTooltip : MonoBehaviour, IPointerEnterHandler, IPoi
     public void OnPointerEnter(PointerEventData eventData)
     {
         if (!popup || !anchor || !caption || (uint)metric >= Help.Length) return;
-        message = $"<color=#78DDF4><b>{caption.text}</b></color>\n{Help[metric]}";
+        message = $"<color=#67D5F0><b>{caption.text}</b></color>\n{Help[metric]}";
         var rect = (RectTransform)popup.transform.parent;
         var strip = (RectTransform)rect.parent;
         float width = Mathf.Min(360, strip.rect.width);

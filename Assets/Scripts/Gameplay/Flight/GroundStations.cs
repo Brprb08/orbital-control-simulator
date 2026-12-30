@@ -25,7 +25,12 @@ internal sealed class GroundStations
     private readonly Action<int> releaseStation;
     internal event Action Changed;
 
-    internal GroundStations(Action<int> releaseStation) => this.releaseStation = releaseStation;
+    internal bool Editable { get; }
+    internal GroundStations(Action<int> releaseStation, bool editable = true)
+    {
+        this.releaseStation = releaseStation;
+        Editable = editable;
+    }
     internal int Count => sites.Count;
     internal int Budget { get; private set; }
     internal bool BudgetFull => Budget > 0 && Count >= Budget;
@@ -34,7 +39,7 @@ internal sealed class GroundStations
 
     internal void SetMask(float width, float elevation)
     {
-        if (Mask.Width == width && Mask.Elevation == elevation) return;
+        if (!Editable || (Mask.Width == width && Mask.Elevation == elevation)) return;
         Mask = new CoverageMask(width, elevation);
         Changed?.Invoke();
     }
@@ -110,6 +115,12 @@ internal sealed class GroundStations
             return duration;
         }
 
+        internal bool Linked(double3 p, double seconds)
+        {
+            foreach (var site in sites) if (site.Linked(p, seconds)) return true;
+            return false;
+        }
+
         internal bool Visible(double3 p, int id)
         {
             int i = Array.IndexOf(ids, id);
@@ -139,7 +150,7 @@ internal sealed class GroundStations
 
     internal bool TryPlace(Vector3 direction)
     {
-        if (Count >= 64 || BudgetFull || NextId >= 100000000 || !float.IsFinite(direction.sqrMagnitude)
+        if (!Editable || Count >= 64 || BudgetFull || NextId >= 100000000 || !float.IsFinite(direction.sqrMagnitude)
             || direction.sqrMagnitude < 1e-8f) return false;
         direction.Normalize();
         for (int i = 0; i < Count; i++)
@@ -151,6 +162,7 @@ internal sealed class GroundStations
 
     internal void RemoveAt(int index)
     {
+        if (!Editable) return;
         releaseStation(Id(index));
         sites.RemoveAt(index);
         Changed?.Invoke();
@@ -160,6 +172,7 @@ internal sealed class GroundStations
     // on unchanged sites even when the draft has reordered them.
     internal void Apply(Site[] draft, int budget, int nextId, double epoch)
     {
+        if (!Editable) throw new InvalidOperationException("Ground stations are fixed for this mission.");
         GroundNetwork.Validate(draft);
         foreach (var site in sites)
         {

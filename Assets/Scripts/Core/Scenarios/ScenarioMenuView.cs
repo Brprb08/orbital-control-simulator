@@ -15,7 +15,7 @@ public sealed partial class ScenarioMenu
     private int row;
     private static readonly int[] intervalChoices={0,1,5,10,30};
     private static readonly int[] slotChoices={1,3,5,10};
-    private static readonly string[] startChoices={"Main menu","Default simulation","Most recent save"};
+    private static readonly string[] startChoices={"Main menu","Sandbox","Most recent save"};
     private static readonly Color32 blue=FlightTheme.Control, teal=FlightTheme.Primary, red=FlightTheme.Danger;
     private TMP_Text brand;
     private bool landing;
@@ -39,7 +39,7 @@ public sealed partial class ScenarioMenu
         label.fontSizeMin=14;
         label.fontSizeMax=size;
         label.textWrappingMode=TextWrappingModes.NoWrap;
-        label.overflowMode=TextOverflowModes.Ellipsis;
+        label.overflowMode=TextOverflowModes.Truncate;
         label.color=FlightTheme.Ink;
         label.text=value;
         return label;
@@ -114,7 +114,7 @@ public sealed partial class ScenarioMenu
 
     private float Y()
     {
-        if (landing) return 62-76*row++;
+        if (landing) return 64-68*row++;
         float y=220-65*row++;
         // Short forms and confirmations keep the same header and footer insets as the library.
         float inset=Mathf.Max(0,7-row)*32.5f;
@@ -133,7 +133,7 @@ public sealed partial class ScenarioMenu
         float y=Y();
         if (!landing) return MakeButton(content,text,0,y,690,54,action,danger?red:row==1?teal:blue);
         bool primary=row==1;
-        var option=MakeButton(content,text,0,y,600,62,action,danger?FlightTheme.Surface:primary?FlightTheme.Accent:FlightTheme.Shelf);
+        var option=MakeButton(content,text,0,y,600,58,action,danger?FlightTheme.Surface:primary?FlightTheme.Accent:FlightTheme.Shelf);
         var label=option.GetComponentInChildren<TMP_Text>(true);
         label.alignment=TextAlignmentOptions.MidlineLeft;
         label.fontSizeMax=23;
@@ -143,12 +143,12 @@ public sealed partial class ScenarioMenu
         if (!danger) FlightGlyph.Add(option.transform,FlightGlyph.Symbol.Arrow,-32,24,primary?FlightTheme.Canvas:FlightTheme.Muted);
         return option;
     }
-    private void Pair(string first,Action a,string second,Action b)
+    private (Button left, Button right) Pair(string first,Action a,string second,Action b)
     {
         float y=Y();
-        float w=landing?293:338, x=w/2+7, h=landing?62:54;
-        MakeButton(content,first,-x,y,w,h,a,landing?FlightTheme.Shelf:blue);
-        MakeButton(content,second,x,y,w,h,b,landing?FlightTheme.Shelf:blue);
+        float w=landing?293:338, x=w/2+7, h=landing?58:54;
+        return (MakeButton(content,first,-x,y,w,h,a,landing?FlightTheme.Shelf:blue),
+            MakeButton(content,second,x,y,w,h,b,landing?FlightTheme.Shelf:blue));
     }
 
     private void Home()
@@ -179,7 +179,7 @@ public sealed partial class ScenarioMenu
         FlightPanelStyle.Place(details,0,-404,600,88);
         var mark=Rect(content,"Orbital mark",0,366,600,64);
         FlightGlyph.Add(mark,FlightGlyph.Symbol.Orbit,33,68,FlightTheme.Accent);
-        var title=Label(content,"Orbital Control",0,260,604,92,80);
+        var title=Label(content,"Orbital Control",0,270,604,92,80);
         title.fontStyle=FontStyles.Bold;
         title.characterSpacing=-2;
         Label(content,"Simulator",0,178,604,92,80).color=FlightTheme.Muted;
@@ -224,13 +224,18 @@ public sealed partial class ScenarioMenu
                 ctx.UIRoot.TutorialUI.Apply();
             }
         }
-        Option("Default simulation",()=>
+        if (startupScreen)
         {
-            if (!startupScreen) Guard("Reset simulation",()=>Switch(null,null,false));
-            else FirstFlight(false);
-        });
-        if (startupScreen && ctx.TutorialController)
-            Option("Start with tutorial",()=>FirstFlight(true));
+            Option("Start sandbox",()=>FirstFlight(false));
+            var missions=ctx.UIRoot.References.Missions;
+            if (missions) Option("Missions",()=>
+            {
+                FirstFlight(false);
+                missions.Browse();
+            });
+            if (ctx.TutorialController) Option("Start with tutorial",()=>FirstFlight(true));
+        }
+        else Option("Reset simulation",()=>Guard("Reset simulation",()=>Switch(null,null,false)));
         Option("Load scenario",()=>Library());
         Pair("Save settings",Settings,"Import JSON",()=>Library(2));
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
@@ -339,7 +344,12 @@ public sealed partial class ScenarioMenu
                 Option($"{Path.GetFileNameWithoutExtension(file)}     /     {info.LastWriteTime:MMM dd, yyyy  HH:mm}     /     {info.Length/1024.0:N1} KB",
                     ()=>FilePage(file,tab,page));
             }
-            if (pages>1) Pair("Previous",()=>Library(tab,page-1),"Next",()=>Library(tab,page+1));
+            if (pages>1)
+            {
+                var (previous, next) = Pair("Previous",()=>Library(tab,page-1),"Next",()=>Library(tab,page+1));
+                previous.interactable = page > 0;
+                next.interactable = page+1 < pages;
+            }
             Pair("Open folder",()=>Reveal(dir),"Back",Home);
         }
         catch (Exception ex) { Failure(ex); }
@@ -348,12 +358,13 @@ public sealed partial class ScenarioMenu
     private void FilePage(string path,int tab,int page)
     {
         void Return() => Library(tab,page);
+        void Manage() => FilePage(path,tab,page);
         Page(Path.GetFileName(path),"Scenario file",path,Return);
-        Option("Load",()=>Guard("Replace simulation",()=>Read(path)));
+        Option("Load",()=>Guard("Replace simulation",()=>Read(path,cancel:Manage),cancel:Manage));
         if (tab==0)
         {
             if (File.Exists(path+".bak"))
-                Option("Load previous version",()=>Guard("Restore backup",()=>Read(path,true),backupOf:path));
+                Option("Load previous version",()=>Guard("Restore backup",()=>Read(path,true,Manage),backupOf:path,cancel:Manage));
             Option("Rename",()=>NamePage("Rename scenario",Path.GetFileNameWithoutExtension(path),name=>
             {
                 string target=store.NewSavePath(name);
@@ -362,15 +373,15 @@ public sealed partial class ScenarioMenu
                 catch { File.Move(target,path); throw; }
                 if (current==path) current=target;
                 Return();
-            },Return));
+            },Manage));
             Option("Duplicate",()=>NamePage("Duplicate scenario",Path.GetFileNameWithoutExtension(path)+" copy",name=>
             {
                 File.Copy(path,ScenarioStore.Named(store.Saves,name,".orbit"));
                 Return();
-            },Return));
+            },Manage));
             Option("Delete",()=>
             {
-                Page("Delete scenario?",Path.GetFileName(path),"This also deletes its previous backup.",Return);
+                Page("Delete scenario?",Path.GetFileName(path),"This also deletes its previous backup.",Manage);
                 Option("Delete file and backup",()=>
                 {
                     try
@@ -382,7 +393,7 @@ public sealed partial class ScenarioMenu
                     }
                     catch (Exception ex) { Failure(ex); }
                 },true);
-                Option("Cancel",Return);
+                Option("Cancel",Manage);
             },true);
         }
         Option("Back",Return);

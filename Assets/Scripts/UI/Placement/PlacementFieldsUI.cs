@@ -13,7 +13,12 @@ public class PlacementFieldsUI
     private readonly TutorialController tutorialController;
     private readonly Camera mainCamera;
     private readonly GpPlacementUI gp;
+    private readonly System.Func<int> constellationCapacity;
     private TMP_Text layoutHint, layoutCount;
+    private RectTransform previewPanel;
+    private ConstellationPreview preview;
+    private TMP_Text previewTitle;
+    private float previewDue = -1;
     internal System.Func<(string text, bool warning)> PreviewConstellation;
     internal bool AxisInKilometers { get; private set; }
     internal System.Collections.Generic.List<GpElements> ImportRecords() =>
@@ -55,12 +60,14 @@ public class PlacementFieldsUI
     public TMP_InputField ConstellationWalkerPhaseInputField => refs.constellationWalkerPhaseInputField;
     public TMP_InputField ConstellationTrueAnomalyOffsetDegInputField => refs.constellationTrueAnomalyOffsetDegInputField;
 
-    public PlacementFieldsUI(UIReferences.Placement refs, UIRoot uiRoot, TutorialController tutorialController, Camera mainCamera)
+    public PlacementFieldsUI(UIReferences.Placement refs, UIRoot uiRoot, TutorialController tutorialController, Camera mainCamera,
+        System.Func<int> constellationCapacity = null)
     {
         this.refs = refs;
         this.uiRoot = uiRoot;
         this.tutorialController = tutorialController;
         this.mainCamera = mainCamera;
+        this.constellationCapacity = constellationCapacity;
         if (refs.feedbackText) refs.feedbackText.richText = false;
         UseLiteralName(refs.nameInputField);
         UseLiteralName(refs.kepNameInputField);
@@ -83,7 +90,7 @@ public class PlacementFieldsUI
         if (!layoutCount || !layoutHint) return;
         var axis = refs.axisCaption;
         var button = refs.axisUnits;
-        if (axis && button && button.targetGraphic is TMP_Text units)
+        if (axis && button && button.GetComponentInChildren<TMP_Text>(true) is { } units)
         {
             button.onClick.AddListener(() =>
             {
@@ -106,17 +113,70 @@ public class PlacementFieldsUI
         RefreshLayout(null);
     }
 
+    // Debounce full placement validation for large fleets while typing.
+    internal void TickConstellation()
+    {
+        if (previewDue >= 0 && Time.unscaledTime >= previewDue && layoutHint && layoutHint.isActiveAndEnabled)
+            ShowSeparation(null);
+    }
+
+    internal void ShowConstellation(PlacementSpawnBuilder.ConstellationSpawnData layout, NBody earth)
+    {
+        if (!previewPanel)
+        {
+            previewPanel = (RectTransform)new GameObject("Launch preview", typeof(RectTransform)).transform;
+            previewPanel.SetParent(refs.placeConstellationPanel.transform, false);
+            FlightPanelStyle.Place(previewPanel, -804, 42, 596, 612);
+            previewPanel.gameObject.AddComponent<UnityEngine.UI.Image>().color = FlightTheme.Surface;
+            FlightTheme.Rule(previewPanel, FlightTheme.Accent, height: 3);
+            var area = (RectTransform)new GameObject("Orbits", typeof(RectTransform)).transform;
+            area.SetParent(previewPanel, false);
+            FlightPanelStyle.Place(area, 0, 0, 568, 502);
+            preview = ConstellationPreview.Create(area, earth);
+            TMP_Text Label(float y, int size, Color32 color)
+            {
+                var label = new GameObject("Label", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+                label.transform.SetParent(previewPanel, false);
+                FlightPanelStyle.Place(label, 0, y, 536, 36);
+                label.font = layoutCount.font;
+                label.fontSize = size;
+                label.color = color;
+                label.raycastTarget = false;
+                label.alignment = TextAlignmentOptions.MidlineLeft;
+                return label;
+            }
+            previewTitle = Label(265, 22, FlightTheme.Ink);
+            Label(-269, 17, FlightTheme.Muted).text = "Drag to rotate     /     Hollow markers are behind Earth";
+        }
+        previewPanel.gameObject.SetActive(true);
+        preview.Show(layout, earth.transform.rotation);
+        preview.Select(0);
+        void Identify(int index)
+        {
+            var member = layout.Members[index];
+            previewTitle.text = $"At launch     /     Plane {member.PlaneIndex + 1}     /     Satellite {member.SlotIndex + 1}";
+        }
+        preview.Picked = Identify;
+        Identify(0);
+    }
+
     private void ShowSeparation(string _)
     {
+        previewDue = -1;
         if (PreviewConstellation == null || !layoutHint.isActiveAndEnabled) return;
         var preview = PreviewConstellation();
-        if (preview.text == null) return;
+        if (preview.text == null)
+        {
+            if (previewPanel) previewPanel.gameObject.SetActive(false);
+            return;
+        }
         layoutHint.text = preview.text;
         layoutHint.color = preview.warning ? new Color32(255, 188, 116, 255) : FlightTheme.Accent;
     }
 
     private void RefreshLayout(string _)
     {
+        previewDue = Time.unscaledTime + .12f;
         bool positive = int.TryParse(ConstellationPlanesInputField.text, out int planes) && planes > 0;
         long total = int.TryParse(ConstellationSatellitesPerPlaneInputField.text, out int slots) && slots > 0 && positive
             ? (long)planes * slots : 0;
@@ -125,8 +185,9 @@ public class PlacementFieldsUI
         bool valid = int.TryParse(string.IsNullOrWhiteSpace(phase) ? "1" : phase, out int shift);
         bool stacked = planes > 1 && shift % planes == 0 && refs.constellationRAANSpreadDegInputField &&
             PlacementValidators.TryGetDouble(refs.constellationRAANSpreadDegInputField, out double spread) && spread == 0;
-        string warning = !valid ? "Phase must be a whole number, for example 1." :
-            total > SimulationLimits.MaxSatellites ? $"Fleet limit is {SimulationLimits.MaxSatellites:N0} spacecraft." :
+        int limit = constellationCapacity?.Invoke() ?? SimulationLimits.MaxSatellites;
+        string warning = total > limit ? PlacementValidators.ConstellationLimitMessage(limit) :
+            !valid ? "Phase must be a whole number, for example 1." :
             stacked ? "Zero spread and this phase repeat slots. Change the spread or phase." : null;
         layoutHint.color = warning == null ? new Color32(171, 205, 226, 255) : new Color32(255, 188, 116, 255);
         layoutHint.text = warning ?? (total > 0 ?
@@ -193,10 +254,10 @@ public class PlacementFieldsUI
                 layoutHint.color = new Color32(255, 188, 116, 255);
                 layoutHint.text = msg;
             }
-            UIHelpers.SetText(refs.feedbackText, "");
-            return;
+            msg = string.Empty;
         }
         UIHelpers.SetText(refs.feedbackText, msg);
+        if (refs.feedbackPanel) UIHelpers.SetActive(refs.feedbackPanel.gameObject, !string.IsNullOrEmpty(msg));
     }
 
     public void ClearAllFields()

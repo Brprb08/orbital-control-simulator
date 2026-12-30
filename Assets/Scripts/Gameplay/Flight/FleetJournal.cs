@@ -77,7 +77,7 @@ internal sealed class FleetJournal
                 FleetCommand.Kind.Burn=>command.IsTransfer ? command.Timing==FleetTiming.ReferenceAltitude ?
                     "Match altitude" : command.Timing==FleetTiming.Formation ? "Restore slots" : "Match orbit" : command.Direction.ToDisplayName()+" burn",
                 FleetCommand.Kind.Engine=>"Configure propulsion",
-                FleetCommand.Kind.Point=>"Point "+command.Pointing,
+                FleetCommand.Kind.Point=>"Point "+command.Pointing.ToDisplayName(),
                 _=>"Cancel burns"
             }
         };

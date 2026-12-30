@@ -118,7 +118,7 @@ internal sealed partial class GroundTrackMap
 
     internal void OpenEditor(NBody body)
     {
-        if (Editing || !body || body.isCentralBody || body.isReferenceOrbit || ctx.IsMission ||
+        if (Editing || !body || body.isCentralBody || body.isReferenceOrbit || !ctx.CanEditOrbits ||
             ctx.TimeController.IsPlanningHeld) return;
         ctx.TimeController.BeginPlanningHold();
         if (!shield) BuildEditor();

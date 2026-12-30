@@ -39,7 +39,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public ManeuverNode CurrentNode => planBody?.NextCommand ?? draftNode;
     public bool HasNode => CurrentNode != null;
     internal bool LocksTracking => HasRendezvousPlan || EditingNode?.isFinalized==false ||
-        (context?.IsMission==true && HasNode);
+        (context?.UsesWorkspace == false && HasNode);
     private ManeuverNode draftNode;
     private bool AddingDraft => draftNode != null && planBody?.NextCommand != null;
     private int nodeSnapshotGeneration;
@@ -135,6 +135,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
             );
 
             uiController.NodeTimeSliderChanged += SetNodeAtFloatIndex;
+            uiController.BurnDirectionChanged += OnBurnDirectionChangedFromUI;
             uiController.BurnDurationChanged += OnBurnDurationChangedFromUI;
             uiController.ThrustScaleChanged += OnThrustScaleChangedFromUI;
             RefreshSetupNodeButtonState();
@@ -177,6 +178,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (uiController != null)
         {
             uiController.NodeTimeSliderChanged -= SetNodeAtFloatIndex;
+            uiController.BurnDirectionChanged -= OnBurnDirectionChangedFromUI;
             uiController.BurnDurationChanged -= OnBurnDurationChangedFromUI;
             uiController.ThrustScaleChanged -= OnThrustScaleChangedFromUI;
             uiController.Dispose();
@@ -227,7 +229,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (!HasRendezvousPlan || craft!=rendezvousBody) return false;
         double deadline=CurrentNode?.burnTime ?? RendezvousArrivalTime;
         bool queued=context.Uplinks.QueueGuidance(craft,rendezvousTarget,null,0,RendezvousArrivalTime,deadline);
-        context.Scenarios?.Notify(queued ? "Rendezvous cancellation queued. Plan remains live until acknowledged." :
+        context.Notify(queued ? "Rendezvous cancellation queued. Plan remains live until acknowledged." :
             "Cancellation unavailable. Check time remaining and pending uploads.");
         return false;
     }
@@ -241,7 +243,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
                 var cancel=new FleetCommand {Action=FleetCommand.Kind.Cancel,Epoch=bodyRuntimeCoordinator.SimulationTimeSeconds};
                 var review=cancel.Preview(context,CurrentNode.targetBody);
                 bool sent=cancel.Apply(context,review);
-                context.Scenarios?.Notify(sent ? "Cancellation queued. Schedule stays live until acknowledged." :
+                context.Notify(sent ? "Cancellation queued. Schedule stays live until acknowledged." :
                     review.Error ?? "Cannot queue cancellation.");
                 return;
             }
@@ -347,16 +349,13 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public void SetSetupNodeButtonInteractable(bool interactable)
     {
         bool blockedByExistingNode = HasRendezvousPlan || draftNode != null || ManualNodeCount >= MaxManualNodes;
-        uiController?.SetSetupNodeButtonState(
-            interactable && !blockedByExistingNode,
-            blockedByExistingNode
-        );
+        uiController?.SetSetupNodeButtonInteractable(interactable && !blockedByExistingNode);
     }
 
     private void RefreshSetupNodeButtonState()
     {
         SetSetupNodeButtonInteractable(!TrackedBurnInProgress);
-        uiController?.SetManualSequenceState(ManualNodeCount, AddingDraft);
+        uiController?.SetManualSequenceState(ManualNodeCount, draftNode != null);
     }
 
     private void OnAccuratePreviewLimitExceededChanged(bool exceeded)

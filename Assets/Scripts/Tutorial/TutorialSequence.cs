@@ -14,7 +14,7 @@ public static class TutorialSequence
         new(View, "Find your spacecraft",
             "Use <b>Track Cam</b> to follow a satellite.\n\n" +
             "<b>Rotate</b>   Hold the right mouse button and move the mouse.\n\n" +
-            "<b>Zoom</b>   Scroll out until you can see Earth and the blue orbit together.",
+            "<b>Zoom</b>   Scroll to move closer or farther away. <b>Fit orbit</b> brings the whole path into view.",
             (RotateViewRMB, "Rotate the view"), (ZoomScroll, "Scroll to zoom")),
 
         new(View, "Change your point of view",
@@ -24,7 +24,7 @@ public static class TutorialSequence
             (SwitchSatelliteTrack, "Change satellite"), (SwitchToEarthCam, "Use Earth Cam")),
 
         new(View, "Watch a lap",
-            "Move the <b>Time Scale</b> slider to speed up the entire simulation. Press <b>R</b> to return to 1x.\n\n" +
+            "Move the <b>Time scale</b> slider to speed up the entire simulation. Press <b>R</b> to return to 1x.\n\n" +
             "On a circular orbit, speed stays nearly constant. On an ellipse, watch the craft speed up as it approaches Earth.",
             (ChangedTimeScale, "Adjust the time slider")),
 
@@ -34,7 +34,7 @@ public static class TutorialSequence
             "Does the path look straight? Rotate the view. You may be looking at the orbit edge-on."),
 
         new(Orbit, "Find the high and low points",
-            "In <b>Orbit overlays</b>, select <b>Show Apo/Peri</b>.\n\n" +
+            "In <b>Orbit overlays</b>, use <b>Show Apo/Peri</b> if the markers are hidden.\n\n" +
             "<color=#66DFCB>Perigee</color> is the lowest altitude.\n<color=#FFCA68>Apogee</color> is the highest altitude.\n\n" +
             "Click <b>Data</b> at the top until it reads <b>Detailed</b> to see both countdowns.",
             "On a circle, every point is equally high. Tiny changes can move the markers a long way."),
@@ -58,26 +58,26 @@ public static class TutorialSequence
 
         new(Launch, "Set a starting position",
             "In Free Cam, choose <b>Cartesian</b> from the placement dropdown. One position unit is 10 km.\n\n" +
-            "<color=#94DDF4>Position</color>   700,0,0\n<color=#94DDF4>Mass</color>        500 kg\n<color=#94DDF4>Radius</color>      2,2,2\n\n" +
-            "Leave <b>Fuel Mass</b> blank for 100 kg. The 500 kg dry mass plus fuel gives a 600 kg launch mass.",
+            "<color=#94DDF4>Position</color>   700,0,0\n<color=#94DDF4>Dry mass</color>   500 kg\n<color=#94DDF4>Radii</color>          2,2,2\n\n" +
+            "Leave <b>Fuel</b> blank for 100 kg. The 500 kg dry mass plus fuel gives a 600 kg launch mass.",
             (EnterPosition, "Position"), (EnterMass, "Mass"), (EnterRadius, "Radius")),
 
         new(Launch, "Give it sideways speed",
             "1. Select <b>Place Satellite</b> to preview the launch.\n\n" +
             "2. Choose <b>Circularize</b>. Compare the loop with <b>Raise Apogee</b>. Switch back to Circularize for a round orbit.\n\n" +
-            "3. Select <b>Set Velocity</b> to launch the satellite into your sandbox.",
+            "3. Select <b>Set Velocity</b> to launch or <b>Edit inputs</b> to change the starting position.",
             (PlaceSatellite, "Place satellite"), (AddVelocity, "Stage speed"), (SetVelocity, "Launch")),
 
         new(Launch, "Other ways to launch",
             "<b>Kepler</b> starts from orbital elements. Try a semi-major axis of 7,000,000 m and eccentricity 0.\n\n" +
             "<b>TLE / GP</b> accepts two TLE lines or a paste of named TLEs, GP CSV or JSON. Mass and fuel apply to each satellite.\n\n" +
             "<b>Constellation</b> places several satellites across one or more orbital planes.",
-            "Watch the units. Kepler and constellation axes use meters. Cartesian position uses 10 km per unit."),
+            "Kepler uses meters. In Constellation you can switch between meters and kilometers."),
 
         new(Launch, "Place a batch of satellites",
             "In <b>Free Cam</b>, use <b>Place Random Satellite</b> to add craft quickly.\n\n" +
             "<b>Click</b>   1 satellite\n<b>Shift + click</b>   10 satellites\n<b>Ctrl + click</b>   100 satellites",
-            "At six satellites, use Find satellite in Satellite tools to search by name."),
+            "Press F to search by name in Fleet Operations."),
 
         new(Flight, "Check the engine",
             "In Track Cam, open <b>Engine</b> at the bottom left. Turn off <b>Unlimited fuel</b> to spend fuel during burns.\n\n" +
@@ -89,7 +89,7 @@ public static class TutorialSequence
             "Set the clock to <b>1x</b>. Resume if paused.\nOpen <b>Attitude</b> at the bottom left.\n\n" +
             "Choose <b>Prograde</b> and let the craft align.\n" +
             "<b>Circle</b>   Burn anywhere.\n<b>Ellipse</b>   Burn near perigee to raise apogee.\n\n" +
-            "Tap <b>Use Thrust</b> to change this orbit, or skip to keep it as it is.",
+            "Press <b>Hold to thrust</b> briefly. Skip this step to keep the orbit unchanged.",
             (ApplyThrust, "Apply thrust")),
 
         new(Flight, "Choose a burn direction",
@@ -98,20 +98,20 @@ public static class TutorialSequence
             "Nadir points toward Earth. Zenith points away. Check that your new path clears Earth before committing."),
 
         new(Plan, "Preview before committing",
-            "In Track Cam, open <b>Maneuvers</b>. Choose <b>Prograde</b> and click <b>Setup</b>.\n\n" +
-            "Set <b>Node time</b> anywhere on a circle. On an ellipse, try near perigee.\n\n" +
+            "In Track Cam, open <b>Maneuvers</b>. Choose <b>Prograde</b> and click <b>Plan burn</b>.\n\n" +
+            "On a circular orbit you can burn anywhere. On an ellipse, try near perigee.\n\n" +
             "Increase <b>Duration</b> slightly. Watch the predicted apogee change.",
             (ClickSetupForNode, "Create a preview")),
 
         new(Plan, "Fine-tune the burn time",
-            "Before you place the node, drag its marker along the orbit. Hold a key while dragging for finer control.\n\n" +
+            "Drag the draft marker along the orbit. Hold a key while dragging for finer control.\n\n" +
             "<b>Shift + drag</b>   10% speed\n<b>Ctrl + drag</b>   1% speed\n\n" +
             "Hover over the marker and scroll to nudge the time by one second per wheel step.",
-            "Use the Node time field for an exact value. Once you place the node, its time is locked."),
+            "Offset counts from when you opened the draft. Pause to enter an exact delay."),
 
         new(Plan, "Fly a two-burn transfer",
-            "<b>Place Node</b> queues the burn. It fires automatically when the clock reaches it.\n\n" +
-            "Choose <b>Add Next Node</b>. Plan a second <b>Prograde</b> burn at the new apogee.\n\n" +
+            "<b>Schedule burn</b> queues the maneuver. It fires automatically when the clock reaches it.\n\n" +
+            "Choose <b>Add next burn</b>. <b>Wait</b> starts at the end of the first burn. Aim for the new apogee.\n\n" +
             "Raise perigee toward apogee to make the orbit round again. Check fuel before committing.",
             (PlaceManeuverNode, "Commit a node")),
 
@@ -133,8 +133,8 @@ public static class TutorialSequence
 
         new(Meet, "Practice in Missions",
             "Select <b>Rendezvous</b> again to close it. This cancels the current plan. Then open <b>Missions</b> at the top.\n\n" +
-            "Try <b>A Little Higher</b> on Easy. Follow it with <b>Round It Out</b> to practice circularizing.\n\n" +
+            "In <b>Orbital Basics</b>, try <b>A Little Higher</b> on Easy. Then try <b>Round It Out</b> to practice circularizing.\n\n" +
             "Your sandbox waits while you fly. Use <b>Hint</b> or retry from the starting orbit.",
-            "For a challenge, try Close Company. Stay near the target and match its speed for 30 seconds without thrust.")
+            "In Close Company, coast near the target for 30 seconds without thrust.")
     };
 }

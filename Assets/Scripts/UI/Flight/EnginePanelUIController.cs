@@ -105,7 +105,7 @@ public sealed class EnginePanelUIController : IDisposable
 
     public void Apply(UIRoot.Visibility view)
     {
-        if (view.Gameplay && !view.Flight) Close();
+        if (!view.Flight) Close();
         if (gameplayVisible == view.FlightTabs && SelectedSatellite() == body) return;
         gameplayVisible = view.FlightTabs;
         RefreshSelection();

@@ -122,6 +122,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private List<Vector3> preManeuverSnapshot;
     private float uiNextTick;
+    private bool uiWasPaused;
     private float earliestFinalPassTime;
     private bool forceFastSwitchPreview;
     private bool trackedPredictionOwnershipActive;
@@ -260,6 +261,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void SetTrackedBody(NBody body)
     {
+        uiNextTick = 0f;
         if (body == trackedBody && body != null)
         {
             RequestFullOrbitPass();
@@ -296,6 +298,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     internal void RefreshEditedOrbit()
     {
+        uiNextTick = 0f;
         InvalidatePredictionWork();
         ClearPreManeuverOrbit();
         ClearLatestPrediction();
@@ -754,6 +757,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void HandleThrustStopped()
     {
+        uiNextTick = 0f;
         // Only retain a completed trace alongside its removable reference orbit.
         if (!HasPreManeuverSnapshot)
             ClearBurnTrace();
@@ -1069,8 +1073,11 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void RefreshOrbitUIIfNeeded()
     {
-        if (Time.unscaledTime < uiNextTick)
+        // Capture the exact orbit when the clock stops, even between samples.
+        bool paused = Time.timeScale == 0f;
+        if (paused == uiWasPaused && Time.unscaledTime < uiNextTick)
             return;
+        uiWasPaused = paused;
 
         OrbitalParameters orbitalParameters = OrbitalCalculations.TryParams(trackedBody, bodyService);
 

@@ -138,6 +138,53 @@ public class SatelliteSpawner : MonoBehaviour
             collider.enabled = false;
     }
 
+    // Both authored starts and player designs go through the same safety, registration and metadata path.
+    internal NBody SpawnConstellation(PlacementSpawnBuilder.ConstellationSpawnData constellation, out string error)
+    {
+        if (constellation.Members.Count > RemainingSatelliteSlots)
+        {
+            error = ctx.BodyService.LimitMessage;
+            return null;
+        }
+        if (!PlacementSafety.ClearAtEpoch(constellation.Members, ctx.BodyService, out error)) return null;
+
+        string constellationId = System.Guid.NewGuid().ToString("N");
+        var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
+
+        BeginBulkSpawn();
+        try
+        {
+            foreach (var member in constellation.Members)
+            {
+                NBody body = SpawnOrbit(member.Spawn, trackAfterSpawn: false);
+                var metadata = body.GetComponent<ConstellationMember>();
+                if (metadata == null)
+                    metadata = body.gameObject.AddComponent<ConstellationMember>();
+
+                metadata.Configure(
+                    constellationId,
+                    constellation.Definition.NamePrefix,
+                    member.PlaneIndex,
+                    member.SlotIndex,
+                    member.MemberIndex
+                );
+
+                spawnedMembers.Add(body);
+            }
+        }
+        finally
+        {
+            EndBulkSpawn();
+        }
+
+        ctx.ConstellationRegistry?.RegisterConstellation(
+            constellationId,
+            constellation.Definition,
+            spawnedMembers
+        );
+        return spawnedMembers[0];
+    }
+
     public void BeginBulkSpawn()
     {
         if (bulkSpawnDepth == 0)

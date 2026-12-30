@@ -11,7 +11,7 @@ public partial class ManeuverNodeManager
         var central = bodyService?.CentralBody;
         var orbit = central == null ? default : OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, body.state.position, body.state.velocity);
-        ResolveOrbitSamples(orbit, 0f, out int steps, out float dt);
+        ResolveOrbitSamples(orbit, revolutions: 1, fallbackSeconds: 0f, out int steps, out float dt);
         // The gravity-only GPU snapshot cannot place a marker on a decaying orbit.
         if (central != null && (trajectoryRenderer.ShowingKeplerOrbit || RequiresNumericalCoast(body)))
         {
@@ -44,8 +44,9 @@ public partial class ManeuverNodeManager
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
         OrbitalParameters orbit = OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms, central.state.position, startPos, startVel);
-        // Only open or invalid trajectories need a fixed prediction window.
-        ResolveOrbitSamples(orbit, 12000f, out int steps, out float dt);
+        // A queued ignition has a fixed wait. Keep the second lap available for phasing,
+        // including any further drift from drag or J2 during that lap.
+        ResolveOrbitSamples(orbit, revolutions: 2, fallbackSeconds: 12000f, out int steps, out float dt);
         var path = new CoastPath(startPos, startVel, precedingNode.targetBody, precedingNode.predictedPostBurnMassKg);
         onComplete?.Invoke(SampleOrbit(path, mu, steps, dt), precedingNode.predictedBurnEndTime, dt);
     }
@@ -61,14 +62,15 @@ public partial class ManeuverNodeManager
         return points;
     }
 
-    private void ResolveOrbitSamples(OrbitalParameters orbit, float fallbackSeconds, out int steps, out float dt)
+    private void ResolveOrbitSamples(OrbitalParameters orbit, int revolutions, float fallbackSeconds,
+        out int steps, out float dt)
     {
         float baseDt = trajectoryRenderer != null && trajectoryRenderer.predictionDeltaTime > 0f
             ? trajectoryRenderer.predictionDeltaTime : 2f;
         int limit = Mathf.Max(maxNodeOrbitSamples, minNodeOrbitSamples);
         float horizon = orbit.isValid && orbit.eccentricity < 1f &&
             float.IsFinite(orbit.orbitalPeriod) && orbit.orbitalPeriod > 0f
-            ? orbit.orbitalPeriod : fallbackSeconds;
+            ? revolutions * orbit.orbitalPeriod : fallbackSeconds;
 
         // Cap the sample count, never the fraction of a bound orbit available to the slider.
         steps = horizon > 0f

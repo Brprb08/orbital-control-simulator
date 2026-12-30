@@ -51,7 +51,7 @@ internal sealed partial class GroundTrackMap
     private NetworkWorkspace network;
     private void OpenNetwork()
     {
-        if (network!=null || ctx.TimeController.IsPlanningHeld) return;
+        if (!stations.Editable || network!=null || ctx.TimeController.IsPlanningHeld) return;
         CloseAnalysis();
         ClosePicker();
         panel.gameObject.SetActive(false);
@@ -88,7 +88,7 @@ internal sealed partial class GroundTrackMap
         internal Action OnReturn;
         private readonly NetworkSatellites sky;
         private readonly TMP_Text scopeButton;
-        private readonly Button resultsButton;
+        private readonly Button resultsButton, previousSites, nextSites;
         private bool changedLayout;
         private bool Comparing => changedLayout && original.Length>0;
         private string LayoutName => changedLayout ? "Draft network" : "Live network";
@@ -197,19 +197,19 @@ internal sealed partial class GroundTrackMap
             Label(board,"Click to add a site. Select a number to edit. Green satellites have contact. White satellites are offline.",-792,-68,944,17).color=Muted;
             Label(board,"STATIONS      /      Coordinates",-792,-111,460).color=Aqua;
             range=Label(board,"",-310,-111,200,17);
-            Btn(board,"Previous",-49,-111,133,()=>{page=Math.Max(0,page-1);Draw();});
-            Btn(board,"Next",92,-111,119,()=>{page=Math.Min(Math.Max(0,(draft.Count-1)/5),page+1);Draw();});
-            for(int i=0;i<5;i++)
+            previousSites=Btn(board,"Previous",-49,-111,133,()=>{page--; Draw();}).GetComponentInParent<Button>();
+            nextSites=Btn(board,"Next",92,-111,119,()=>{page++; Draw();}).GetComponentInParent<Button>();
+            for(int i=0;i<rows.Length;i++)
             {
                 int slot=i;
-                rows[i]=Btn(board,"",-320,-173-i*57,944,()=>Choose(page*5+slot));
+                rows[i]=Btn(board,"",-320,-173-i*57,944,()=>Choose(page*rows.Length+slot));
                 rows[i].alignment=TextAlignmentOptions.MidlineLeft;
                 rows[i].fontSizeMax=18;
             }
             notice=Label(board,"",-792,-474,1180,18);
             Btn(board,"Discard",494,-474,172,ReturnToCaller);
             Btn(board,"Apply network",694,-474,198,Apply,true);
-            page=focus/5;
+            page=focus/rows.Length;
             Forecast();
             Draw();
             if (draft.Count==0) Library(0); else Edit();
@@ -241,7 +241,11 @@ internal sealed partial class GroundTrackMap
             scopeButton.text=$"Test group   /   {group}    >";
             string countText=budget>0 ? $"{draft.Count}/{budget}" : draft.Count.ToString();
             meta.text=$"{countText} sites   /   {draft.Where(s=>new StationRule(s,map.Mask,epoch).Online()).Sum(s=>s.Capacity)} channels   /   Clock held";
-            range.text=$"Page {page+1} of {Math.Max(1,(draft.Count+4)/5)}";
+            int pages=Math.Max(1,(draft.Count+rows.Length-1)/rows.Length);
+            page=Math.Clamp(page,0,pages-1);
+            range.text=$"Page {page+1} of {pages}";
+            previousSites.interactable=page>0;
+            nextSites.interactable=page+1<pages;
             for(int i=0;i<dots.Length;i++)
             {
                 var label=dots[i];
@@ -256,7 +260,7 @@ internal sealed partial class GroundTrackMap
             }
             for(int i=0;i<rows.Length;i++)
             {
-                int j=page*5+i;
+                int j=page*rows.Length+i;
                 var label=rows[i];
                 label.transform.parent.gameObject.SetActive(j<draft.Count);
                 if (j>=draft.Count) continue;
@@ -307,7 +311,7 @@ internal sealed partial class GroundTrackMap
         {
             if (!FlushEdit()) return;
             focus=index;
-            page=focus/5;
+            page=focus/rows.Length;
             Draw();
             Edit();
         }
@@ -316,7 +320,7 @@ internal sealed partial class GroundTrackMap
         {
             dirty=true;
             focus=Math.Clamp(focus,0,Math.Max(0,draft.Count-1));
-            page=focus/5;
+            page=focus/rows.Length;
             Forecast();
             Draw();
             Tell(message);
@@ -335,7 +339,7 @@ internal sealed partial class GroundTrackMap
             ShowResults();
         }
 
-        private void Back()
+        internal void Back()
         {
             if (dirty || pendingEdit!=null) { Tell("You have a draft. Choose Apply network or Discard to return.",true); return; }
             ReturnToCaller();
@@ -366,10 +370,16 @@ internal sealed partial class GroundTrackMap
                 draft.RemoveAt(focus); Changed("Station removed from draft."); Edit();
             });
             Label(pane,"MAINTENANCE   /   Simulation time",-277,17,554,18).color=Aqua;
-            var start=Field("Starts in (minutes)","0",-146,-63,262);
-            var duration=Field("Duration (minutes)","30",146,-63,262);
-            Label(pane,s.offlineUntil>epoch ? $"Offline from +{TimeText((int)Math.Max(0,s.offlineFrom-epoch))} to +{TimeText((int)(s.offlineUntil-epoch))}" : "No upcoming outage",-277,-111,554,17);
-            Btn(pane,"Schedule outage",-146,-161,262,()=>{
+            // Keep the saved window intact as the clock advances. Only a new schedule
+            // uses whole minutes. The summary below shows the exact remaining times.
+            bool scheduled=s.offlineUntil>epoch;
+            double from=scheduled ? Math.Max(epoch,s.offlineFrom) : epoch;
+            int startMinutes=(int)Math.Round((from-epoch)/60);
+            int durationMinutes=scheduled ? Math.Max(1,(int)Math.Round((s.offlineUntil-from)/60)) : 30;
+            var start=Field("Starts in (minutes)",startMinutes.ToString(),-146,-63,262);
+            var duration=Field("Duration (minutes)",durationMinutes.ToString(),146,-63,262);
+            Label(pane,scheduled ? $"Offline from +{TimeText((int)Math.Max(0,s.offlineFrom-epoch))} to +{TimeText((int)(s.offlineUntil-epoch))}" : "No upcoming outage",-277,-111,554,17);
+            var schedule=Btn(pane,"Schedule outage",-146,-161,262,()=>{
                 if (!int.TryParse(start.text,out int wait) || !int.TryParse(duration.text,out int minutes) ||
                     wait<0 || wait>525600 || minutes<=0 || minutes>525600)
                 { Tell("Enter whole minutes, up to one year. Duration must be positive.",true); return; }
@@ -377,11 +387,15 @@ internal sealed partial class GroundTrackMap
                 draft[focus].offlineFrom=epoch+60d*wait;
                 draft[focus].offlineUntil=draft[focus].offlineFrom+60d*minutes;
                 Changed("Maintenance scheduled in draft. Apply to activate."); Edit();
-            });
+            }).GetComponentInParent<Button>();
+            schedule.interactable=!scheduled;
+            void OutageEdited(string _) => schedule.interactable=true;
+            start.onValueChanged.AddListener(OutageEdited);
+            duration.onValueChanged.AddListener(OutageEdited);
             Btn(pane,"Clear outage",146,-161,262,()=>{
                 if (!FlushEdit()) return;
                 draft[focus].offlineFrom=draft[focus].offlineUntil=0; Changed("Maintenance cleared in draft."); Edit();
-            });
+            }).GetComponentInParent<Button>().interactable=scheduled;
             var pass=Label(pane,"",-277,-230,554,18);
             var links=Label(pane,"",-277,-274,554,18);
             redraw=()=>{

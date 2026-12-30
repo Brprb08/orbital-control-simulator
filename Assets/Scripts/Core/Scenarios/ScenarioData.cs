@@ -110,7 +110,7 @@ public sealed class ScenarioData
     {
         public string id, body;
         public int kind, pointing, station, lastStation;
-        public double created, deadline, progress;
+        public double created, deadline, progress, deferUntil;
         // Missing timing in legacy saves means a fixed ignition.
         public int timing;
         public double delay, amount, angle;

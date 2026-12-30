@@ -13,6 +13,7 @@ internal sealed partial class GroundTrackMap
     internal bool FleetOpen => operations?.Visible == true;
     internal void OpenFleet()
     {
+        if (!ctx.CanCommandFleet) return;
         CloseFlightCommunications();
         operations ??= new FleetOperations(this);
         operations.Show();
@@ -131,7 +132,7 @@ internal sealed partial class GroundTrackMap
         {
             var clock=Ctx.TimeController;
             Caption(pause).text=clock.Paused ? "Resume" : "Pause";
-            pause.interactable=!clock.IsPlanningHeld;
+            pause.interactable=clock.CanTogglePause;
             speed.interactable=!clock.Paused && !clock.IsPlanningHeld;
             // Lower the value without triggering a warp request when the thrust limit changes.
             float ceiling=Mathf.Ceil(TimeUI.SliderPosition(clock.EffectiveMaxTimeScale));
@@ -262,6 +263,7 @@ internal sealed partial class GroundTrackMap
         private bool confirmRules;
         private void SetRules()
         {
+            if (Ctx.IsMission) return;
             Ctx.RequireUplink=!Ctx.RequireUplink;
             confirmRules=false;
             Changed();
@@ -281,8 +283,9 @@ internal sealed partial class GroundTrackMap
         {
             options.Add((flat ? "Group by plane" : "Show flat list",()=>{flat=!flat; pageIndex=0; Changed();}));
             options.Add(("Quick find",QuickFind));
-            options.Add((Ctx.RequireUplink ? "Mode   /   Ground control" : "Mode   /   Sandbox",()=>{confirmRules=true; Refresh();}));
-            if (chosen.Count>0 || entries.Count>0) options.Add(("Batch fuel",ChooseFuel));
+            if (!Ctx.IsMission)
+                options.Add((Ctx.RequireUplink ? "Mode   /   Ground control" : "Mode   /   Sandbox",()=>{confirmRules=true; Refresh();}));
+            if (Ctx.CanEditEngines && (chosen.Count>0 || entries.Count>0)) options.Add(("Batch fuel",ChooseFuel));
             if (CurrentGroup(out _))
                 options.Add(("Station keeping",ChooseMaintenance));
             options.Add(("Reset view",Reset));
@@ -293,6 +296,7 @@ internal sealed partial class GroundTrackMap
         {
             shade.gameObject.SetActive(true);
             shade.SetAsLastSibling();
+            FitBoard();
             EventSystem.current?.SetSelectedGameObject(null);
             var tracked=Ctx.CameraTracker.CurrentBody;
             if (!returning && !activity.gameObject.activeSelf && tracked && tracked.CompareTag("Satellite"))
@@ -351,8 +355,16 @@ internal sealed partial class GroundTrackMap
             if (shade) UnityEngine.Object.Destroy(shade.gameObject);
         }
 
+        private void FitBoard()
+        {
+            float scale=Mathf.Min(shade.rect.width / board.rect.width,shade.rect.height / board.rect.height);
+            if (!Mathf.Approximately(board.localScale.x,scale)) board.localScale=Vector3.one*scale;
+        }
+
         internal void Tick(bool fleetKey)
         {
+            FitBoard();
+            if (!Ctx.CanCommandFleet) { Close(); return; }
             if (ViewingNodes) { TickNodes(fleetKey); return; }
             if (commandPanel.gameObject.activeSelf && !menuRoot.gameObject.activeSelf)
             {

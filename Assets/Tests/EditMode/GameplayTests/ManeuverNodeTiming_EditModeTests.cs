@@ -3,6 +3,52 @@ using NUnit.Framework;
 
 public class ManeuverNodeTiming_EditModeTests
 {
+    [TestCase(60.00000109, 3000, 60)]
+    [TestCase(59.99999866, 3000, 60)]
+    [TestCase(60.01, 3001, 61)]
+    [TestCase(60.02, 3001, 61)]
+    public void Manual_ignition_and_countdown_ignore_slider_roundoff(double delay, int expectedStep, int seconds)
+    {
+        const double step = BodyRuntimeCoordinator.BaseSimulationStep;
+        foreach (int tick in new[] { 0, 10, 100000000 })
+        {
+            double now = tick * step;
+            double start = ManeuverNodeTiming.ManualStartStep(now + delay, now);
+            Assert.AreEqual(tick + expectedStep, start);
+            Assert.AreEqual(seconds, UIHelpers.BurnCountdown(delay));
+            Assert.AreEqual(seconds, UIHelpers.BurnCountdown(start * step - now));
+        }
+    }
+
+    [Test]
+    public void Manual_ignition_never_backdates_a_burn()
+    {
+        double now = 60.0001;
+        double start = ManeuverNodeTiming.ManualStartStep(60, now);
+        Assert.GreaterOrEqual(start * BodyRuntimeCoordinator.BaseSimulationStep, now);
+    }
+
+    [Test]
+    public void Only_an_uncommitted_first_burn_wraps_to_the_next_pass()
+    {
+        using var rig = SimTestBootstrap.CreateBasic(1);
+        var sat = rig.Satellites[0];
+        const double mu = 398.6004418;
+        rig.Earth.trueMass = mu / PhysicsConstants.GDouble;
+        rig.Earth.state.position = double3.zero;
+        sat.state.position = new double3(700, 0, 0);
+        sat.state.velocity = new double3(0, 0, math.sqrt(mu / 700));
+        Assert.True(ManeuverNodeTiming.TryGetBoundOrbitPeriod(rig.BodyService, sat, out float period));
+        var node = new ManeuverNode { targetBody = sat, burnTime = 20 };
+        Assert.AreEqual(20, ManeuverNodeTiming.IgnitionTime(node, rig.BodyService, 5));
+        Assert.AreEqual(20d + period, ManeuverNodeTiming.IgnitionTime(node, rig.BodyService, 21), .001);
+        node.hasPredictionSeed = true;
+        Assert.AreEqual(20, ManeuverNodeTiming.IgnitionTime(node, rig.BodyService, 21));
+        node.hasPredictionSeed = false;
+        node.isFinalized = true;
+        Assert.AreEqual(20, ManeuverNodeTiming.IgnitionTime(node, rig.BodyService, 21));
+    }
+
     [Test]
     public void DoesBurnOverlap_detects_burn_start_inside_large_step()
     {
@@ -86,7 +132,7 @@ public class ManeuverNodeTiming_EditModeTests
     }
 
     [Test]
-    public void QueuedNodes_CoverOneRevolutionAfterEachProgradeBurn()
+    public void QueuedNodes_CoverTwoRevolutionsAfterEachProgradeBurn()
     {
         var rig = SimTestBootstrap.CreateBasic(1);
         try
@@ -118,9 +164,13 @@ public class ManeuverNodeTiming_EditModeTests
                     {
                         received = true;
                         Assert.AreEqual(previous.predictedBurnEndTime, start);
-                        Assert.AreEqual(period, (points.Count - 1) * dt, period * 1e-5);
+                        Assert.AreEqual(2 * period, (points.Count - 1) * dt, 2 * period * 1e-5);
                         Assert.LessOrEqual(points.Count, 6001);
-                        Assert.AreEqual(radius - 2 * axis, points[points.Count / 2].x, 0.1);
+                        // Both apogees must be selectable on the slider, with the same sample budget.
+                        int steps = points.Count - 1;
+                        Assert.AreEqual(radius - 2 * axis, points[steps / 4].x, 0.1);
+                        Assert.AreEqual(radius, points[steps / 2].x, 0.1);
+                        Assert.AreEqual(radius - 2 * axis, points[3 * steps / 4].x, 0.1);
                         Assert.Less(UnityEngine.Vector3.Distance(points[0], points[points.Count - 1]), 0.2f);
                     };
                 snapshot.Invoke(manager, new object[] { previous, check });

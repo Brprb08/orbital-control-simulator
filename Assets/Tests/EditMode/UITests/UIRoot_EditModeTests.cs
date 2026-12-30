@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -12,9 +13,167 @@ public class UIRoot_EditModeTests
 {
     private SimTestRig rig;
 
+    [Test]
+    public void Pass_caption_avoids_the_live_target_at_a_short_encounter()
+    {
+        var point = new Vector2(288, 54);
+        var space = Rect.MinMaxRect(-960, -452, 960, 450);
+        var size = new Vector2(180, 24);
+        var blocked = new[]
+        {
+            new Rect(260, 75, 24, 24),   // Current target dot
+            new Rect(294, 59, 196, 56),  // Current spacecraft name
+            new Rect(276, 42, 24, 24)    // Predicted target dot
+        };
+        Assert.True(RendezvousPanelUIController.TryPlaceCaption(point, size, false, space, blocked, out var offset));
+        var label = new Rect(point + offset - size * .5f, size);
+        Assert.IsFalse(blocked.Any(x => x.Overlaps(label)));
+        Assert.Less(offset.y, 0);
+    }
+
+    [Test]
+    public void Rendezvous_captions_stay_on_screen_or_leave_the_dot_unlabeled()
+    {
+        var area = Rect.MinMaxRect(-960, -452, 960, 450);
+        var point = new Vector2(906, 200);
+        var size = new Vector2(196, 56);
+        Assert.True(RendezvousPanelUIController.TryPlaceCaption(point, size, true, area,
+            System.Array.Empty<Rect>(), out var offset));
+        Assert.Less(offset.x, 0);
+        Assert.IsFalse(RendezvousPanelUIController.TryPlaceCaption(point, size, true, area,
+            new[] { area }, out _));
+    }
+
+    [Test]
+    public void Flight_canvas_keeps_its_controls_wired_and_the_burn_controls_separate()
+    {
+        // Preview scenes are isolated from the user's open (possibly unsaved) scene.
+        var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene("Assets/Scenes/OrbitSimulation.unity");
+        try
+        {
+            T FindSingle<T>() where T : Component => scene.GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<T>(true)).Single();
+            var ui = FindSingle<UIReferences>();
+            var missions = ui.Missions;
+            var canvas = missions.GetComponentInParent<Canvas>(true);
+            Assert.IsNotNull(canvas);
+            Assert.IsFalse(missions.tracker.activeSelf || missions.modal.activeSelf);
+            using var serializedRoot = new UnityEditor.SerializedObject(FindSingle<UIRoot>());
+            var instruments = serializedRoot.FindProperty("flightHud").objectReferenceValue as CanvasGroup;
+            Assert.IsTrue(instruments && instruments.interactable && instruments.blocksRaycasts);
+            Assert.AreEqual(1f, instruments.alpha);
+            Assert.IsFalse(missions.modal.transform.IsChildOf(instruments.transform));
+            // Header and footer stay open to the star field at every aspect ratio.
+            foreach (Transform child in instruments.transform)
+                if (child.TryGetComponent<Image>(out var plateImage) && plateImage.color.a > 0)
+                    Assert.Less(plateImage.rectTransform.anchorMax.x - plateImage.rectTransform.anchorMin.x, 1, child.name);
+            foreach (var glyph in canvas.GetComponentsInChildren<FlightGlyph>(true))
+                Assert.IsFalse(glyph.raycastTarget, glyph.name);
+            Assert.IsNotNull(ui.timeControls.pauseButton.GetComponentInChildren<FlightGlyph>(true));
+            using var tracked = new UnityEditor.SerializedObject(FindSingle<TrackedTargetIndicator>());
+            var marker = tracked.FindProperty("_iconRect").objectReferenceValue as RectTransform;
+            Assert.IsTrue(marker && !marker.GetComponent<Graphic>().raycastTarget);
+            foreach (var control in new[] { missions.missions, ui.timeControls.pauseButton,
+                ui.navigation.trackCamButton, ui.flight.burnControlButton, ui.tutorial.instructionsButton })
+                Assert.IsTrue(control.transform.IsChildOf(instruments.transform), control.name);
+
+            // These lists open near the lower edge. Their last row must stay visible on resize.
+            var rv = ui.rendezvous;
+            foreach (var dropdown in new[] { rv.rendezvousTargetDropdown,
+                rv.rendezvousWaypointDirectionDropdown, rv.rendezvousArrivalModeDropdown,
+                rv.rendezvousBurnCountDropdown, rv.rendezvousTimingPreferenceDropdown, rv.rendezvousPlanChoiceDropdown })
+            {
+                var template = dropdown.template;
+                Assert.AreEqual(1, template.anchorMin.y, dropdown.name);
+                Assert.AreEqual(1, template.anchorMax.y, dropdown.name);
+                Assert.AreEqual(0, template.pivot.y, dropdown.name);
+                Assert.GreaterOrEqual(template.anchoredPosition.y, 0, dropdown.name);
+            }
+
+            Assert.IsEmpty(canvas.GetComponentsInChildren<Text>(true), "Use the flight font on every UI label.");
+            foreach (var label in canvas.GetComponentsInChildren<TMPro.TextMeshProUGUI>(true))
+            {
+                Assert.AreSame(missions.title.font, label.font, label.name);
+                if (label.raycastTarget)
+                    Assert.IsNotNull(label.GetComponent<TelemetryTooltip>(), "Unexpected text hit target at " + label.name);
+            }
+
+            foreach (var control in canvas.GetComponentsInChildren<Selectable>(true))
+            {
+                Assert.IsTrue(control.targetGraphic && control.targetGraphic.raycastTarget,
+                    "No click target for " + control.name);
+            }
+
+            var nodes = FindSingle<ManeuverNodeUIController>();
+            var panel = ui.flight.maneuverNodePanel.transform;
+            using var fields = new UnityEditor.SerializedObject(nodes);
+            foreach (var key in new[] { "maneuverPanel", "draftSettings", "scheduledBurns", "burnPrompt",
+                "durationPrecision", "thrustPrecision", "timePrecision", "burnTimeline", "timeLabel",
+                "setupNodeButton", "placeNodeButton", "removeNodeButton", "burnDropdown" })
+            {
+                var element = fields.FindProperty(key).objectReferenceValue as Component;
+                Assert.IsTrue(element && element.transform.IsChildOf(panel), key);
+            }
+            var message = fields.FindProperty("maneuverFeedbackText").objectReferenceValue as TMPro.TMP_Text;
+            var notice = fields.FindProperty("feedbackPanel").objectReferenceValue as GameObject;
+            Assert.IsTrue(notice && !notice.activeSelf && message.transform.IsChildOf(notice.transform));
+            Assert.AreEqual(Vector4.zero, message.margin);
+            Assert.IsTrue(ui.placement.feedbackPanel && !ui.placement.feedbackPanel.gameObject.activeSelf);
+            Assert.IsTrue(ui.placement.feedbackText.transform.IsChildOf(ui.placement.feedbackPanel));
+            Assert.AreEqual(Vector4.zero, ui.placement.feedbackText.margin);
+            Assert.AreEqual(Vector4.zero, ui.rendezvous.rendezvousTargetMarkerText.margin);
+            using var preview = new UnityEditor.SerializedObject(FindSingle<OrbitPreviewUI>());
+            var plate = preview.FindProperty("panel").objectReferenceValue as RectTransform;
+            Assert.IsTrue(plate && !plate.gameObject.activeSelf && plate.IsChildOf(panel));
+
+            var controls = panel.GetComponentsInChildren<Selectable>(true)
+                .Where(c => c is Button || c is Slider || c is TMPro.TMP_InputField || c is TMPro.TMP_Dropdown)
+                .ToArray();
+            // With no display attached, a preview canvas keeps Unity's serialized zero scale.
+            canvas.transform.localScale = Vector3.one;
+            var corners = new Vector3[4];
+            Rect Bounds(Component control)
+            {
+                ((RectTransform)control.transform).GetWorldCorners(corners);
+                var low = panel.InverseTransformPoint(corners[0]);
+                var high = panel.InverseTransformPoint(corners[2]);
+                return Rect.MinMaxRect(low.x, low.y, high.x, high.y);
+            }
+            var header = new Component[] { ui.timeControls.pauseButton, ui.timeControls.timeSlider,
+                ui.tutorial.instructionsButton, missions.missions, serializedRoot.FindProperty("mapButton").objectReferenceValue as Button,
+                serializedRoot.FindProperty("dataMode").objectReferenceValue as Button,
+                serializedRoot.FindProperty("fitOrbit").objectReferenceValue as Button };
+            for (int i = 0; i < header.Length; i++)
+            {
+                var box = Bounds(header[i]);
+                Assert.IsFalse(box.Overlaps(Bounds(missions.tracker.transform)), header[i].name);
+                for (int j = 0; j < i; j++)
+                    Assert.IsFalse(box.Overlaps(Bounds(header[j])), $"{header[i].name} overlaps {header[j].name}");
+            }
+            for (int i = 0; i < controls.Length; i++)
+            {
+                var a = Bounds(controls[i]);
+                Assert.Greater(a.width, 0, controls[i].name);
+                Assert.Greater(a.height, 0, controls[i].name);
+                for (int j = 0; j < i; j++)
+                    Assert.IsFalse(a.Overlaps(Bounds(controls[j])), $"{controls[i].name} overlaps {controls[j].name}");
+            }
+        }
+        finally
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+
     [TearDown]
     public void TearDown()
     {
+        if (clock)
+        {
+            Time.timeScale = originalScale;
+            Time.fixedDeltaTime = originalFixedStep;
+            Application.targetFrameRate = originalFrameRate;
+        }
         rig?.Dispose();
         rig = null;
     }
@@ -40,12 +199,28 @@ public class UIRoot_EditModeTests
 
         Assert.NotNull(rig.UI.TimeUI);
         Assert.NotNull(rig.UI.TrajectoryUI);
-        Assert.NotNull(rig.UI.InstructionsUI);
         Assert.NotNull(rig.UI.VectorUI);
         Assert.NotNull(rig.UI.TutorialUI);
         Assert.NotNull(rig.UI.PlacementUI);
         Assert.NotNull(rig.UI.FlightUI);
         Assert.NotNull(rig.UI.CameraModeUI);
+    }
+
+    [Test]
+    public void Tutorial_toggle_opens_and_minimizes_when_the_scene_has_no_guide_controller()
+    {
+        var panel = new GameObject("Tutorial test");
+        try
+        {
+            panel.SetActive(false);
+            var guide = new TutorialUIController(new UIReferences.Tutorial { tutorialPanel = panel }, null);
+            guide.Initialize();
+            guide.ToggleTutorial();
+            Assert.IsTrue(panel.activeSelf);
+            guide.MinimizeTutorial();
+            Assert.IsFalse(panel.activeSelf);
+        }
+        finally { Object.DestroyImmediate(panel); }
     }
 
     [UnityTest]
@@ -198,6 +373,10 @@ public class UIRoot_EditModeTests
 
         var pendingPlaceholder = new GameObject("PendingPlaceholder");
         pendingPlaceholder.transform.SetParent(rig.Root.transform, false);
+        var inputs = rig.UIRefs.placement;
+        inputs.nameInputField.SetTextWithoutNotify("Surveyor");
+        inputs.massInputField.SetTextWithoutNotify("500");
+        inputs.positionInputField.SetTextWithoutNotify("700,0,0");
         placementController.ConfigurePendingPlacement(pendingPlaceholder, 1000f, Vector3.one * 20f);
 
         rig.UI.RefreshAllUi();
@@ -228,10 +407,10 @@ public class UIRoot_EditModeTests
         Assert.IsTrue(earthButton.gameObject.activeSelf);
         Assert.IsFalse(apogeePerigeePanel.activeSelf);
         Assert.IsFalse(toggleOptionsPanel.activeSelf);
-        Assert.IsTrue(objectPlacementPanel.activeSelf);
+        Assert.IsFalse(objectPlacementPanel.activeSelf);
         Assert.IsFalse(placementSelectPanel.activeSelf);
-        Assert.IsTrue(freeCamButton.gameObject.activeSelf);
-        Assert.IsTrue(trackCamButton.gameObject.activeSelf);
+        Assert.IsFalse(freeCamButton.gameObject.activeSelf);
+        Assert.IsFalse(trackCamButton.gameObject.activeSelf);
         Assert.IsFalse(freeCamButton.interactable);
         Assert.IsFalse(trackCamButton.interactable);
         Assert.IsFalse(removeSatelliteButton.gameObject.activeSelf);
@@ -246,23 +425,45 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(toggleOptionsPanel.activeSelf);
         Assert.IsTrue(objectPlacementPanel.activeSelf);
         Assert.IsTrue(placementSelectPanel.activeSelf);
+        Assert.IsTrue(freeCamButton.gameObject.activeSelf);
+        Assert.IsTrue(trackCamButton.gameObject.activeSelf);
+        Assert.AreEqual("Surveyor", inputs.nameInputField.text);
+        Assert.AreEqual("500", inputs.massInputField.text);
+        Assert.AreEqual("700,0,0", inputs.positionInputField.text);
+    }
+
+    private float originalScale, originalFixedStep;
+    private int originalFrameRate;
+    private TimeController clock;
+
+    private void PauseFlight()
+    {
+        originalScale = Time.timeScale;
+        originalFixedStep = Time.fixedDeltaTime;
+        originalFrameRate = Application.targetFrameRate;
+        clock = rig.Ctx.TimeController = rig.Root.AddComponent<TimeController>();
+        clock.Initialize(rig.Ctx);
+        clock.TogglePause();
+        Assert.IsTrue(clock.Paused);
+        Assert.AreEqual(0, clock.ActiveTimeScale);
     }
 
     [Test]
-    public void SetGameplayUiVisibleForPause_false_hides_runtime_panels()
+    public void Paused_flight_can_plan_a_maneuver_without_starting_the_clock()
     {
         rig = SimTestBootstrap.CreateWithUI(satelliteCount: 2, withTMP: true);
 
-        rig.UI.SetGameplayUiVisibleForPause(false);
-
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        PauseFlight();
+        rig.UIRefs.flight.burnControlButton.onClick.Invoke();
+        Assert.IsTrue(clock.Paused);
         Assert.IsFalse(rig.UIRefs.flight.thrustButtons.activeSelf);
-        Assert.IsFalse(rig.UIRefs.flight.maneuverNodePanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.flight.burnControlsPanel.activeSelf);
+        Assert.IsTrue(rig.UIRefs.flight.maneuverNodePanel.activeSelf);
+        Assert.IsTrue(rig.UIRefs.flight.burnControlsPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.flight.attitudeControlPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.trajectory.toggleOptionsPanel.activeSelf);
-        // The Earth Cam button shares this parent with the hidden satellite picker.
         Assert.IsTrue(rig.UIRefs.navigation.dropdown.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.trackedSatellites.gameObject.activeSelf);
+        Assert.IsTrue(rig.UIRefs.navigation.trackedSatellites.gameObject.activeSelf);
 
         Assert.IsFalse(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.placement.placeTLEPanel.activeSelf);
@@ -270,7 +471,7 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(rig.UIRefs.placement.placementSelectPanel.activeSelf);
         Assert.IsFalse(rig.UIRefs.placement.randomPlacementPanel.activeSelf);
 
-        Assert.IsFalse(rig.UIRefs.navigation.cameraControls.activeSelf);
+        Assert.IsTrue(rig.UIRefs.navigation.cameraControls.activeSelf);
         Assert.IsFalse(rig.UIRefs.navigation.confirmRemoveSatPanel.activeSelf);
     }
 
@@ -295,14 +496,14 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(ui.flight.thrustButtons.activeSelf);
         Assert.IsFalse(ui.flight.maneuverNodePanel.activeSelf);
 
-        rig.UI.SetGameplayUiVisibleForPause(false);
+        PauseFlight();
         rig.UI.RefreshAllUi();
-        Assert.IsFalse(rig.UIRefs.rendezvous.rendezvousPanel.activeSelf);
+        Assert.IsTrue(rig.UIRefs.rendezvous.rendezvousPanel.activeSelf);
         Assert.IsTrue(rig.UIRefs.navigation.dropdown.activeSelf);
         Assert.IsTrue(ui.navigation.earthView.gameObject.activeSelf);
-        Assert.IsFalse(ui.navigation.cameraControls.activeSelf);
-        Assert.IsFalse(ui.flight.burnControlsPanel.activeSelf);
-        rig.UI.SetGameplayUiVisibleForPause(true);
+        Assert.IsTrue(ui.navigation.cameraControls.activeSelf);
+        Assert.IsTrue(ui.flight.burnControlsPanel.activeSelf);
+        clock.TogglePause();
         Assert.IsTrue(ui.rendezvous.rendezvousPanel.activeSelf);
         Assert.IsTrue(ui.flight.burnControlsPanel.activeSelf);
         Assert.IsFalse(ui.flight.thrustButtons.activeSelf);
@@ -318,10 +519,10 @@ public class UIRoot_EditModeTests
     {
         rig = SimTestBootstrap.CreateWithUI();
         rig.Controller.TrackBody(rig.Satellites[0]);
-        rig.UI.SetGameplayUiVisibleForPause(false);
+        PauseFlight();
         var ui = rig.UIRefs;
         Assert.IsTrue(ui.navigation.earthView.gameObject.activeInHierarchy);
-        Assert.IsFalse(ui.navigation.removeSatellite.gameObject.activeSelf);
+        Assert.IsTrue(ui.navigation.removeSatellite.gameObject.activeSelf);
         var overlays = (Button)typeof(UIRoot).GetField("displayButton",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(rig.UI);
         Assert.IsTrue(overlays.gameObject.activeInHierarchy);
@@ -342,11 +543,11 @@ public class UIRoot_EditModeTests
         rig.Controller.BreakToFreeCam();
         var ui = rig.UIRefs;
         ui.placement.nameInputField.SetTextWithoutNotify("Test satellite");
-        rig.UI.SetGameplayUiVisibleForPause(false);
+        PauseFlight();
         rig.UI.RefreshAllUi();
-        Assert.IsFalse(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
-        Assert.IsFalse(rig.UIRefs.placement.placementSelectPanel.activeSelf);
-        rig.UI.SetGameplayUiVisibleForPause(true);
+        Assert.IsTrue(rig.UIRefs.placement.objectPlacementPanel.activeSelf);
+        Assert.IsTrue(rig.UIRefs.placement.placementSelectPanel.activeSelf);
+        clock.TogglePause();
         Assert.IsTrue(ui.placement.objectPlacementPanel.activeSelf);
         Assert.AreEqual("Test satellite", ui.placement.nameInputField.text);
     }

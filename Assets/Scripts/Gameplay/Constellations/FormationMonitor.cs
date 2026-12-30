@@ -61,7 +61,7 @@ internal sealed class FormationMonitor : IDisposable
     internal void Sample(ConstellationRecord group)
     {
         var earth = ctx.BodyService.CentralBody;
-        if (!earth || ctx.IsMission) return;
+        if (!earth || !ctx.CanCommandFleet) return;
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
         for (int plane = 0; plane < group.Planes.Count; plane++)
         {

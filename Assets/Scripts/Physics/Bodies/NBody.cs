@@ -141,8 +141,8 @@ public partial class NBody : MonoBehaviour
     public event Action<NBody> FlightConfigurationChanged;
 
     internal double J2Scale => _ctx?.J2Scale ?? 0;
-    internal float EffectiveDrag => _ctx?.DisableDrag == true && !_ctx.IsMission ? 0 : dragCoefficient;
-    internal bool MissionEngineLocked => _ctx?.IsMission == true;
+    internal float EffectiveDrag => _ctx?.DisableDrag == true ? 0 : dragCoefficient;
+    internal bool MissionEngineLocked => _ctx?.CanEditEngines == false;
     public bool CanEditFlightConfiguration => !isThrusting && Onboard.Count == 0;
 
     public bool TrySetMassKilograms(double kilograms)

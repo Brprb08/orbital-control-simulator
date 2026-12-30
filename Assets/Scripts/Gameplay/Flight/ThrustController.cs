@@ -263,7 +263,8 @@ public class ThrustController : MonoBehaviour
     public void StartForwardThrust()
     {
         var ship = cameraController?.CurrentBody;
-        if (IsPresentingThrust || ctx?.IsMissionReview == true || !ship || ship.NextCommand != null ||
+        if (IsPresentingThrust || timeController?.ActiveTimeScale == 0 || ctx?.IsMissionReview == true ||
+            !ship || ship.NextCommand != null ||
             !ship.HasUsableThrust || ctx?.CanUplink(ship) == false)
         {
             EventSystem.current?.SetSelectedGameObject(null);

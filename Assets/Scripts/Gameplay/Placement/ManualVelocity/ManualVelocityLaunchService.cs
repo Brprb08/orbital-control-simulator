@@ -55,8 +55,9 @@ public sealed class ManualVelocityLaunchService
 
         if (bodyService == null)
             return ManualVelocityLaunchResult.Failed("Body service is missing; cannot launch satellite.");
+        if (ctx?.CanPlace == false) return ManualVelocityLaunchResult.Failed("Placement is locked for this mission.");
         if (bodyService.RemainingSatelliteSlots == 0)
-            return ManualVelocityLaunchResult.Failed(SimulationLimits.SatelliteLimitMessage);
+            return ManualVelocityLaunchResult.Failed(bodyService.LimitMessage);
         if (!NBody.IsValidMassComposition(placeholderMass, fuelMassKg))
             return ManualVelocityLaunchResult.Failed("Invalid dry mass or fuel mass.");
 

@@ -38,7 +38,10 @@ public class BodyService : MonoBehaviour, IBodyService
     internal bool IsRegistered(NBody body) => body && registered.Contains(body);
     public NBody CentralBody => _central;
     public int SatelliteCount { get; private set; }
-    public int RemainingSatelliteSlots => SimulationLimits.MaxSatellites - SatelliteCount;
+    private int SatelliteLimit => ctx?.Mission?.SatelliteLimit ?? SimulationLimits.MaxSatellites;
+    public int RemainingSatelliteSlots => Math.Max(0, SatelliteLimit - SatelliteCount);
+    internal string LimitMessage => SatelliteLimit == SimulationLimits.MaxSatellites
+        ? SimulationLimits.SatelliteLimitMessage : $"Mission satellite limit reached ({SatelliteLimit}).";
     private static bool CountsTowardLimit(NBody body) => !body.isCentralBody && !body.CompareTag("Planet");
     private NBody _central;
     private SimContext ctx;
@@ -89,7 +92,7 @@ public class BodyService : MonoBehaviour, IBodyService
         bool satellite = CountsTowardLimit(body);
         if (satellite && RemainingSatelliteSlots == 0)
         {
-            Debug.LogWarning(SimulationLimits.SatelliteLimitMessage);
+            Debug.LogWarning(LimitMessage);
             return;
         }
 

@@ -5,7 +5,7 @@ using UnityEngine.UI;
 internal static class FlightTheme
 {
     internal static readonly Color32 Canvas = new(9, 15, 24, 255);
-    internal static readonly Color32 Surface = new(18, 28, 41, 252);
+    internal static readonly Color32 Surface = new(18, 28, 41, 255);
     internal static readonly Color32 Shelf = new(24, 37, 52, 255);
     internal static readonly Color32 Control = new(36, 53, 72, 255);
     internal static readonly Color32 Line = new(52, 73, 94, 255);
@@ -15,9 +15,13 @@ internal static class FlightTheme
     internal static readonly Color32 Ink = new(237, 244, 250, 255);
     internal static readonly Color32 Muted = new(166, 187, 207, 255);
     internal static readonly Color32 Accent = new(103, 213, 240, 255);
+    internal static readonly Color32 Good = new(119, 230, 174, 255);
+    internal static readonly Color32 Member = new(220, 169, 255, 255);
     internal static readonly Color32 Amber = new(255, 193, 102, 255);
     internal static readonly Color32 Danger = new(97, 44, 54, 255);
     internal static readonly Color32 Coral = new(255, 151, 141, 255);
+
+    internal static readonly Color DisabledTint = new(.46f, .46f, .46f, .42f);
 
     internal static void Feedback(Selectable control)
     {
@@ -27,7 +31,7 @@ internal static class FlightTheme
         colors.highlightedColor = new Color(.90f, .95f, 1f, .69f);
         colors.selectedColor = new Color(.76f, .83f, .9f, .69f);
         colors.pressedColor = new Color(.5f, .58f, .62f, .69f);
-        colors.disabledColor = new Color(.46f, .46f, .46f, .42f);
+        colors.disabledColor = DisabledTint;
         colors.fadeDuration = .08f;
         control.transition = Selectable.Transition.ColorTint;
         control.colors = colors;

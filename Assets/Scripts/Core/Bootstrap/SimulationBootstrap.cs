@@ -22,13 +22,13 @@ public sealed class SimulationBootstrap : MonoBehaviour
             return;
         }
 
-        bool mission = MissionSession.Prepare(gameObject.scene);
-        if (!mission) ScenarioTransition.Prepare(gameObject.scene);
+        var mission = MissionSession.Prepare(gameObject.scene);
+        if (mission == null) ScenarioTransition.Prepare(gameObject.scene);
         ctx = SimContextFactory.Create(references);
-        ctx.IsMission = mission;
+        if (mission != null) ctx.ConfigureMission(mission.Rules);
         BootstrapSequence.Initialize(ctx, references, gameObject);
         references.uIRoot.References.Missions?.Initialize(ctx, references.satelliteSpawner);
-        if (!mission)
+        if (mission == null)
         {
             ctx.Scenarios = gameObject.AddComponent<ScenarioMenu>();
             ctx.Scenarios.Initialize(ctx, references.satelliteSpawner);

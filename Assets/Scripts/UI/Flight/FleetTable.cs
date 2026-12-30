@@ -45,7 +45,7 @@ internal sealed partial class GroundTrackMap
                 Group = "g:" + groupId;
                 Plane = Group + ":" + planeIndex;
             }
-            internal string Mode => Attitude ? Attitude.mode.ToString() : "-";
+            internal string Mode => Attitude ? Attitude.mode.ToDisplayName() : "-";
             internal double Fraction => Body.FuelReferenceKg>0 ? Body.FuelMassKilograms/Body.FuelReferenceKg : 0;
             internal string Fuel => Body.UnlimitedPropellant ? "Unlimited" : $"{Fraction*100:0}%   {Body.FuelMassKilograms:N1} kg";
             internal string Reserve => Body.UnlimitedPropellant ? "Unlimited" : $"{Body.AvailableDeltaVMetersPerSecond:N1} m/s";
@@ -223,8 +223,12 @@ internal sealed partial class GroundTrackMap
                 entries.Add(e);
             }
             string contact=map.Stations.Count==0 ? "No stations" : $"{online} linked";
-            summary.text=$"{total} spacecraft     /     {contact}\n"+(Ctx.RequireUplink ? "Ground control" : "Sandbox")+
-                (empty>0 ? $"     /     {empty} empty" : "")+(firing>0 ? $"     /     {firing} firing" : "");
+            string control=Ctx.RequireUplink ? "Ground control" : Ctx.IsMission ? "Direct control" : "Sandbox";
+            bool alert=Ctx.UIRoot?.ApproachPending==true;
+            summary.color=alert ? FlightTheme.Amber : Muted;
+            summary.text=$"{total} spacecraft     /     {contact}\n"+
+                (alert ? "Close approach   [F]" :
+                    control+(empty>0 ? $"     /     {empty} empty" : "")+(firing>0 ? $"     /     {firing} firing" : ""));
             if (flat) entries.Sort(Compare);
             else entries.Sort((a,b)=>
             {
@@ -435,7 +439,6 @@ internal sealed partial class GroundTrackMap
             using var sample = RefreshMarker.Auto();
             refresh=Time.unscaledTime+.25f;
             now=Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
-            board.localScale=Vector3.one*Mathf.Min(shade.rect.width/1640,shade.rect.height/1040);
             BuildList();
             groundLog.gameObject.SetActive(Ctx.GroundControl || Ctx.Uplinks.Pending.Count>0 || Ctx.Uplinks.HasReports || tab==7);
             if (!activity.gameObject.activeSelf)

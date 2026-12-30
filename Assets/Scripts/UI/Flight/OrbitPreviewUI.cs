@@ -11,36 +11,14 @@ public class OrbitPreviewUI : MonoBehaviour
     public TMP_Text previewInclinationLabel;
     public TMP_Text previewCountdown;
 
-    private int lastSecond = -1;
+    private double lastSecond = -1;
 
-    private RectTransform panel;
+    [SerializeField] private RectTransform panel;
 
-    private void Awake()
-    {
-        if (previewHeading && previewHeading.transform.parent is RectTransform group)
-        {
-            // The preview has a separate origin from the editable rows below it.
-            panel = FlightPanelStyle.Background(group, "Orbit preview background");
-            FlightPanelStyle.Place(panel, -595, 421, 488, 236);
-            panel.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
-            void Row(TMP_Text label, float y)
-            {
-                if (!label) return;
-                FlightPanelStyle.Place(label, -595, y, 440, 30);
-                label.fontSize = 19;
-                label.raycastTarget = false;
-            }
-            Row(previewHeading, 510);
-            Row(previewPeriapsisLabel, 475);
-            Row(previewApoapsisLabel, 443);
-            Row(previewInclinationLabel, 411);
-            Row(previewPeriodLabel, 379);
-            Row(previewCountdown, 335);
-        }
-        Clear();
-    }
+    private void Awake() => Clear();
 
-    public void Show(OrbitalParameters before, OrbitalParameters after, float radius, double? fuelLimitSeconds = null, bool queued = false)
+    public void Show(OrbitalParameters before, OrbitalParameters after, float radius,
+        double? fuelLimitSeconds = null, bool queued = false, double? fuelRemainingKg = null)
     {
         if (!after.isValid)
         {
@@ -51,7 +29,9 @@ public class OrbitPreviewUI : MonoBehaviour
         if (panel) UIHelpers.SetActive(panel.gameObject, true);
         if (queued && previewCountdown)
         {
-            previewCountdown.text = string.Empty;
+            previewCountdown.text = fuelRemainingKg is double kg
+                ? $"<color=#67D5F0>Fuel left</color><pos=124>{kg:N2} kg"
+                : string.Empty;
             lastSecond = -1;
         }
 
@@ -59,9 +39,9 @@ public class OrbitPreviewUI : MonoBehaviour
         bool wasBound = before.isValid && before.orbitalPeriod > 0;
         if (previewHeading != null)
             previewHeading.text = fuelLimitSeconds.HasValue
-                ? $"<b><color=#FF916E>FUEL EMPTY AT {fuelLimitSeconds.Value:0.00} s</color><pos=272>CHANGE</b>"
-                : queued ? "<b><color=#74DFFF>FINAL ORBIT</color><pos=272>LAST BURN Δ</b>"
-                : "<b><color=#FFD166>AFTER BURN</color><pos=272>CHANGE</b>";
+                ? $"<b><color=#FF978D>FUEL EMPTY AT {fuelLimitSeconds.Value:0.00} s</color><pos=272>CHANGE</b>"
+                : queued ? "<b><color=#67D5F0>FINAL ORBIT</color><pos=272>LAST BURN Δ</b>"
+                : "<b><color=#FFC166>AFTER BURN</color><pos=272>CHANGE</b>";
 
         Altitude(previewPeriapsisLabel, "Perigee", after.perigeeRadius, before.perigeeRadius, before.isValid);
         if (bound)
@@ -86,7 +66,7 @@ public class OrbitPreviewUI : MonoBehaviour
     }
 
     private static string Row(string name, string value, string change) =>
-        $"{name}<pos=124>{value}<pos=272><color=#C2D6E3>{change}</color>";
+        $"{name}<pos=124>{value}<pos=272><color=#A6BBCF>{change}</color>";
 
     private static string Distance(float km) => km >= 1000000
         ? $"{km / 1000000:0.###}M km" : $"{km:N0} km";
@@ -108,13 +88,13 @@ public class OrbitPreviewUI : MonoBehaviour
         return sign + amount.ToString("0.#") + unit;
     }
 
-    public void UpdateCountdown(float seconds)
+    public void UpdateCountdown(double seconds)
     {
-        if (previewCountdown == null || !float.IsFinite(seconds)) return;
-        int remaining = Mathf.Max(0, Mathf.CeilToInt(seconds));
+        if (previewCountdown == null || !double.IsFinite(seconds)) return;
+        double remaining = System.Math.Max(0, UIHelpers.BurnCountdown(seconds));
         if (remaining == lastSecond) return;
         lastSecond = remaining;
-        previewCountdown.text = $"<color=#74DFFF>Draft in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}";
+        previewCountdown.text = $"<color=#67D5F0>Ignition in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}";
     }
 
     public void Clear()

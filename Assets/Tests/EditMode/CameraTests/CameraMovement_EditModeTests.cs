@@ -22,6 +22,63 @@ public class CameraMovement_EditModeTests
         rig = null;
     }
 
+    [TestCase(-89f, 16f / 9f)]
+    [TestCase(-10f, 4f / 3f)]
+    [TestCase(40f, 21f / 9f)]
+    [TestCase(89f, 16f / 9f)]
+    public void Free_cam_keeps_the_globe_beside_the_placement_form(float pitch, float aspect)
+    {
+        rig = SimTestBootstrap.CreateBasic(1);
+        var cam = rig.CamMove.MainCamera;
+        cam.aspect = aspect;
+        var free = cam.gameObject.AddComponent<FreeCamera>();
+        var rotation = Quaternion.Euler(pitch, 23, 0);
+        var center = rig.Earth.RenderPosition;
+        cam.transform.SetPositionAndRotation(center + rotation * Vector3.back * rig.Earth.radius * 1.05f, rotation);
+        rig.CamMove.FramePlacement();
+        free.TogglePlacementMode(true);
+        var point = cam.WorldToViewportPoint(center);
+        Assert.Greater(point.z, 2 * rig.Earth.radius);
+        Assert.AreEqual(.34f, point.x, .01f);
+        Assert.AreEqual(.5f, point.y, .01f);
+    }
+
+    [Test]
+    public void Fleet_preview_fits_ignition_above_controls_and_restores_the_original_camera()
+    {
+        rig = SimTestBootstrap.CreateBasic(1);
+        var movement = rig.CamMove;
+        var camera = movement.MainCamera;
+        var pivot = movement.cameraPivotTransform;
+        camera.transform.SetParent(pivot, false);
+        rig.Controller.TrackBody(rig.Satellites[0]);
+        pivot.rotation = Quaternion.Euler(-28, 120, 0);
+        movement.distance = 75;
+        InvokeLateUpdate(movement);
+        Vector3 before = camera.transform.position;
+        Quaternion heading = camera.transform.rotation;
+        var burn = new ManeuverNode
+        {
+            position = Vector3.right * 700,
+            predictedPostBurnPosition = new double3(700, 0, 0),
+            predictedPostBurnVelocity = new double3(0, 0, .75)
+        };
+        movement.FrameProposedBurn(burn);
+        InvokeLateUpdate(movement);
+        var point = camera.WorldToViewportPoint(burn.position);
+        Assert.Greater(point.z, 0);
+        Assert.That(point.x, Is.InRange(.02f, .98f));
+        Assert.That(point.y, Is.InRange(.34f, .98f));
+
+        movement.distance *= 1.2f;
+        movement.FrameProposedBurn(burn);
+        movement.EndBurnView();
+        Assert.AreSame(rig.Satellites[0], rig.Controller.CurrentBody);
+        Assert.AreEqual(75, movement.distance);
+        Assert.Less(Vector3.Distance(before, camera.transform.position), .001f);
+        Assert.Less(Quaternion.Angle(heading, camera.transform.rotation), .1f);
+    }
+
     [Test]
     public void Disabling_camera_clears_orbit_drag()
     {

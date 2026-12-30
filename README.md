@@ -20,7 +20,7 @@ I got 50 different orbits. I reloaded the save and set [Burn timing → Ascendin
 
 ## Flying one satellite
 
-There are 18 missions. I'd start with [A Little Higher](docs/User-Guide.md#first-flight) on Easy. Raise one end of your orbit from 400 to 1,000 km. **Round It Out** gives you the other end to deal with.
+There are 26 missions. I'd start with [A Little Higher](docs/User-Guide.md#first-flight) on Easy. Raise one end of your orbit from 400 to 1,000 km. **Round It Out** gives you the other end to deal with. Want to skip straight to building a constellation? Try [Fill the Gaps](docs/User-Guide.md#fill-the-gaps).
 
 In the sandbox you can [import real orbits](docs/User-Guide.md#place-a-satellite), fly by hand or [queue up to four burns](docs/Gallery.md#maneuvers). Drag a burn around your orbit and watch the path change. You plan the next burn on that new orbit.
 
@@ -32,7 +32,7 @@ Each satellite keeps its own flight plan. When they drift apart, the sim works o
 
 Now try firing all 50 at once in **Ground control**. How do you get the order to everybody in time?
 
-You place the ground stations and decide how many radio channels each gets. A satellite can be right overhead and still be waiting in line.
+You place the ground stations and decide how many radio channels each gets. A satellite can be right overhead and still be waiting in line. In [Last Window](docs/User-Guide.md#close-approaches) you get eight seconds of contact, two orders and one channel. Each order takes six seconds.
 
 I [tried it at 18:00](docs/Gallery.md#ground-control). Only 49 fired. I reloaded the save and tried 18:02. All 50 fired, with 26 seconds to spare on the last upload.
 
@@ -46,7 +46,7 @@ To [check the math](docs/Technical.md#validation), I turned off drag and Earth's
 
 Grab the ZIP for your system from [Releases](https://github.com/Brprb08/orbital-control-simulator/releases). Under **Assets**, look for `-windows.zip`, `-linux.zip` or `-macos.zip`. GitHub's **Source code** ZIP is the Unity project.
 
-Extract the whole ZIP and open **OrbitalControlSimulator**. You don't need Unity. Pick **Start with tutorial** or **Default simulation**. **F11** toggles fullscreen.
+Extract the whole ZIP and open **OrbitalControlSimulator**. You don't need Unity. Pick **Start sandbox**, **Missions** or **Start with tutorial**. **F11** toggles fullscreen.
 
 I've tested the Windows build and tried Linux in WSL. The Mac build is untested and hasn't been notarized yet.
 

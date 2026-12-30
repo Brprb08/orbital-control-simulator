@@ -1,6 +1,6 @@
 # Saving a sandbox
 
-Press Escape for the simulation menu. Ctrl+S saves, Ctrl+Shift+S saves under a new name and Ctrl+O opens the library. The Editor starts with the scene as authored. Builds start at the main menu. Settings can change each independently to the menu, default simulation or latest save.
+Press Escape for the simulation menu. Ctrl+S saves, Ctrl+Shift+S saves under a new name and Ctrl+O opens the library. The Editor starts with the scene as authored. Builds start at the main menu. Settings can change each independently to the main menu, sandbox or most recent save.
 
 Choose Open saves folder in Settings. Under Unity's Application.persistentDataPath, Saves holds manual files, Import-Export holds editable JSON, and Autosaves and EditorAutosaves are separate. On Windows the default root is %USERPROFILE%\AppData\LocalLow\BrendanPelto\Orbital Control Simulator.
 

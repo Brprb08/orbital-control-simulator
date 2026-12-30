@@ -29,6 +29,31 @@ public sealed class MissionDiagram : MaskableGraphic
         Vector2 Point(float angle, float x, float y) => center + new Vector2(Mathf.Cos(angle) * x, Mathf.Sin(angle) * y);
         Vector2 Orbit(float angle) => Point(angle, a, b) + Vector2.right * (low - a);
 
+        if (mission.IsEncounter)
+        {
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                Color color = sign < 0 ? FlightTheme.Amber : FlightTheme.Accent;
+                var dir = new Vector2(60, sign * 44);
+                Stroke(center - dir, center + dir, color, 2);
+                Disc(center - dir * .45f, 6, color);
+            }
+            return;
+        }
+        if (mission.IsCoverage)
+        {
+            Disc(center, 31, new Color32(30, 89, 129, 255));
+            for (int plane = -1; plane <= 1; plane++)
+            {
+                Vector2 Slot(float angle) => center + (Vector2)(Quaternion.Euler(0, 0, 55 * plane) *
+                    new Vector3(64 * Mathf.Cos(angle), 24 * Mathf.Sin(angle)));
+                for (int i = 0; i < count; i++)
+                    Stroke(Slot(i * Mathf.PI / 48), Slot((i + 1) * Mathf.PI / 48), pathColor, 1.5f);
+                for (int i = 0; i < 3; i++) Disc(Slot(2 * Mathf.PI * i / 3 + plane * .35f), 4, outerColor);
+            }
+            return;
+        }
+
         for (int i = 0; i < count; i++)
         {
             float angle = 2 * Mathf.PI * i / count, next = 2 * Mathf.PI * (i + 1) / count;

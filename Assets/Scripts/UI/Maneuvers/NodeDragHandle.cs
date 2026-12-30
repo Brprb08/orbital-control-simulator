@@ -31,7 +31,8 @@ public class NodeDragHandle : MonoBehaviour
 
     private void OnMouseDown()
     {
-        if (manager != null && manager.EditingNode?.marker == gameObject)
+        if (manager != null && manager.timeController?.IsPlanningHeld != true &&
+            manager.EditingNode?.marker == gameObject && !UIHelpers.PointerOverUI(Input.mousePosition))
             BeginDrag();
     }
 
@@ -47,7 +48,7 @@ public class NodeDragHandle : MonoBehaviour
 
     private void Update()
     {
-        var node = manager != null ? manager.EditingNode : null;
+        var node = manager != null && manager.timeController?.IsPlanningHeld != true ? manager.EditingNode : null;
         if (node == null || node.isFinalized || node.marker != gameObject ||
             node.trajectorySnapshot == null || node.trajectorySnapshot.Count < 2)
         {
@@ -67,7 +68,7 @@ public class NodeDragHandle : MonoBehaviour
             bool overNode = screen.z > 0 && (pointer - (Vector2)screen).sqrMagnitude <= 144f;
             if (!overNode && (indicator == null || !indicator.IsPointerOverIndicator(
                 pointer, wheel != 0 ? 0f : indicatorPickupPaddingPixels))) return;
-            if (UIHelpers.IsPointerOverTMPDropdown()) return;
+            if (UIHelpers.PointerOverUI(pointer)) return;
             if (wheel != 0)
             {
                 wheelFrame = Time.frameCount;

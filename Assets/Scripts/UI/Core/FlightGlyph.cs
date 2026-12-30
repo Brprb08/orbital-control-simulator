@@ -5,8 +5,20 @@ using UnityEngine.UI;
 [RequireComponent(typeof(CanvasRenderer))]
 internal sealed class FlightGlyph : MaskableGraphic
 {
-    internal enum Symbol { Orbit, Book, Flag, Globe, Data, Fit, Fleet, Camera, Radio, Layers, Trash, Arrow, Chart }
+    // Serialized by the flight canvas and its prefabs. Append new entries at the end.
+    internal enum Symbol
+    {
+        Orbit, Book, Flag, Globe, Data, Fit, Fleet, Camera, Radio, Layers, Trash, Arrow, Chart,
+        Up, Down, Pause, Play
+    }
     [SerializeField] private Symbol symbol;
+
+    internal void SetSymbol(Symbol value)
+    {
+        if (symbol == value) return;
+        symbol = value;
+        SetVerticesDirty();
+    }
 
     internal static void Add(Transform parent, Symbol symbol, float x, float size, Color32 color)
     {
@@ -26,7 +38,9 @@ internal sealed class FlightGlyph : MaskableGraphic
         mesh.Clear();
         Color ink = color;
         float scale = rectTransform.rect.width / 24;
-        float feather = 1 / (scale * (canvas ? canvas.scaleFactor : 1));
+        if (scale <= 0) return;
+        // At small window sizes a full pixel of feathering can swallow the stroke.
+        float feather = Mathf.Min(1.35f, 1 / (scale * (canvas ? canvas.scaleFactor : 1)));
 
         void Line(Vector2 a, Vector2 b, float width = 1.8f)
         {
@@ -128,6 +142,19 @@ internal sealed class FlightGlyph : MaskableGraphic
             case Symbol.Arrow:
                 Path(-9,0, 9,0);
                 Path(2,7, 9,0, 2,-7);
+                break;
+            case Symbol.Up:
+            case Symbol.Down:
+                float tip = symbol == Symbol.Up ? 4 : -4;
+                Line(new Vector2(-8, -tip), new Vector2(0, tip), 2.3f);
+                Line(new Vector2(0, tip), new Vector2(8, -tip), 2.3f);
+                break;
+            case Symbol.Pause:
+                Line(new Vector2(-4, -7.5f), new Vector2(-4, 7.5f), 3.5f);
+                Line(new Vector2(4, -7.5f), new Vector2(4, 7.5f), 3.5f);
+                break;
+            case Symbol.Play:
+                Path(-5,-8, -5,8, 8,0, -5,-8);
                 break;
             case Symbol.Chart:
                 // Graticule and flight paths on the title screen, same axis as the globe.

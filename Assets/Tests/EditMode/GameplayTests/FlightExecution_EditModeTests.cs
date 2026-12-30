@@ -235,6 +235,32 @@ public partial class FlightExecution_EditModeTests
 
     [TestCase(false)]
     [TestCase(true)]
+    public void Draft_and_scheduled_previews_agree_between_simulation_ticks(bool queued)
+    {
+        var preview = rig.Root.AddComponent<ManeuverPreviewController>();
+        preview.Initialize(rig.BodyService, rig.Ctx.BodyRuntimeCoordinator, rig.Root.AddComponent<TrajectoryRenderer>());
+        var node = new ManeuverNode
+        {
+            targetBody = body, burnTime = 61.01, duration = 3.9f, burnType = BurnType.Prograde,
+            hasPredictionSeed = queued, predictionSeedTime = queued ? 20 : 0,
+            predictionSeedPosition = body.state.position, predictionSeedVelocity = body.state.velocity,
+            predictionSeedMassKg = body.TotalMassKilograms, predictionSeedFuelKg = body.FuelMassKilograms
+        };
+        preview.RequestReadoutRefresh(node, true);
+        Assert.AreEqual(64.92, node.predictedBurnEndTime, .00001);
+        Assert.AreEqual(61.01, node.burnTime, "The preview must preserve the editable input.");
+        var draftPosition = node.predictedPostBurnPosition;
+        var draftFuel = node.predictedPostBurnFuelKg;
+        node.isFinalized = true;
+        node.burnTime = 3051d * BodyRuntimeCoordinator.BaseSimulationStep;
+        node.duration = 195d * BodyRuntimeCoordinator.BaseSimulationStep;
+        preview.RequestReadoutRefresh(node, true);
+        Assert.Less(math.distance(node.predictedPostBurnPosition, draftPosition) * SimulationUnits.MetersPerUnit, .001);
+        Assert.AreEqual(draftFuel, node.predictedPostBurnFuelKg, .00001);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
     public void Preview_explains_fuel_cutoff_and_clears_it_for_shorter_burns(bool queued)
     {
         Assert.IsTrue(body.TrySetFuelMassKilograms(queued ? 100 : 24));
@@ -264,8 +290,48 @@ public partial class FlightExecution_EditModeTests
 
 
     [Test]
+    public void Recovery_fails_only_on_actual_entry_and_freezes_the_report([Values] MissionDefinition.Difficulty level)
+    {
+        var mission = new MissionDefinition(level, MissionDefinition.Objective.Recovery);
+        rig.Earth.radius = 637.81f;
+        mission.InitialState(rig.Earth.radius, Mu, out var p, out var v);
+        body.state.position = p;
+        body.state.velocity = v;
+        var flight = new MissionFlight(rig.Ctx, mission, (body, null));
+        var clock = rig.Ctx.BodyRuntimeCoordinator;
+        clock.SimulationAdvanced += flight.Sample;
+        try
+        {
+            Assert.Less(flight.Perigee, MissionDefinition.Floor);
+            Assert.IsFalse(flight.Ended);
+            double Altitude() => (math.length(body.state.position - rig.Earth.state.position) - rig.Earth.radius)
+                * SimulationUnits.KilometersPerUnit;
+            for (int i = 0; i < 150 && !flight.Ended; i++)
+            {
+                Assert.GreaterOrEqual(Altitude(), MissionDefinition.Floor);
+                step(50);
+            }
+            Assert.AreEqual("Below 250 km", flight.Failure);
+            Assert.IsFalse(flight.Complete);
+            Assert.Less(Altitude(), MissionDefinition.Floor);
+            double end = flight.Time;
+            step(50);
+            Assert.Greater(clock.SimulationTimeSeconds, end);
+            Assert.AreEqual(end, flight.Time);
+        }
+        finally
+        {
+            clock.SimulationAdvanced -= flight.Sample;
+            flight.Disconnect();
+        }
+    }
+
+    [Test]
     public void Navigation_and_transfer_reference_flights(
-        [Values(MissionDefinition.Objective.Period, MissionDefinition.Objective.Tilt,
+        [Values(MissionDefinition.Objective.Apogee, MissionDefinition.Objective.Circularize,
+            MissionDefinition.Objective.Descend, MissionDefinition.Objective.Trim, MissionDefinition.Objective.Reshape,
+            MissionDefinition.Objective.Widen, MissionDefinition.Objective.Climb, MissionDefinition.Objective.Recovery,
+            MissionDefinition.Objective.LongExposure, MissionDefinition.Objective.InclinedArrival, MissionDefinition.Objective.Period, MissionDefinition.Objective.Tilt,
             MissionDefinition.Objective.TimedOrbit, MissionDefinition.Objective.Realign,
             MissionDefinition.Objective.Shape, MissionDefinition.Objective.Transfer,
             MissionDefinition.Objective.Switchback, MissionDefinition.Objective.Phase,
@@ -303,7 +369,8 @@ public partial class FlightExecution_EditModeTests
             if (mission.Finite) mass -= duration * MissionDefinition.Thrust / exhaust;
             var node = new ManeuverNode
             {
-                targetBody = body, isFinalized = true, burnType = plane ? BurnType.Normal :
+                targetBody = body, isFinalized = true, burnType = plane ?
+                    (task == MissionDefinition.Objective.InclinedArrival ? BurnType.AntiNormal : BurnType.Normal) :
                     change < 0 ? BurnType.Retrograde : BurnType.Prograde,
                 burnTime = center - duration / 2, duration = duration
             };
@@ -317,12 +384,22 @@ public partial class FlightExecution_EditModeTests
 
         double low = Radius(mission.Perigee), high = Radius(mission.Apogee);
         double outer = Radius(mission.Target), inner = Radius(mission.LowTarget);
-        double atLow = low == high ? 60 : initial.timeToPerigee;
-        double atHigh = low == high ? 60 : initial.timeToApogee;
+        double atLow = low == high || initial.timeToPerigee < 25 ? 60 : initial.timeToPerigee;
+        double atHigh = low == high || initial.timeToApogee < 25 ? 60 : initial.timeToApogee;
         NBody relay = null;
         RendezvousHold hold = null;
         switch (task)
         {
+            case MissionDefinition.Objective.Recovery:
+                Burn(atHigh, Speed(high, inner) - Speed(high, low));
+                break;
+            case MissionDefinition.Objective.LongExposure:
+                double major = Axis(mission.MetricTarget);
+                outer = major * (1 + mission.TargetEccentricity);
+                inner = major * (1 - mission.TargetEccentricity);
+                Burn(atLow, Speed(low, outer) - Speed(low, high));
+                Burn(atLow + HalfLap(low, outer), Speed(outer, inner) - Speed(outer, low));
+                break;
             case MissionDefinition.Objective.TimedOrbit:
                 double circular = Axis(5700);
                 Burn(atHigh, Speed(high, circular) - Speed(high, low));
@@ -333,6 +410,20 @@ public partial class FlightExecution_EditModeTests
                 Burn(atHigh + 25, Speed(high, inner) - Speed(high, low));
                 Burn(atHigh + HalfLap(high, inner), Speed(inner, outer) - Speed(inner, high));
                 break;
+            case MissionDefinition.Objective.Apogee:
+            case MissionDefinition.Objective.Trim:
+                Burn(atLow, Speed(low, outer) - Speed(low, high));
+                break;
+            case MissionDefinition.Objective.Circularize:
+                Burn(atHigh, Speed(high, high) - Speed(high, low));
+                break;
+            case MissionDefinition.Objective.Descend:
+            case MissionDefinition.Objective.Reshape:
+                Burn(atHigh, Speed(high, inner) - Speed(high, low));
+                Burn(atHigh + HalfLap(high, inner), Speed(inner, outer) - Speed(inner, high));
+                break;
+            case MissionDefinition.Objective.Widen:
+            case MissionDefinition.Objective.Climb:
             case MissionDefinition.Objective.Switchback:
             case MissionDefinition.Objective.Transfer:
                 Burn(atLow, Speed(low, outer) - Speed(low, high));
@@ -346,6 +437,7 @@ public partial class FlightExecution_EditModeTests
                 break;
             case MissionDefinition.Objective.Pursuit:
             case MissionDefinition.Objective.DropIn:
+            case MissionDefinition.Objective.InclinedArrival:
             case MissionDefinition.Objective.Crossing:
             case MissionDefinition.Objective.Phase:
                 relay = new UnityEngine.GameObject("Relay").AddComponent<NBody>();
@@ -361,9 +453,10 @@ public partial class FlightExecution_EditModeTests
                 if (task != MissionDefinition.Objective.Phase)
                 {
                     double departure;
-                    if (task == MissionDefinition.Objective.Crossing)
+                    if (task is MissionDefinition.Objective.Crossing or MissionDefinition.Objective.InclinedArrival)
                     {
-                        Burn(HalfLap(low, low), Speed(low, low) * mission.InitialTilt * Math.PI / 180, true);
+                        double turn = Math.Abs(mission.InitialTilt - mission.RelayTilt) * Math.PI / 180;
+                        Burn(HalfLap(low, low), Speed(low, low) * turn, true);
                         departure = HalfLap(low, low) + 25;
                     }
                     else
@@ -423,7 +516,7 @@ public partial class FlightExecution_EditModeTests
         Assert.IsTrue(mission.MeetsGoal(ap, pe, final));
         Assert.IsFalse(mission.MeetsGoal(ap, 249, final));
         if (mission.HasPlaneGoal) final.inclination = (float)mission.InitialTilt;
-        else if (task == MissionDefinition.Objective.TimedOrbit) final.eccentricity = .05f;
+        else if (mission.ChecksShape) final.eccentricity = .05f;
         else return;
         Assert.IsFalse(mission.MeetsGoal(ap, pe, final));
     }

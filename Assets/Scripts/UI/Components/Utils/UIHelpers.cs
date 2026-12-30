@@ -19,12 +19,29 @@ public static class UIHelpers
             Mathf.Clamp(pixel.y, cameraPixels.yMin + padding, cameraPixels.yMax - padding));
     }
 
+    // A closed dropdown keeps keyboard selection. Only editing or an open
+    // popup should consume shortcuts meant for the surrounding view.
+    internal static bool EditingField
+    {
+        get
+        {
+            var selected = EventSystem.current?.currentSelectedGameObject;
+            return selected && (selected.GetComponentInParent<TMP_InputField>()?.isFocused == true ||
+                selected.GetComponentInParent<InputField>()?.isFocused == true ||
+                selected.GetComponentInParent<TMP_Dropdown>()?.IsExpanded == true);
+        }
+    }
+
     public static void UseLiteralNames(TMP_Dropdown dropdown)
     {
         if (!dropdown) return;
         if (dropdown.captionText) dropdown.captionText.richText = false;
         if (dropdown.itemText) dropdown.itemText.richText = false;
     }
+
+    // Use one precision for the draft, marker and queued plan. A tiny float
+    // conversion error must not add a second to one of the countdowns.
+    internal static double BurnCountdown(double seconds) => Math.Ceiling(Math.Round(seconds, 3));
 
     public static string FormatCountdown(double seconds)
     {
@@ -44,6 +61,19 @@ public static class UIHelpers
 
         var rect = dropdownList.GetComponent<RectTransform>();
         return RectTransformUtility.RectangleContainsScreenPoint(rect, Input.mousePosition, null);
+    }
+
+    // Node handles read mouse input before the EventSystem updates its hover
+    // state. Check this press against the visible UI at its actual position.
+    internal static bool PointerOverUI(Vector2 position)
+    {
+        var events = EventSystem.current;
+        if (!events) return false;
+        using var lease = UnityEngine.Pool.ListPool<RaycastResult>.Get(out var hits);
+        events.RaycastAll(new PointerEventData(events) { position = position }, hits);
+        foreach (var hit in hits)
+            if (hit.module is GraphicRaycaster) return true;
+        return false;
     }
 
     public static void SetActive(GameObject target, bool active)

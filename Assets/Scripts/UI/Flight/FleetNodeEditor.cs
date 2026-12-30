@@ -16,7 +16,7 @@ internal sealed partial class GroundTrackMap
         private readonly string[] displayedValues=new string[2];
         private readonly TMP_Text[] locks=new TMP_Text[2], metricNames=new TMP_Text[7], metricValues=new TMP_Text[7];
         private TMP_Text nodeNote, nodeState, nodeIndex, ignitionLabel, nodeScope, fixedAmount;
-        private Button nodeDirection, nodeUnits, orbitToggle, altitudeButton;
+        private Button nodeDirection, nodeUnits, orbitToggle, altitudeButton, fitBurn;
         private Button resetNode, acceptMinimum, angleToggle, priorNode, nextNode, returnFromNodes;
         private bool angles, nodeChanged, updatingControls;
         private FleetCommand nodeDraft;
@@ -78,7 +78,8 @@ internal sealed partial class GroundTrackMap
                 angles=!angles;
                 if (proposedNodes[focusNode].burn!=null) DrawElements(proposedNodes[focusNode].burn);
             });
-            nodeState=Label("",-628,-133,170,17,nodeBar);
+            fitBurn=NodeButton("Fit burn",-628,-133,160,FrameNode);
+            nodeState=Caption(fitBurn);
             nodeNote=Label("",-448,-133,688,18,nodeBar);
             resetNode=NodeButton("Reset edits",478,-133,150,ResetFocusedBurn);
             altitudeButton=NodeButton("Target altitude",264,-133,198,OpenAltitude);

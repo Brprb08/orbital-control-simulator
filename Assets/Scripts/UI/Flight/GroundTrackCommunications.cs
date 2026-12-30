@@ -41,6 +41,7 @@ internal sealed partial class GroundTrackMap
         slider.minValue = low;
         slider.maxValue = high;
         slider.value = initial;
+        slider.interactable = stations.Editable;
         slider.onValueChanged.AddListener(_ =>
         {
             ctx.Scenarios?.Modified();
@@ -138,8 +139,11 @@ internal sealed partial class GroundTrackMap
         Button("Reset", -105, -300, 190, () =>
         {
             ctx.Scenarios?.Modified();
-            beam.value = 180;
-            if (!HasLocalMinimum(FootprintStation)) minimum.value = 0;
+            if (stations.Editable)
+            {
+                beam.value = 180;
+                if (!HasLocalMinimum(FootprintStation)) minimum.value = 0;
+            }
             cones = ConeMode.Off;
             plot.ShowBeam = false;
             nextRefresh = 0;
@@ -185,7 +189,7 @@ internal sealed partial class GroundTrackMap
         int focus = FootprintStation;
         bool locked = HasLocalMinimum(focus);
         minimum.gameObject.SetActive(!locked);
-        editMinimum.transform.parent.gameObject.SetActive(locked);
+        editMinimum.transform.parent.gameObject.SetActive(locked && stations.Editable);
         if (locked)
         {
             minimumValue.text = $"Minimum elevation    {Cyan}{footprint.Elevation:0.##}°</color>    /    Locked";

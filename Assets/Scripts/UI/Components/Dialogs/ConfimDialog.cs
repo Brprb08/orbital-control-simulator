@@ -11,7 +11,8 @@ public class ConfirmDialog : MonoBehaviour
     public Button yesButton;
     public Button noButton;
 
-    private System.Action onConfirm;
+    private System.Action onConfirm, onClose;
+    private Image backdrop;
     private Button[] scopeButtons;
     private (string name, int count)[] choices;
     private RemovalScope selected;
@@ -24,15 +25,15 @@ public class ConfirmDialog : MonoBehaviour
         noButton.onClick.AddListener(() => { Cancel(); });
     }
 
-    public void Show(string msg, System.Action confirmAction)
+    public void Show(string msg, System.Action confirmAction, System.Action closed = null)
     {
         SetScopeRow(false);
         message.text = msg;
-        Open(confirmAction);
+        Open(confirmAction, closed);
     }
 
     internal void ShowRemoval(string satellite, string plane, int planeCount, string constellation, int total,
-        System.Action<RemovalScope> confirm)
+        System.Action<RemovalScope> confirm, System.Action closed = null)
     {
         scopeButtons ??= new[]
         {
@@ -43,22 +44,33 @@ public class ConfirmDialog : MonoBehaviour
         choices = new[] { (satellite, 1), (plane, planeCount), (constellation, total) };
         SetScopeRow(true);
         SelectScope(RemovalScope.Satellite);
-        Open(() => confirm(selected));
+        Open(() => confirm(selected), closed);
     }
 
-    private void Open(System.Action confirmAction)
+    private void Open(System.Action confirmAction, System.Action closed)
     {
         onConfirm = confirmAction;
+        onClose = closed;
         // The satellite dropdown sits below the orbit indicators in the HUD hierarchy.
         // Keep the dialog's screen position and bring just the dialog above those indicators.
         var canvas = panel.GetComponentInParent<Canvas>(true);
         if (canvas)
         {
             var root = canvas.rootCanvas.transform;
+            if (!backdrop)
+            {
+                backdrop = new GameObject("Removal backdrop", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                backdrop.transform.SetParent(root, false);
+                FlightTheme.Stretch(backdrop.rectTransform);
+                backdrop.color = new Color32(3, 11, 20, 160);
+            }
+            backdrop.gameObject.SetActive(true);
+            backdrop.transform.SetAsLastSibling();
             if (panel.transform.parent != root) panel.transform.SetParent(root, true);
             panel.transform.SetAsLastSibling();
         }
         panel.SetActive(true);
+        if (noButton) noButton.Select();
     }
 
     private Button MakeButton(RemovalScope scope, float x, float width)
@@ -92,7 +104,7 @@ public class ConfirmDialog : MonoBehaviour
     {
         selected = scope;
         for (int i = 0; i < scopeButtons.Length; i++)
-            scopeButtons[i].targetGraphic.color = i == (int)scope ? new Color32(0, 122, 136, 255) : noButton.targetGraphic.color;
+            scopeButtons[i].targetGraphic.color = i == (int)scope ? FlightTheme.Primary : noButton.targetGraphic.color;
         var choice = choices[(int)scope];
         string count = choice.count == 1 ? "1 satellite" : $"{choice.count} satellites";
         message.text = $"Remove {count}?\n<size=80%><noparse>{choice.name}</noparse></size>";
@@ -105,10 +117,14 @@ public class ConfirmDialog : MonoBehaviour
         action?.Invoke();
     }
 
-    private void Cancel()
+    internal void Cancel()
     {
         onConfirm = null;
+        if (backdrop) backdrop.gameObject.SetActive(false);
         panel.SetActive(false);
         SetScopeRow(false);
+        var closed = onClose;
+        onClose = null;
+        closed?.Invoke();
     }
 }

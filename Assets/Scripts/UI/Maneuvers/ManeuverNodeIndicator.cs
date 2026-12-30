@@ -26,11 +26,8 @@ public class ManeuverNodeIndicator : MonoBehaviour
     [SerializeField, Range(0f, 0.2f)] private float _innerViewportMargin = 0.02f;
 
     [Header("Label Layout")]
-    [Tooltip("Shrinks just the label.")]
-    [SerializeField] private float _labelScale = 0.5f;
-
     [Tooltip("Offset of the label relative to the indicator icon.")]
-    [SerializeField] private Vector2 _labelOffset = new Vector2(0f, -5f);
+    [SerializeField] private Vector2 _labelOffset = new(0f, 38f);
 
     [Header("State Colors")]
     [SerializeField] private Color _previewColor = new(0.3f, 1f, 0.7f, 1f);
@@ -53,9 +50,7 @@ public class ManeuverNodeIndicator : MonoBehaviour
         if (_iconGraphic == null && _iconRect != null)
             _iconGraphic = _iconRect.GetComponent<Graphic>();
 
-        if (_labelRect != null)
-            _labelRect.localScale = Vector3.one * _labelScale;
-
+        if (_iconGraphic) _iconGraphic.raycastTarget = false;
         if (_iconRect != null)
             _iconRect.gameObject.SetActive(false);
     }
@@ -114,11 +109,20 @@ public class ManeuverNodeIndicator : MonoBehaviour
             _iconRect.anchoredPosition = localPoint;
 
             if (_labelRect != null)
-                _labelRect.anchoredPosition = viewportPos.y > .84f
-                    ? new Vector2(_labelOffset.x, -_labelOffset.y) : _labelOffset;
+            {
+                float inset = _labelRect.rect.width * .5f + 8;
+                float x = Mathf.Clamp(localPoint.x + _labelOffset.x, canvasRect.rect.xMin + inset, canvasRect.rect.xMax - inset);
+                float y = viewportPos.y >= .5f ? -_labelOffset.y : _labelOffset.y;
+                _labelRect.anchoredPosition = new Vector2(x - localPoint.x, y);
+            }
 
             if (_label != null)
-                RefreshLabel(node);
+            {
+                // A scheduled burn already has a countdown in the open plan.
+                bool inPlan = node.isFinalized && _nodeManager.uiController && _nodeManager.uiController.TimelineVisible;
+                UIHelpers.SetActive(_label.gameObject, !inPlan);
+                if (!inPlan) RefreshLabel(node);
+            }
 
             ApplyNodeColor(node);
             SetIndicatorVisible(true);
@@ -146,16 +150,18 @@ public class ManeuverNodeIndicator : MonoBehaviour
             return;
         }
 
-        double elapsed = System.Math.Floor(_nodeManager.bodyRuntimeCoordinator.SimulationTimeSeconds - node.burnTime);
+        double now = _nodeManager.bodyRuntimeCoordinator.SimulationTimeSeconds;
+        double ignition = ManeuverNodeTiming.IgnitionTime(node, _bodyService, now);
+        double elapsed = -UIHelpers.BurnCountdown(ignition - now);
         int count = _nodeManager.ManualNodeCount;
         var key = (node.burnType, node.usesVectorDirection, node.isFinalized, count, elapsed);
         if (lastLabel == key) return;
         lastLabel = key;
         string burnName = node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName();
-        string sign = elapsed < 0 ? "T-" : "T+";
+        string sign = elapsed < 0 ? "T−" : "T+";
         int selected = !node.isFinalized ? count : 1;
         string sequence = count > 1 ? $" [{selected}/{count}]" : string.Empty;
-        _label.text = $"{burnName}{sequence} ({sign}{System.Math.Abs(elapsed):0}s)";
+        _label.text = $"{burnName}{sequence}   {sign}{System.Math.Abs(elapsed):0} s";
     }
 
     private void ApplyNodeColor(ManeuverNode node)
@@ -192,12 +198,10 @@ public class ManeuverNodeIndicator : MonoBehaviour
                IsScreenPointNearIndicator(screenPoint, extraPaddingPixels, uiCam);
     }
 
+    private readonly Vector3[] corners = new Vector3[4];
+
     private bool IsScreenPointNearIndicator(Vector2 screenPoint, float padding, Camera uiCam)
     {
-        if (_iconRect == null)
-            return false;
-
-        Vector3[] corners = new Vector3[4];
         _iconRect.GetWorldCorners(corners);
 
         Vector2 min = RectTransformUtility.WorldToScreenPoint(uiCam, corners[0]);

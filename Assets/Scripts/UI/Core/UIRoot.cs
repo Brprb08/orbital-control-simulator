@@ -13,7 +13,6 @@ public partial class UIRoot : MonoBehaviour
 
     private TimeUI timeUI;
     private TrajectoryUI trajectoryUI;
-    private InstructionsUIController instructionsUI;
     private VectorOverlayUIController vectorUI;
     private TutorialUIController tutorialUI;
     private PlacementUIController placementUI;
@@ -74,6 +73,7 @@ public partial class UIRoot : MonoBehaviour
     }
     [SerializeField] private UnityEngine.UI.Button commsButton, findMember;
     private GlobeComms comms;
+    internal bool ApproachPending => refs && refs.Missions && refs.Missions.ApproachPending;
     internal bool ViewingFleetNodes => groundTrack?.ViewingFleetNodes == true;
     internal bool FleetOpen => groundTrack?.FleetOpen == true;
     internal bool HasContact(NBody body) => ctx.Uplinks.Contact(body).Site > 0;
@@ -81,13 +81,14 @@ public partial class UIRoot : MonoBehaviour
     internal bool HideCurrentOrbit => groundTrack?.HideCurrentOrbit == true;
     internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
     public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
+    internal bool FlightViewCovered => GroundTrackOpen || (FleetOpen && !ViewingFleetNodes) ||
+        (refs && refs.Missions && refs.Missions.Browsing) || ctx?.Scenarios?.Open == true;
     private bool displayExpanded;
     private FlightUIController flightUI;
     private CameraModeUIController cameraModeUI;
 
     public TimeUI TimeUI => timeUI;
     public TrajectoryUI TrajectoryUI => trajectoryUI;
-    public InstructionsUIController InstructionsUI => instructionsUI;
     public VectorOverlayUIController VectorUI => vectorUI;
     public TutorialUIController TutorialUI => tutorialUI;
     public PlacementUIController PlacementUI => placementUI;
@@ -97,21 +98,19 @@ public partial class UIRoot : MonoBehaviour
 
     private readonly ButtonBindings buttons = new();
     private bool initialized;
-    private bool gameplayVisible = true;
-
     // Earth view during manual placement still belongs to the Free Cam workflow.
     public readonly struct Visibility
     {
-        public readonly bool Free, Manual, Gameplay, Navigation, Flight, Placement, BurnActive, FlightTabs;
+        public readonly bool Free, Manual, Running, Navigation, Flight, Placement, BurnActive, FlightTabs;
 
-        public Visibility(CameraMode mode, bool manual, bool gameplay, bool rendezvous, bool burnActive, bool review = false, bool scheduled = false)
+        public Visibility(CameraMode mode, bool manual, bool running, bool rendezvous, bool burnActive, bool review = false, bool scheduled = false, bool passive = false)
         {
             Free = mode == CameraMode.Free;
             Manual = Free && manual;
-            Gameplay = gameplay;
-            Navigation = gameplay && !rendezvous && !review;
-            Flight = Navigation && !Free;
-            FlightTabs = Flight || (gameplay && rendezvous && !scheduled && !review && !Free);
+            Running = running;
+            Navigation = !rendezvous && !review;
+            Flight = Navigation && !Free && !passive;
+            FlightTabs = Flight || (rendezvous && !scheduled && !review && !Free);
             Placement = Navigation && Free;
             BurnActive = burnActive;
         }
@@ -132,14 +131,11 @@ public partial class UIRoot : MonoBehaviour
         trajectoryUI = new TrajectoryUI(refs.trajectory);
         trajectoryUI.Initialize();
 
-        instructionsUI = new InstructionsUIController(refs.tutorial, initialVisible: false);
-        instructionsUI.Initialize();
-
         vectorUI = new VectorOverlayUIController(refs.trajectory, vectorOverlayController);
         vectorUI.Initialize();
 
         tutorialUI = new TutorialUIController(refs.tutorial, tutorialController);
-        tutorialUI.Initialize();
+        tutorialUI.Initialize(ctx.IsMission);
 
         placementUI = new PlacementUIController(refs.placement, objectPlacementManager);
 
@@ -160,7 +156,7 @@ public partial class UIRoot : MonoBehaviour
             groundTrack.CloseFlightCommunications();
             groundTrack.OpenEditor(cameraTracker.CurrentBody);
         });
-        if (findMember && !ctx.IsMission)
+        if (findMember && ctx.CanCommandFleet)
             fleetLabel = findMember.GetComponentInChildren<TMPro.TMP_Text>(true);
         buttons.Bind(findMember, OpenFleet);
         buttons.Bind(commsButton, () =>
@@ -199,15 +195,40 @@ public partial class UIRoot : MonoBehaviour
 
     private void OpenFleet()
     {
-        if (ctx.IsMission || ctx.TimeController.IsPlanningHeld || ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting == true ||
+        if (!ctx.CanCommandFleet || ctx.TimeController.IsPlanningHeld || ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting == true ||
             FlightPickerOpen || GroundTrackOpen || !mapButton || !mapButton.gameObject.activeInHierarchy ||
             ctx.BodyService.SatelliteCount == 0 || ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true) return;
         EnsureMap();
         groundTrack.OpenFleet();
     }
 
+    internal bool DismissTool()
+    {
+        // The fleet console handles its own stack of commands during Tick.
+        if (FleetOpen) return true;
+        if (groundTrack?.Back() == true) return true;
+        var removal = ctx.BodyRuntimeCoordinator?.confirmDialog;
+        if (removal && removal.panel && removal.panel.activeInHierarchy)
+        {
+            removal.Cancel();
+            return true;
+        }
+        if (tutorialController && tutorialController.IsOpen)
+        {
+            tutorialUI.MinimizeTutorial();
+            return true;
+        }
+        if (ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true)
+        {
+            objectPlacementManager.CancelPlacement();
+            return true;
+        }
+        return false;
+    }
+
     private void ToggleMap()
     {
+        if (ctx.TimeController.IsPlanningHeld || ctx.IsMissionReview) return;
         if (!GroundTrackOpen && (!mapButton || !mapButton.gameObject.activeInHierarchy)) return;
         EventSystem.current?.SetSelectedGameObject(null);
         EnsureMap();
@@ -243,19 +264,27 @@ public partial class UIRoot : MonoBehaviour
 
     private void LateUpdate()
     {
+        bool covered = FlightViewCovered;
+        // The 3D fleet editor manages its own temporary visibility and camera snapshot.
+        if (!ViewingFleetNodes) Reveal(flightHud, !covered);
+        if (flightUI != null) flightUI.Rendezvous.MarkersCovered = covered;
         if (ctx?.Scenarios?.Open == true)
         {
             groundTrack?.TickTransfer(false);
             return;
         }
+        // Authored networks can already have stations before the player opens
+        // Ground Track. Build their globe layer as soon as the world is ready.
+        if (groundTrack == null && mapButton && ctx.UsesWorkspace && ctx.Uplinks.Stations.Count > 0)
+            EnsureMap();
         flightUI?.Tick();
         trackingPicker?.Sync();
         targetPicker?.Sync();
         groundTrack?.CheckDropdown();
         groundTrack?.TickTransfer(cameraTracker.IsEarthView && mapButton && mapButton.gameObject.activeInHierarchy &&
-            !ctx.IsMission && !ctx.TimeController.IsPlanningHeld && ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true &&
+            ctx.CanCommandFleet && !ctx.TimeController.IsPlanningHeld && ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting != true &&
             tutorialController?.IsOpen!=true && !flightUI.Rendezvous.IsModeActive,
-            flightUI.PanelState!=0 && gameplayVisible);
+            flightUI.PanelState!=0);
         UpdateWorkspace();
         if (groundTrack != null && groundTrack.Editing)
         {
@@ -267,8 +296,7 @@ public partial class UIRoot : MonoBehaviour
             groundTrack.TickFleet();
             return;
         }
-        if (Input.GetKeyDown(KeyCode.F) && !Input.GetMouseButton(0) &&
-            !EventSystem.current?.currentSelectedGameObject?.GetComponentInParent<TMPro.TMP_InputField>())
+        if (Input.GetKeyDown(KeyCode.F) && !Input.GetMouseButton(0) && !UIHelpers.EditingField)
         {
             OpenFleet();
             if (FleetOpen) return;
@@ -276,23 +304,17 @@ public partial class UIRoot : MonoBehaviour
         bool mapKey = Input.GetKeyDown(KeyCode.M);
         bool coneKey = Input.GetKeyDown(KeyCode.C) && !GroundTrackOpen &&
             commsButton && commsButton.isActiveAndEnabled && commsButton.interactable;
-        if ((mapKey || coneKey) && groundTrack?.FlightPickerOpen != true && !Input.GetMouseButton(0))
+        if ((mapKey || coneKey) && groundTrack?.FlightPickerOpen != true && !Input.GetMouseButton(0) &&
+            !ctx.TimeController.IsPlanningHeld && !UIHelpers.EditingField)
         {
-            var focus = EventSystem.current?.currentSelectedGameObject;
-            if (!focus || (!focus.GetComponentInParent<TMPro.TMP_InputField>() &&
-                !focus.GetComponentInParent<UnityEngine.UI.InputField>()))
-            {
-                if (mapKey && mapButton) ToggleMap();
-                else if (coneKey && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
-                    CycleCones();
-            }
+            if (mapKey && mapButton) ToggleMap();
+            else if (coneKey && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+                CycleCones();
         }
         if (GroundTrackOpen) groundTrack.Tick();
         if (comms)
         {
-            bool show = !GroundTrackOpen &&
-                (mapButton.gameObject.activeInHierarchy || (!gameplayVisible && !cameraTracker.IsFree &&
-                 !ctx.IsMission && !flightUI.Rendezvous.IsModeActive));
+            bool show = !GroundTrackOpen && mapButton.gameObject.activeInHierarchy;
             groundTrack.TickFlightCommunications(show && !folded);
             show &= groundTrack.Stations.Count > 0 || groundTrack.ConeEnabled;
             if (comms.enabled != show) comms.enabled = show;
@@ -322,6 +344,7 @@ public partial class UIRoot : MonoBehaviour
         if (refs.placement.placementModeDropdown)
             refs.placement.placementModeDropdown.onValueChanged.AddListener(OnPlacementModeChanged);
         buttons.Bind(refs.placement.placeConstellationObjectButton, OnPlaceConstellationPressed);
+        if (objectPlacementManager) buttons.Bind(refs.placement.editPlacementButton, objectPlacementManager.CancelPlacement);
         buttons.Bind(refs.flight.burnControlButton, OnBurnModePressed);
         buttons.Bind(refs.trajectory.vectorToggleButton, OnVectorTogglePressed);
         buttons.Bind(refs.tutorial.skipButton, OnSkipTutorialPressed);
@@ -351,8 +374,8 @@ public partial class UIRoot : MonoBehaviour
         // results once on the transition, not on ordinary UI refreshes/errors.
         bool manualPlacementActive = ctx?.PendingVelocityPlacementController != null &&
                                      ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive;
-        if (mode == CameraMode.Free && !manualPlacementActive && refs.placement.feedbackText != null)
-            refs.placement.feedbackText.text = string.Empty;
+        if (mode == CameraMode.Free && !manualPlacementActive)
+            objectPlacementManager?.SetFeedback(string.Empty);
 
         RefreshAll();
     }
@@ -370,8 +393,9 @@ public partial class UIRoot : MonoBehaviour
 
     private Visibility CurrentView() => new Visibility(cameraTracker.Mode,
         ctx.PendingVelocityPlacementController != null && ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive,
-        gameplayVisible, flightUI.Rendezvous.IsModeActive,
-        ctx.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true, ctx.IsMissionReview, ctx.ManeuverNodeManager.HasRendezvousPlan);
+        ctx.TimeController?.Paused != true, flightUI.Rendezvous.IsModeActive,
+        ctx.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true, ctx.IsMissionReview, ctx.ManeuverNodeManager.HasRendezvousPlan,
+        refs.Missions?.Passive == true);
 
     private void RefreshAll()
     {
@@ -397,7 +421,7 @@ public partial class UIRoot : MonoBehaviour
 
     private void ApplyDisplayControls(Visibility view)
     {
-        bool available = !view.Free && (view.Gameplay || (!ctx.IsMission && !ctx.IsMissionReview));
+        bool available = !view.Free;
         displayButton.gameObject.SetActive(available);
         var label = displayButton.GetComponentInChildren<TMPro.TMP_Text>(true);
         if (label) label.text = displayExpanded ? "Collapse overlays" : "Orbit overlays";
@@ -415,32 +439,36 @@ public partial class UIRoot : MonoBehaviour
     {
         flightUI.Apply(view);
         // Starting or canceling a plan refreshes flight controls without changing camera mode.
-        bool cameras = !ctx.IsMission && (view.Navigation || view.FlightTabs);
+        if (ctx.IsMission) UIHelpers.SetActive(refs.tutorial.instructionsButton?.gameObject, !ctx.IsMissionReview);
+        bool cameras = ctx.UsesWorkspace && !ctx.IsMissionReview && !view.Manual && (view.Navigation || view.FlightTabs);
         UIHelpers.SetActive(refs.navigation.cameraControls, cameras);
-        UIHelpers.SetActive(refs.navigation.freeCamButton?.gameObject, cameras);
-        UIHelpers.SetActive(refs.navigation.trackCamButton?.gameObject, cameras);
-        bool inspect = !view.Free && !ctx.IsMission && !ctx.IsMissionReview && !flightUI.Rendezvous.IsModeActive;
+        UIHelpers.SetActive(refs.navigation.freeCamButton?.gameObject, cameras && ctx.CanPlace);
+        bool passive = refs.Missions?.Passive == true;
+        UIHelpers.SetActive(refs.navigation.trackCamButton?.gameObject, cameras && !passive);
+        if (passive) UIHelpers.SetActive(refs.rendezvous.rendezvousPanelButton?.gameObject, false);
+        bool inspect = !view.Free && ctx.UsesWorkspace && !ctx.IsMissionReview && !flightUI.Rendezvous.IsModeActive;
         if (mapButton) mapButton.gameObject.SetActive(inspect);
         if (commsButton) commsButton.gameObject.SetActive(inspect);
-        if (editOrbitButton) editOrbitButton.gameObject.SetActive(inspect && !view.BurnActive);
-        if (GroundTrackOpen && (view.Free || (gameplayVisible && !mapButton.gameObject.activeSelf))) groundTrack.Toggle();
+        if (editOrbitButton) editOrbitButton.gameObject.SetActive(inspect && ctx.CanEditOrbits && !view.BurnActive);
+        if (GroundTrackOpen && (view.Free || !mapButton.gameObject.activeSelf)) groundTrack.Toggle();
         tutorialController?.SetRightSide(flightUI.Rendezvous.IsModeActive ||
             (view.Flight && flightUI.PanelState != 0));
-        if (ctx.IsMission)
+        if (!ctx.CanPlace) UIHelpers.SetActive(refs.navigation.removeSatellite?.gameObject, false);
+        if (!ctx.UsesWorkspace || ctx.IsMissionReview)
         {
-            UIHelpers.SetActive(refs.navigation.removeSatellite?.gameObject, false);
             UIHelpers.SetActive(refs.navigation.trackedSatellites?.gameObject, false);
             UIHelpers.SetActive(refs.rendezvous.rendezvousPanelButton?.gameObject, false);
         }
         UIHelpers.SetInteractable(refs.navigation.freeCamButton, view.FlightTabs && !view.BurnActive);
         UIHelpers.SetInteractable(refs.navigation.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
-        timeUI.SetPauseButtonInteractable(!view.BurnActive && ctx.TimeController?.IsPlanningHeld != true);
+        timeUI.SetPauseButtonInteractable(ctx.TimeController?.CanTogglePause ?? !view.BurnActive);
         ctx.BodyDropdownManager?.SetInteractable(!view.BurnActive);
         ctx.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!view.BurnActive);
     }
 
     private void OnFreeCamPressed()
     {
+        if (!ctx.CanPlace) return;
         if (ctx?.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true)
         {
             EventSystem.current?.SetSelectedGameObject(null);
@@ -468,13 +496,15 @@ public partial class UIRoot : MonoBehaviour
 
     private void OnInstructionsPressed()
     {
-        tutorialUI?.ToggleTutorial();
+        if (ctx.IsMission) refs.Missions?.ShowControls();
+        else tutorialUI?.ToggleTutorial();
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
     private void OnPlacementModeChanged(int _)
     {
         objectPlacementManager?.SetFeedback(string.Empty);
+        objectPlacementManager?.ShowPositionPreview(placementUI.IsCartesian);
         RefreshAll();
     }
 
@@ -523,14 +553,5 @@ public partial class UIRoot : MonoBehaviour
     {
         cameraTracker?.ReturnToTracking();
         EventSystem.current?.SetSelectedGameObject(null);
-    }
-
-    // TIME CONTROLS
-    public void SetGameplayUiVisibleForPause(bool show)
-    {
-        if (gameplayVisible == show) return;
-        gameplayVisible = show;
-        flightUI?.Rendezvous.SetGameplayVisible(show);
-        RefreshAll();
     }
 }

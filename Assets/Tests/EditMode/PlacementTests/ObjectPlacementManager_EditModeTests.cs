@@ -124,6 +124,40 @@ public class ObjectPlacementManager_EditModeTests
     }
 
     [Test]
+    public void Constellation_count_uses_the_current_launch_capacity()
+    {
+        var card = new GameObject("Constellation form", typeof(RectTransform));
+        try
+        {
+            var fields = new UIReferences.Placement
+            {
+                placeConstellationPanel = card,
+                layoutCount = MakeText(card.transform, "Count"),
+                layoutHint = MakeText(card.transform, "Hint"),
+                constellationPlanesInputField = MakeInput(card.transform, "Planes"),
+                constellationSatellitesPerPlaneInputField = MakeInput(card.transform, "Slots"),
+                constellationWalkerPhaseInputField = MakeInput(card.transform, "Phase")
+            };
+            int limit = 50;
+            _ = new PlacementFieldsUI(fields, null, null, null, () => limit);
+            fields.constellationPlanesInputField.text = "6";
+            fields.constellationSatellitesPerPlaneInputField.text = "10";
+            StringAssert.Contains("60 spacecraft", fields.layoutCount.text);
+            StringAssert.Contains("Limit 50", fields.layoutHint.text);
+            fields.constellationPlanesInputField.text = "5";
+            StringAssert.DoesNotContain("Limit", fields.layoutHint.text);
+
+            // An existing fleet can leave fewer slots than the per-launch limit.
+            limit = 7;
+            fields.constellationPlanesInputField.text = "1";
+            StringAssert.Contains("Limit 7", fields.layoutHint.text);
+            fields.constellationSatellitesPerPlaneInputField.text = "7";
+            StringAssert.DoesNotContain("Limit", fields.layoutHint.text);
+        }
+        finally { Object.DestroyImmediate(card); }
+    }
+
+    [Test]
     public void Initialize_creates_hidden_ghost_instance()
     {
         BuildManager();

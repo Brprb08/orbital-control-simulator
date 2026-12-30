@@ -4,28 +4,81 @@ using Difficulty = MissionDefinition.Difficulty;
 internal static class MissionGuidance
 {
     internal const string InnerColor = "#48EBD8";
-    internal const string OuterColor = "#FFCE54";
-    internal const string SingleColor = "#54DBEA";
+    internal const string OuterColor = "#FFC166";
+    internal const string SingleColor = "#67D5F0";
+
+    // Shown before difficulty is chosen. Keep these true for all three starting orbits.
+    public static string ShortGoal(this MissionDefinition mission) => mission.Task switch
+    {
+        Objective.Apogee => "Raise the high point to 1,000 km.",
+        Objective.Circularize => "Bring the low point up to 1,000 km.",
+        Objective.Descend => "Drop into a circular orbit at 400 km.",
+        Objective.Trim => "Lower apogee while keeping perigee at 400 km.",
+        Objective.Reshape => "Bring both ends of the orbit closer together.",
+        Objective.Widen => "Raise one end of the orbit and lower the other.",
+        Objective.Climb => "Climb to 1,000 km and circularize.",
+        Objective.Period => "Make each lap take 100 minutes.",
+        Objective.Tilt => "Tilt the orbit 3° from the equator.",
+        Objective.Recovery => "Rescue a spacecraft before it drops below 250 km.",
+        Objective.LongExposure => "Match a 105-minute orbit and its shape.",
+        Objective.InclinedArrival => "Descend into Relay’s tilted orbit.",
+        Objective.TimedOrbit => "Fly a nearly circular orbit in 95 minutes.",
+        Objective.Realign => "Move into an equatorial orbit at 600–800 km.",
+        Objective.Transfer => "Move into an 800 × 1,200 km orbit.",
+        Objective.Shape => "Reach an eccentricity of 0.05.",
+        Objective.Switchback => "Widen the orbit and tilt it 4°.",
+        Objective.Phase => "Meet Relay on the same orbit.",
+        Objective.Pursuit => "Catch Relay in a higher orbit.",
+        Objective.DropIn => "Descend to meet Relay at 700 km.",
+        Objective.Crossing => "Match Relay’s orbit from a tilted approach.",
+        Objective.FillTheGaps => "Keep the North Atlantic covered for a day.",
+        Objective.DeadAir => "Keep the fleet in reach after a station goes dark.",
+        Objective.CloseCall => "Steer clear of an incoming satellite.",
+        Objective.KnockOnEffect => "Avoid Relay and keep the Atlantic covered.",
+        Objective.LastWindow => "Send the burn before you lose contact.",
+        _ => throw new System.ArgumentOutOfRangeException(nameof(mission))
+    };
+
+    internal static string ShapeGoal(this MissionDefinition mission) =>
+        mission.TargetEccentricity == 0 ? $"≤ {mission.ShapeTolerance}"
+            : $"{mission.TargetEccentricity} ± {mission.ShapeTolerance}";
 
     public static string ObjectiveText(this MissionDefinition mission)
     {
+        if (mission.IsEncounter)
+        {
+            string distance = $"Keep <color={SingleColor}>{mission.Target:N0} m</color> clear of Relay. Use at most {mission.AvoidanceBudget} m/s.";
+            return distance + (mission.Task switch
+            {
+                Objective.KnockOnEffect => $" Cover {mission.CoverageTarget}% of the North Atlantic grid in one hour.",
+                Objective.LastWindow => " Get your burn acknowledged before the station loses contact.",
+                _ => " Fly through the crossing and check the actual closest pass."
+            });
+        }
+        if (mission.Task == Objective.DeadAir)
+            return $"Cover <color={SingleColor}>{mission.Target}%</color> every hour for 24 hours. Reach every satellite within 90 minutes of losing Yakutsk.";
+        if (mission.IsCoverage)
+            return $"Reach <color={SingleColor}>{mission.Target}%</color> of the North Atlantic grid every hour for 24 hours. Each satellite needs ground contact in the first 90 minutes.";
         if (mission.IsRendezvous)
             return $"Hold within <color={OuterColor}>{mission.Tolerance} km</color> of Relay at ≤ {mission.SpeedLimit} m/s relative speed for {MissionDefinition.HoldSeconds} s. Coast with perigee ≥ 250 km. Avoid contact.";
         if (mission.HasPlaneGoal)
             return $"Reach <color={InnerColor}>Pe {mission.LowTarget}</color> × <color={OuterColor}>Ap {mission.Target} km</color> (±{mission.Tolerance} km) and {mission.TargetTilt}° inclination (±{mission.TiltTolerance}°). Finish with thrust off.";
-        if (mission.Task == Objective.TimedOrbit)
-            return $"Reach a <color={SingleColor}>95-minute period ({mission.MetricTarget} ± {mission.Tolerance} s)</color> with eccentricity ≤ {mission.MaxEccentricity}. Finish with thrust off.";
+        if (mission.ChecksShape)
+            return $"Reach a <color={SingleColor}>{mission.MetricTarget / 60}-minute period ({mission.MetricTarget:N0} ± {mission.Tolerance} s)</color> with eccentricity {mission.ShapeGoal()}. Finish with thrust off.";
+        if (mission.Task == Objective.Recovery)
+            return $"Stay above 250 km. Raise perigee to <color={InnerColor}>500 km</color> and keep apogee at <color={OuterColor}>1,100 km</color> (both ±{mission.Tolerance} km). Finish with thrust off.";
+        if (mission.Task == Objective.Apogee)
+            return $"Raise apogee (the high point) to <color={SingleColor}>{mission.Target:N0} ± {mission.Tolerance} km</color>. Keep perigee (the low point) at or above 250 km. Finish with thrust off.";
         string goal = mission.Task switch
         {
             Objective.Period => $"Set the period to {mission.MetricTarget / 60} minutes ({mission.MetricTarget:N0} ± {mission.Tolerance} s)",
             Objective.Tilt => $"Reach {mission.MetricTarget} ± {mission.Tolerance}° inclination from the equator",
             Objective.Shape => $"Reach an eccentricity of {mission.MetricTarget} ± {mission.Tolerance}",
-            Objective.Apogee => $"Raise apogee to {mission.Target:N0} ± {mission.Tolerance} km on the dashed ring",
             _ when mission.Elliptical => $"Match dashed rings. <color={InnerColor}>Inner • perigee {mission.LowTarget} km</color>, <color={OuterColor}>outer • apogee {mission.Target:N0} km</color>, each ±{mission.Tolerance} km",
-            _ => $"Match both apsides to the dashed ring at {mission.Target:N0} ± {mission.Tolerance} km"
+            _ => $"Bring both the high and low points to the dashed ring at {mission.Target:N0} ± {mission.Tolerance} km"
         };
         string floor = mission.CheckPerigee ? "" : " Keep perigee at or above 250 km.";
-        return $"<color=#70DFED>{goal}.</color>{floor} Finish with thrust off.";
+        return $"<color={SingleColor}>{goal}.</color>{floor} Finish with thrust off.";
     }
 
     public static string Briefing(this MissionDefinition definition) => (definition.Task, definition.Level) switch
@@ -54,6 +107,11 @@ internal static class MissionGuidance
         (Objective.Tilt, Difficulty.Easy) => "Start in the equatorial plane. Use Normal thrust to tilt your orbit. Any direction of tilt counts.",
         (Objective.Tilt, Difficulty.Normal) => "Approaching apogee. Compare the inclination change from equal Normal burns at different points on the orbit.",
         (Objective.Tilt, _) => "Start at perigee. Your budget cannot buy a full plane change at this speed. Choose your burn location carefully.",
+        (Objective.Recovery, Difficulty.Easy) => "Your next low point is only 200 km up. Burn Prograde near the first apogee to lift it. You lose the spacecraft if it flies below 250 km.",
+        (Objective.Recovery, _) => $"Your current path drops to {definition.Perigee} km. You have one pass at the high point before the spacecraft falls below the 250 km safety limit.",
+        (Objective.LongExposure, Difficulty.Easy) => "A camera needs extra time near the high point of each lap. Aim for about 552 × 1,437 km. Check both the period and the eccentricity.",
+        (Objective.LongExposure, _) => "The camera must dwell near apogee without slipping off its schedule. Change the shape and size of the orbit together.",
+        (Objective.InclinedArrival, _) => $"Relay is gaining on you at 700 km. Its orbit tilts {definition.RelayTilt}° north through your starting point. Line up the planes, descend and match speeds.",
         (Objective.TimedOrbit, Difficulty.Easy) => "A short lap alone is no longer enough. Lower perigee to about 519 km, then lower apogee to make the orbit nearly circular.",
         (Objective.TimedOrbit, Difficulty.Normal) => "Hit a 95-minute schedule without large altitude swings. Plan departure and arrival burns using both preview readings.",
         (Objective.TimedOrbit, _) => "Your entire starting orbit is too high. Work backward from the required period to find your arrival altitude.",
@@ -75,7 +133,7 @@ internal static class MissionGuidance
         (Objective.Shape, Difficulty.Easy) => "Turn a circle into an ellipse. Eccentricity measures how stretched it is. Watch it increase as you burn prograde.",
         (Objective.Shape, Difficulty.Normal) => "Many orbits share the same eccentricity. Choose a safe way to increase the difference between your high and low points.",
         (Objective.Shape, _) => "You start near the minimum safe perigee. Find a way to stretch the orbit without violating that limit.",
-        (_, Difficulty.Easy) => "Start in a circular orbit. Experiment with short prograde burns and watch the far side of the orbit rise.",
+        (_, Difficulty.Easy) => "Open Maneuvers, choose Plan burn and leave Prograde selected. Increase Duration until the preview reaches the dashed ring, then select Schedule burn.",
         (_, Difficulty.Normal) => "Start on approach to perigee. Plan your burn with a limited fuel supply. The cyan ring marks the target altitude.",
         _ => "Start at apogee with a tight fuel budget. The first opportunity to fire may not be the best one. Timing matters."
     };
@@ -84,6 +142,27 @@ internal static class MissionGuidance
     {
         var task = mission.Task;
         var level = mission.Level;
+        if (task == Objective.Recovery)
+            return step switch
+            {
+                0 => "You’re still climbing. Open Maneuvers now and check the time to apogee in Detailed data.",
+                1 => "Speed up at the high point. Center a Prograde burn there by starting half a burn duration before apogee.",
+                _ => "Watch both predicted altitudes. Adjust duration to bring perigee to 500 km. Shift the start time if apogee moves too far."
+            };
+        if (task == Objective.LongExposure)
+            return step switch
+            {
+                0 => "Period fixes the semi-major axis. Eccentricity tells you how far the two ends sit from that average radius.",
+                1 => "For a 105-minute lap the semi-major axis is about 7,373 km. Multiply by 1 ± 0.06 and subtract Earth’s radius for the target altitudes.",
+                _ => "Aim for apogee near 1,437 km from perigee. At the new high point, lift perigee to 552 km. Fine-tune until both readings match."
+            };
+        if (task == Objective.InclinedArrival)
+            return step switch
+            {
+                0 => "Cross into Relay’s plane while you’re still high and slow. The two planes meet at your starting point and again half an orbit later.",
+                1 => $"Center an Anti-Normal burn half a lap from the start. Aim for {mission.RelayTilt}° inclination. Check the two orbit lines are parallel.",
+                _ => "Center a Retrograde burn 25 s after that plane change. Lower perigee to 700 km. Coast there and brake again to stay alongside Relay."
+            };
         if (task == Objective.TimedOrbit)
             return (level, step) switch
             {
@@ -143,7 +222,7 @@ internal static class MissionGuidance
                 (_, 1) => "Relay takes about 5,926 s per lap. Change your period by that time × gap in degrees / 360 / number of laps. Shorter catches up, longer falls back.",
                 (Difficulty.Easy, _) => "Aim for a 5,876.2 s lap. Near the next apogee, reverse your first burn. Leave a little space ahead of Relay.",
                 (Difficulty.Normal, _) => "Plan Prograde for a 6,025.8 s lap. At the next perigee use Retrograde to restore your original speed. Leave a small separation.",
-                _ => "Try two laps of about 5,778.1 s each. At the second apogee restore speed with Prograde. Aim to finish just ahead of Relay."
+                _ => "Aim for a 5,778.1 s lap. Queue Prograde at the second apogee. Set Wait to two laps minus half the combined burn time."
             };
         if (task == Objective.Shape)
             return (level, step) switch
@@ -232,9 +311,9 @@ internal static class MissionGuidance
         {
             (Difficulty.Hard, 0) => "At which point in this orbit are you moving fastest? Think about where the same change in speed adds the most orbital energy.",
             (Difficulty.Normal, 0) => "A short prograde burn changes the opposite side of the orbit most. Which side needs to move?",
-            (Difficulty.Easy, 0) => "Select Prograde in the attitude controls. At 1x speed, apply a short burst of thrust and watch your apogee rise.",
+            (Difficulty.Easy, 0) => "A Prograde burn speeds you up along your orbit. Open Maneuvers and select Plan burn. Try a few seconds of Duration and watch the far side rise.",
             (_, 1) => "Burning at apogee raises perigee first. To raise apogee efficiently, aim for the lowest point of the orbit. In a circular orbit you can start anywhere.",
-            _ => "Place a prograde maneuver near perigee. Adjust its duration until the predicted apogee is near 1,000 km, then finalize it. Watch the actual orbit after the burn."
+            _ => "Plan a Prograde burn near perigee. Adjust Duration until the preview shows apogee near 1,000 km. Select Schedule burn and let the clock run."
         };
     }
 }

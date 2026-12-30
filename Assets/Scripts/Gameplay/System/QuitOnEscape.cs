@@ -13,6 +13,11 @@ public class QuitOnEscape : MonoBehaviour
 
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
         if (FindFirstObjectByType<ScenarioMenu>()) return;
+        if (FindFirstObjectByType<MissionConsole>())
+        {
+            quitUntil = 0;
+            return;
+        }
         var selected = EventSystem.current?.currentSelectedGameObject;
         if (selected && (selected.GetComponentInParent<TMP_InputField>() ||
                          selected.GetComponentInParent<TMP_Dropdown>()))

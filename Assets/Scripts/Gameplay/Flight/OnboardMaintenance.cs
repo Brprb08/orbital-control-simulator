@@ -150,7 +150,7 @@ internal sealed class OnboardMaintenance
     internal void Tick(float dt)
     {
         if (jobs.Count == 0) { work = null; return; }
-        if (dt <= 0 || ctx.IsMission || ctx.TimeController.IsPlanningHeld) return;
+        if (dt <= 0 || !ctx.CanCommandFleet || ctx.TimeController.IsPlanningHeld) return;
         if (UnityEngine.Application.isPlaying)
         {
             if (frame == UnityEngine.Time.frameCount) return;

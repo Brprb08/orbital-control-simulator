@@ -17,7 +17,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private double autoEpoch, nextSave;
     private int minutes, slots, startup;
     private bool startupScreen, recovered, restoring, allowQuit, busy, switching, quitPending;
-    private bool cameraEnabled, freeEnabled;
+    private bool cameraEnabled, freeEnabled, frameFreshSandbox;
     private Task automatic;
     private string status;
     private float statusUntil;
@@ -65,6 +65,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     {
         if (restoring) return;
         if (PlayerSmokeTest.Requested) StartCoroutine(PlayerSmokeTest.Run(ctx));
+        frameFreshSandbox = startup == 1;
         if (startup != 1)
         {
             startupScreen=true;
@@ -96,6 +97,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     {
         ctx.TimeController.EndPlanningHold();
         if (data != null) ScenarioSnapshot.Apply(data,ctx,spawner);
+        else frameFreshSandbox = true;
         current=path;
         created=data?.createdUtc;
         recovered=repaired;
@@ -107,6 +109,12 @@ public sealed partial class ScenarioMenu : MonoBehaviour
     private void Schedule() => nextSave=Time.realtimeSinceStartupAsDouble+minutes*60;
     private void Update()
     {
+        // Scene bodies populate their position and velocity in Start, after this menu starts.
+        if (frameFreshSandbox)
+        {
+            frameFreshSandbox = false;
+            ctx.CameraMovement.FrameOpeningView();
+        }
         RefreshUtcLabel();
         if (restoring) restoring=false;
         if (Burning && !Dirty) Modified();
@@ -125,22 +133,20 @@ public sealed partial class ScenarioMenu : MonoBehaviour
             RequestQuit();
             return;
         }
-        if (Time.unscaledTime > statusUntil && toast.gameObject.activeSelf) toast.gameObject.SetActive(false);
+        if (toast.gameObject.activeSelf && (Time.unscaledTime > statusUntil || ctx.UIRoot.FlightViewCovered))
+            toast.gameObject.SetActive(false);
         bool blocked=ctx.TimeController.IsPlanningHeld && !Open;
         launcher.gameObject.SetActive(!Open && !blocked && !ctx.UIRoot.GroundTrackOpen && !Placing && !Burning);
-        if (blocked || busy || switching) return;
-        bool escape=Input.GetKeyDown(KeyCode.Escape);
-        bool ctrl=Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-        var selected=EventSystem.current?.currentSelectedGameObject;
-        bool typing=selected && (selected.GetComponentInParent<TMP_InputField>() || selected.GetComponentInParent<TMP_Dropdown>());
-        if (escape && !typing && !ctx.UIRoot.FleetOpen)
+        if (busy || switching || ctx.UIRoot.References.Missions?.Browsing == true) return;
+        if (Input.GetKeyDown(KeyCode.Escape) && !UIHelpers.EditingField)
         {
-            if (Open) { if (back != null) back(); }
-            else OpenMenu();
+            if (Open) back?.Invoke();
+            else if (!ctx.UIRoot.DismissTool() && !blocked) OpenMenu();
             return;
         }
-        if (Open) return;
-        if (ctrl && !typing && (Input.GetKeyDown(KeyCode.O) || Input.GetKeyDown(KeyCode.S)))
+        if (blocked || Open) return;
+        bool ctrl=Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (ctrl && (Input.GetKeyDown(KeyCode.O) || Input.GetKeyDown(KeyCode.S)) && !UIHelpers.EditingField)
         {
             if (!CanEnter()) return;
             Enter();
@@ -256,20 +262,21 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         backupOf != null && (current == null || recovered ||
             string.Equals(current,backupOf,StringComparison.OrdinalIgnoreCase));
 
-    private void Guard(string action,Action proceed,string backupOf=null)
+    private void Guard(string action,Action proceed,string backupOf=null,Action cancel=null)
     {
+        cancel ??= Home;
         if (startupScreen || !Dirty) { proceed(); return; }
         bool saveCopy=NeedsSaveCopy(current,recovered,backupOf);
         Page(action,"Save changes before continuing?","Unsaved sandbox changes will be lost." +
             (saveCopy ? "\nChoose a new name to keep the selected backup intact." : "") +
-            (Plans ? "\nScheduled burns are included when you save." : ""), Home);
+            (Plans ? "\nScheduled burns are included when you save." : ""), cancel);
         if (saveCopy)
             Option("Save as a new scenario",()=>NamePage("Save scenario as","",
-                name=>Write(store.NewSavePath(name),false,proceed),Home));
+                name=>Write(store.NewSavePath(name),false,proceed),cancel));
         else
             Option("Save changes",()=>Save(proceed));
         Option("Discard and continue",proceed,true);
-        Option("Cancel",Home);
+        Option("Cancel",cancel);
     }
 
     private void Switch(ScenarioData data,string path,bool repaired)
@@ -330,8 +337,9 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         catch (Exception ex) { if (this) Failure(ex); }
     }
 
-    private async void Read(string path,bool backup=false)
+    private async void Read(string path,bool backup=false,Action cancel=null)
     {
+        cancel ??= Home;
         if (busy) return;
         bool plain=path.EndsWith(".json",StringComparison.OrdinalIgnoreCase);
         path=Path.GetFullPath(path);
@@ -352,11 +360,11 @@ public sealed partial class ScenarioMenu : MonoBehaviour
             {
                 string details=string.Join("\n",System.Linq.Enumerable.Take(System.Linq.Enumerable.Skip(result.Issues,page*5),5));
                 Page("Scenario recovery",$"{result.Data.satellites.Length} satellites available   /   {result.Issues.Count} warnings",
-                    (backup?"Loading the backup. ":"")+"The original stays untouched until you overwrite it.\n"+details,Home);
+                    (backup?"Loading the backup. ":"")+"The original stays untouched until you overwrite it.\n"+details,cancel);
                 Option("Load recovered scenario",()=>Switch(result.Data,target,true));
                 if ((page+1)*5<result.Issues.Count) Option("More warnings",()=>Report(page+1));
                 if (page>0) Option("Previous warnings",()=>Report(page-1));
-                Option("Cancel load",Home);
+                Option("Cancel load",cancel);
             }
             Report(0);
         }

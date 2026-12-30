@@ -12,6 +12,27 @@ public static class ManeuverNodeTiming
         return System.Math.Max(1, System.Math.Ceiling(steps));
     }
 
+    // A manually entered time makes a round trip through the slider's float sample index.
+    // Ignore sub-millisecond noise at a step boundary, never backdate a burn into flight.
+    internal static double ManualStartStep(double requested, double now)
+    {
+        const double step = BodyRuntimeCoordinator.BaseSimulationStep;
+        double nearest = System.Math.Round(requested / step);
+        double start = requested - nearest * step > .0005 ? nearest + 1 : nearest;
+        return System.Math.Max(System.Math.Ceiling(now / step), start);
+    }
+
+    // Only the first uncommitted marker follows a point around the orbit. Later markers
+    // have a fixed predecessor and committed commands have an absolute ignition time.
+    internal static double IgnitionTime(ManeuverNode node, BodyService bodies, double now)
+    {
+        if (node.isFinalized || node.hasPredictionSeed || node.burnTime > now)
+            return node.burnTime;
+        return TryGetBoundOrbitPeriod(bodies, node.targetBody, out float period)
+            ? ResolveFutureBurnTime(node.burnTime, now, period)
+            : node.burnTime;
+    }
+
     public static bool TryGetBoundOrbitPeriod(BodyService bodyService, NBody body, out float orbitalPeriod)
     {
         orbitalPeriod = 0f;

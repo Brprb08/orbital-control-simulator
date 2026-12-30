@@ -18,23 +18,6 @@ internal static class FlightPanelStyle
         rect.sizeDelta = new Vector2(width, height);
     }
 
-    private static void Panel(RectTransform rect, float y, float height)
-    {
-        Place(rect, -676, y, 488, height);
-        if (!rect.TryGetComponent<Image>(out var image)) image = rect.gameObject.AddComponent<Image>();
-        image.sprite = null;
-        image.color = Surface;
-    }
-
-    private static void ToggleStyle(Toggle toggle)
-    {
-        if (!toggle || !toggle.image) return;
-        toggle.image.sprite = null;
-        // The scene's checkmark sprite has a dark tick baked into it.
-        toggle.image.color = new Color32(162, 211, 228, 255);
-        if (toggle.graphic) toggle.graphic.color = Color.white;
-    }
-
     internal static RectTransform Background(Transform parent, string name)
     {
         if (!parent) return null;
@@ -91,79 +74,6 @@ internal static class FlightPanelStyle
         label.fontSizeMin = 15;
     }
 
-    internal static void MarkDirection(Button button, bool selected)
-    {
-        var colors = button.colors;
-        colors.disabledColor = selected ? Primary : FlightTheme.Shelf;
-        button.colors = colors;
-    }
-
-    internal static TMP_Text Attitude(AttitudeUIController ui)
-    {
-        if (!ui.currentAttitudeLockText || !(ui.currentAttitudeLockText.transform.parent is RectTransform rect))
-            return null;
-        Panel(rect, -242, 232);
-        var title = rect.Find("Txt_AttitudeTitle")?.GetComponent<TMP_Text>();
-        if (title)
-        {
-            Place(title, -157, 80, 126, 36);
-            title.text = "ATTITUDE";
-            title.color = Accent;
-            title.fontSizeMax = 20;
-            title.alignment = TextAlignmentOptions.MidlineLeft;
-        }
-        Place(ui.currentAttitudeLockText, -12, 80, 154, 36);
-        ui.currentAttitudeLockText.alignment = TextAlignmentOptions.MidlineLeft;
-        ui.currentAttitudeLockText.color = Ink;
-        StyleButton(ui.btnHold, 150, 80);
-        StyleButton(ui.btnPrograde, -150, 25);
-        StyleButton(ui.btnRetrograde, -150, -24);
-        StyleButton(ui.btnNadir, 0, 25);
-        StyleButton(ui.btnZenith, 0, -24);
-        StyleButton(ui.btnNormal, 150, 25);
-        StyleButton(ui.btnAntiNormal, 150, -24);
-
-        var rate = rect.Find("Txt_slewSpeed")?.GetComponent<TMP_Text>();
-        if (rate)
-        {
-            Place(rate, -146, -80, 148, 36);
-            rate.font = ui.currentAttitudeLockText.font;
-            rate.alignment = TextAlignmentOptions.MidlineLeft;
-            rate.color = Ink;
-        }
-        var slider = ui.slewRate;
-        if (slider)
-        {
-            Place(slider, 28, -80, 190, 22);
-            StyleSlider(slider);
-        }
-        Place(ui.tSnap, 180, -80, 80, 30);
-        ToggleStyle(ui.tSnap);
-        var snap = ui.tSnap ? ui.tSnap.GetComponentInChildren<Text>(true) : null;
-        if (snap)
-        {
-            snap.fontSize = 18;
-            snap.color = Ink;
-            snap.alignment = TextAnchor.MiddleLeft;
-        }
-        return rate;
-    }
-
-    internal static void StyleSlider(Slider slider)
-    {
-        slider.colors = ColorBlock.defaultColorBlock;
-        if (slider.image && slider.handleRect)
-        {
-            slider.image.sprite = null;
-            slider.image.color = Accent;
-            slider.handleRect.sizeDelta = new Vector2(14, 6);
-        }
-        if (slider.fillRect && slider.fillRect.TryGetComponent<Image>(out var fill))
-            fill.color = FlightTheme.Accent;
-        var rail = slider.transform.Find("Background")?.GetComponent<Image>();
-        if (rail) rail.color = FlightTheme.Line;
-    }
-
     internal static void Dropdown(TMP_Dropdown dropdown, TMP_FontAsset font = null)
     {
         if (!dropdown) return;
@@ -190,13 +100,12 @@ internal static class FlightPanelStyle
         label.fontSizeMin = 14;
         label.alignment = TextAlignmentOptions.MidlineLeft;
         label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
     }
 
     internal static void NumberField(TMP_InputField input, TMP_FontAsset font, string hint)
     {
         if (!input) return;
-        input.colors = ColorBlock.defaultColorBlock;
         Input(input);
         if (input.textViewport)
         {

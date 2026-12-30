@@ -102,6 +102,11 @@ internal sealed class OrbitEdit
 
     internal bool CanApply(out string error)
     {
+        if (!ctx.CanEditOrbits || (!ctx.CanPlace && Draft != null && Delta != 0))
+        {
+            error = "This edit is locked for the mission.";
+            return false;
+        }
         error = "Selection changed. Cancel and reopen the editor.";
         if (!Target || Draft == null || Draft.Count > Limit || !ctx.TimeController.IsPlanningHeld) return false;
         foreach (var body in Members)
@@ -127,6 +132,7 @@ internal sealed class OrbitEdit
 
     internal NBody Commit()
     {
+        if (!CanApply(out string error)) throw new InvalidOperationException(error);
         ctx.Scenarios?.Modified();
         ctx.Uplinks.WithdrawForOrbitEdit(memberIds);
         ctx.Maintenance.OrbitEdited(memberIds);
@@ -138,6 +144,7 @@ internal sealed class OrbitEdit
             ctx.ConstellationRegistry?.MarkDepartedIdeal(Target);
         }
         else focus = Reform();
+        ctx.UIRoot?.References?.Missions?.InvalidateApproaches();
         if (Members.Contains(ctx.CameraTracker.CurrentBody) || ctx.CameraTracker.CurrentBody == focus)
             ctx.TrajectoryRenderer.RefreshEditedOrbit();
         return focus;

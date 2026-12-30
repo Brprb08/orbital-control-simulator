@@ -13,16 +13,18 @@ public class TutorialUIController
 
     private TMP_Text launcher;
 
-    public void Initialize()
+    private bool mission;
+
+    public void Initialize(bool inMission = false)
     {
+        mission = inMission;
         launcher = refs.instructionsButton?.GetComponentInChildren<TMP_Text>(true);
         Apply();
     }
 
     public void Apply()
     {
-        if (refs.instructionsPanel) refs.instructionsPanel.SetActive(false);
-        if (launcher) launcher.text = IsOpen ? "Minimize Tutorial" : "Open Tutorial";
+        if (launcher) launcher.text = mission ? "Controls" : IsOpen ? "Hide tutorial" : "Tutorial";
     }
 
     private bool IsOpen => tutorialController ? tutorialController.IsOpen :

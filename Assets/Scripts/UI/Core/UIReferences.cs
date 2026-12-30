@@ -65,9 +65,11 @@ public sealed class UIReferences : MonoBehaviour
         public Button randomSatelliteButton;
         public GameObject placementSelectPanel;
         public GameObject randomPlacementPanel;
+        public RectTransform feedbackPanel;
         public TextMeshProUGUI feedbackText;
         public GameObject objectPlacementPanel;
         public Button placeObjectButton;
+        public Button editPlacementButton;
         public GameObject placeKeplerPanel;
         public Button placeKeplerObjectButton;
         public GameObject placeTLEPanel;
@@ -205,8 +207,6 @@ public sealed class UIReferences : MonoBehaviour
     public sealed class Tutorial
     {
         public Button instructionsButton;
-        public GameObject instructionsPanel;
-        public TextMeshProUGUI instructionText;
         public Button skipButton;
         public GameObject tutorialPanel;
     }

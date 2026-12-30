@@ -29,8 +29,14 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public Slider thrustScaleSlider;
     public TMP_Text burnDurationLabel;
     public TMP_Text thrustScaleLabel;
+    [SerializeField] private TMP_Text timeLabel;
+    [SerializeField] private GameObject feedbackPanel;
     [SerializeField] private TMP_Text maneuverFeedbackText;
     [SerializeField] private TMP_Text burnTimeline;
+    [SerializeField] private RectTransform maneuverPanel, draftSettings, scheduledBurns;
+    [SerializeField] private TMP_Text burnPrompt;
+    private string planningHint;
+    internal bool TimelineVisible => visibleBurns > 0 && burnTimeline && burnTimeline.isActiveAndEnabled;
 
     private readonly (bool vector, BurnType direction, double seconds, double duration, double dv, bool limited)[] timelineRows =
         new (bool, BurnType, double, double, double, bool)[ManeuverNodeManager.MaxManualNodes];
@@ -44,6 +50,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         if (plan == null || plan.Count == 0 || !plan.Peek().isFinalized)
         {
             if (visibleBurns > 0) burnTimeline.text = string.Empty;
+            if (scheduledBurns) UIHelpers.SetActive(scheduledBurns.gameObject, false);
             visibleBurns = 0;
             return;
         }
@@ -52,20 +59,25 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         bool changed = showingActiveBurn != firing;
         foreach (var node in plan) Read(node);
         if (!changed && visibleBurns == count) return;
+        if (scheduledBurns && count != visibleBurns)
+        {
+            UIHelpers.SetActive(scheduledBurns.gameObject, true);
+            scheduledBurns.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 46 + 22 * count);
+        }
         visibleBurns = count;
         showingActiveBurn = firing;
 
-        timelineText.Clear().Append("<b><color=#74DFFF>BURN PLAN<pos=158>START IN<pos=271>SEC<pos=350>Δv m/s</color></b>");
+        timelineText.Clear().Append("<b><color=#67D5F0>BURN PLAN<pos=158>START IN<pos=271>SEC<pos=350>Δv m/s</color></b>");
         for (int i = 0; i < count; i++)
         {
             var row = timelineRows[i];
             bool active = i == 0 && firing;
-            timelineText.Append('\n').Append(i == 0 ? "<color=#60E8CD>" : "<color=#D6E5F0>")
+            timelineText.Append('\n').Append(i == 0 ? "<color=#77E6AE>" : "<color=#EDF4FA>")
                 .Append(i + 1).Append("  ").Append(row.vector ? "Vector" : row.direction.ToDisplayName())
                 .Append("<pos=158>").Append(active ? "FIRING" : UIHelpers.FormatCountdown(row.seconds))
                 .Append("<pos=271>").Append(row.duration.ToString("0.###", CultureInfo.InvariantCulture))
                 .Append("<pos=350>");
-            if (row.limited) timelineText.Append("<color=#FF916E>");
+            if (row.limited) timelineText.Append("<color=#FF978D>");
             timelineText.Append(row.dv < 0 ? "—" : row.dv.ToString("0.0##", CultureInfo.InvariantCulture));
             if (row.limited) timelineText.Append("</color>");
             timelineText.Append("</color>");
@@ -75,7 +87,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         // Compare display values before formatting. Warp can cross several countdown ticks per frame.
         void Read(ManeuverNode node)
         {
-            var next = (node.usesVectorDirection, node.burnType, Math.Max(0, Math.Ceiling(node.burnTime - now)), node.duration,
+            var next = (node.usesVectorDirection, node.burnType, Math.Max(0, UIHelpers.BurnCountdown(node.burnTime - now)), node.duration,
                 node.hasPredictedPostBurnState || node.predictedPropulsiveDeltaVMetersPerSecond>0 ? node.predictedPropulsiveDeltaVMetersPerSecond : -1,
                 node.insufficientPropellant);
             changed |= timelineRows[count] != next;
@@ -96,6 +108,9 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     [SerializeField] private Button thrustScaleDecreaseButton;
     [SerializeField] private Button thrustScaleIncreaseButton;
 
+    [Header("Fine adjustment")]
+    [SerializeField] private Button durationPrecision, thrustPrecision, timePrecision;
+
     [Header("Burn Duration Settings")]
     [SerializeField] private float minBurnDuration = 1f;
     [SerializeField] private float maxBurnDuration = 120f;
@@ -111,15 +126,14 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     [SerializeField] private float stepButtonRepeatInterval = 0.1f;
     [SerializeField] private float stepButtonFastRepeatInterval = 0.04f;
     [SerializeField] private float stepButtonAccelerationDelay = 0.8f;
-    [SerializeField] private string setupNodePreviewMessage = "Adjust the burn, then select Place Node.";
+    [SerializeField] private string setupNodePreviewMessage = "Offset starts when you open the draft. Pause to fine-tune the burn.";
 
     [SerializeField] private string previewHorizonLimitMessage = "Preview is approximate beyond 48 hours.";
     [SerializeField] private string noTrackedBodyMessage = "Track a satellite before setting up a maneuver.";
     [SerializeField] private string burnInProgressMessage = "Burn in progress. Maneuver controls are locked.";
-    [SerializeField] private string nodeSnapshotUnavailableMessage = "Orbit preview is still loading. Try setup again in a moment.";
+    [SerializeField] private string nodeSnapshotUnavailableMessage = "Orbit preview is loading. Try Plan burn again in a moment.";
 
     private bool allowNodeSlider = true;
-    private bool setupButtonResolved;
     private float nodeTimeSampleDelta;
     private string originalSetupLabel;
     private string originalRemoveLabel;
@@ -136,6 +150,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     public float ThrustScale { get; private set; }
 
     public event Action<float> NodeTimeSliderChanged;
+    public event Action<BurnType> BurnDirectionChanged;
     public event Action<float> BurnDurationChanged;
     public event Action<float> ThrustScaleChanged;
 
@@ -145,8 +160,11 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         nodeTimeSampleDelta = 0f;
 
         PopulateBurnDropdown();
+        if (burnDropdown) burnDropdown.onValueChanged.AddListener(SelectBurnDirection);
         SetupControls(defaultBurnDuration, defaultThrustScale);
-        ConfigureFlightRows();
+        burnDurationControl.BindPrecision(durationPrecision, 2f, BodyRuntimeCoordinator.BaseSimulationStep);
+        thrustScaleControl.BindPrecision(thrustPrecision, .1f, .001f);
+        nodeTimeControl.BindPrecision(timePrecision, 20f, .1f);
 
         if (placeNodeButton != null)
             placeNodeButton.interactable = false;
@@ -160,33 +178,9 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         ClearManeuverFeedback();
     }
 
-    private void ConfigureFlightRows()
-    {
-        if (!nodeTimeSlider || !nodeTimeInputField || !burnDurationLabel || !thrustScaleLabel) return;
-        var group = nodeTimeSlider.transform.parent;
-        var timeLabel = group ? group.Find("Txt_NodePlacement")?.GetComponent<TMP_Text>() : null;
-        if (!timeLabel) return;
-        // The three sibling control groups share an origin offset from the flight tabs.
-        const float x = -574;
-        FlightPanelStyle.Place(burnTimeline, -676, 278, 440, 120);
-        FlightPanelStyle.Place(maneuverFeedbackText, -676, 387, 440, 88);
-        var panel = FlightPanelStyle.Background(group, "Control background");
-        FlightPanelStyle.Place(panel, x, 46, 488, 394);
-        var title = FlightPanelStyle.Heading(panel, timeLabel, "MANEUVERS");
-        FlightPanelStyle.Place(title, 0, 169, 440, 32);
-
-        FlightPanelStyle.Place(burnDropdown, x - 114, 169, 212, 40);
-        FlightPanelStyle.Dropdown(burnDropdown, timeLabel.font);
-        FlightPanelStyle.StyleButton(setupNodeButton, x + 114, 169, 212, primary: true, font: timeLabel.font);
-        burnDurationControl.LayoutRow(burnDurationLabel, x, 116, 2f, BodyRuntimeCoordinator.BaseSimulationStep);
-        thrustScaleControl.LayoutRow(thrustScaleLabel, x, 38, .1f, .001f, "Scale");
-        nodeTimeControl.LayoutRow(timeLabel, x, -40, 20f, .1f);
-        FlightPanelStyle.StyleButton(placeNodeButton, x - 114, -115, 212, primary: true, font: timeLabel.font);
-        FlightPanelStyle.StyleButton(removeNodeButton, x + 114, -115, 212, destructive: true, font: timeLabel.font);
-    }
-
     public void Dispose()
     {
+        if (burnDropdown) burnDropdown.onValueChanged.RemoveListener(SelectBurnDirection);
         nodeTimeControl?.Dispose();
         burnDurationControl?.Dispose();
         thrustScaleControl?.Dispose();
@@ -204,6 +198,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
             burnDropdown.options.Add(new TMP_Dropdown.OptionData(t.ToDisplayName()));
         burnDropdown.RefreshShownValue();
     }
+
+    private void SelectBurnDirection(int index) => BurnDirectionChanged?.Invoke(BurnTypeExtensions.FromDropdownIndex(index));
 
     public BurnType GetBurnChoice()
     {
@@ -329,45 +325,45 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
     public void SetSetupNodeButtonInteractable(bool active)
     {
-        SetSetupNodeButtonState(active, blockedByExistingNode: false);
-    }
-
-    public void SetSetupNodeButtonState(bool active, bool blockedByExistingNode)
-    {
-        Button button = ResolveSetupNodeButton();
-
-        if (button != null)
-        {
-            button.interactable = active;
-
-            // Clear keyboard/controller focus so the button cannot look selected
-            // after transitioning into a blocked state.
-            if (!active && UnityEngine.EventSystems.EventSystem.current != null &&
-                UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject == button.gameObject)
-            {
-                UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(null);
-            }
-        }
+        if (!setupNodeButton) return;
+        setupNodeButton.interactable = active;
+        var events = UnityEngine.EventSystems.EventSystem.current;
+        if (!active && events && events.currentSelectedGameObject == setupNodeButton.gameObject)
+            events.SetSelectedGameObject(null);
     }
 
     public void SetManualSequenceState(int count, bool editingDraft)
     {
         // Thrust scale belongs to the satellite. Changing it invalidates every later burn.
-        if (editingDraft) thrustScaleControl?.SetInteractable(false);
-        Button setup = ResolveSetupNodeButton();
-        TMP_Text setupLabel = setup != null ? setup.GetComponentInChildren<TMP_Text>() : null;
-        TMP_Text removeLabel = removeNodeButton != null ? removeNodeButton.GetComponentInChildren<TMP_Text>() : null;
+        bool followsBurn = editingDraft && count > 1;
+        if (followsBurn) thrustScaleControl?.SetInteractable(false);
+        if (timeLabel) timeLabel.text = followsBurn ? "Wait (s)" : "Offset (s)";
+        if (maneuverPanel && draftSettings && burnPrompt)
+        {
+            // The draft rows have no editable values before planning or after scheduling.
+            // Keep the action row at the top and the panel anchored to the flight tabs.
+            UIHelpers.SetActive(draftSettings.gameObject, editingDraft);
+            UIHelpers.SetActive(burnPrompt.gameObject, !editingDraft);
+            UIHelpers.SetActive(removeNodeButton?.gameObject, count > 0);
+            maneuverPanel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
+                editingDraft ? draftSettings.sizeDelta.y : 164);
+            planningHint ??= burnPrompt.text;
+            burnPrompt.text = count == 0 ? planningHint : count == 1 ? "1 burn scheduled" : $"{count} burns scheduled";
+            FlightPanelStyle.Place(burnPrompt, count == 0 ? 0 : -114, 36, count == 0 ? 440 : 212, 52);
+        }
+        TMP_Text setupLabel = setupNodeButton ? setupNodeButton.GetComponentInChildren<TMP_Text>(true) : null;
+        TMP_Text removeLabel = removeNodeButton != null ? removeNodeButton.GetComponentInChildren<TMP_Text>(true) : null;
         if (setupLabel != null)
         {
             originalSetupLabel ??= setupLabel.text;
             setupLabel.text = editingDraft ? $"Draft {count} of {ManeuverNodeManager.MaxManualNodes}"
-                : count >= ManeuverNodeManager.MaxManualNodes ? $"{count} Nodes Queued"
-                : count > 0 ? "Add Next Node" : originalSetupLabel;
+                : count >= ManeuverNodeManager.MaxManualNodes ? $"{count} burns queued"
+                : count > 0 ? "Add next burn" : originalSetupLabel;
         }
         if (removeLabel != null)
         {
             originalRemoveLabel ??= removeLabel.text;
-            removeLabel.text = editingDraft ? "Discard Draft" : count > 1 ? "Clear Plan" : originalRemoveLabel;
+            removeLabel.text = editingDraft ? "Discard draft" : count > 1 ? "Clear plan" : originalRemoveLabel;
         }
     }
 
@@ -522,45 +518,10 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         return value.ToString(builder.ToString(), CultureInfo.InvariantCulture);
     }
 
-    private Button ResolveSetupNodeButton()
-    {
-        if (setupButtonResolved)
-            return setupNodeButton;
-
-        setupButtonResolved = true;
-        if (setupNodeButton != null)
-            return setupNodeButton;
-
-        Button[] buttons = GetComponentsInChildren<Button>(true);
-        for (int i = 0; i < buttons.Length; i++)
-        {
-            Button candidate = buttons[i];
-            if (candidate == null || candidate == placeNodeButton || candidate == removeNodeButton)
-                continue;
-
-            TMP_Text label = candidate.GetComponentInChildren<TMP_Text>(true);
-            if (label == null)
-                continue;
-
-            string text = label.text;
-            if (string.IsNullOrWhiteSpace(text))
-                continue;
-
-            text = text.Trim().ToLowerInvariant();
-            if (text.Contains("setup"))
-            {
-                setupNodeButton = candidate;
-                break;
-            }
-        }
-
-        return setupNodeButton;
-    }
-
     public void ShowPreviewManeuverFeedback(bool laterNode = false)
     {
         SetManeuverFeedback(laterNode
-            ? "Node time starts at the end of the previous burn."
+            ? "Wait starts when the last burn ends. All burns share one thrust scale."
             : setupNodePreviewMessage);
     }
 
@@ -603,6 +564,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     private void SetManeuverFeedback(string message)
     {
         baseFeedback = message ?? string.Empty;
+        if (feedbackPanel) UIHelpers.SetActive(feedbackPanel, insufficientFuel || baseFeedback.Length > 0);
         if (maneuverFeedbackText != null)
             maneuverFeedbackText.text = insufficientFuel
                 ? "<color=#FF916E>Insufficient fuel. Extra burn time adds no thrust.</color>\n" + baseFeedback

@@ -8,6 +8,13 @@ using UnityEngine;
 /// </summary>
 public static class PlacementValidators
 {
+    internal static string ConstellationLimitMessage(int slots) => slots switch
+    {
+        <= 0 => "No satellite slots left. Remove a satellite first.",
+        1 => "Only one satellite slot is available.",
+        _ => $"Limit {slots:N0} spacecraft for this launch. Reduce planes or satellites per plane."
+    };
+
     /// <summary>
     /// Inclusive floating-point range helper.
     /// </summary>

@@ -210,6 +210,21 @@ public class TrajectoryRenderer_EditModeTests
     }
 
     [Test]
+    public void A_short_burn_updates_the_displayed_perigee_before_the_next_periodic_sample()
+    {
+        var body = SetUpDescendingOrbit(670);
+        var readout = rig.UIRefs.trajectory.perigeeText;
+        InvokePrivateMethod(tr, "RefreshOrbitUIIfNeeded");
+        StringAssert.Contains(">330 km<", readout.text);
+
+        body.state.velocity = new double3(0, 0, ComputeApoapsisSpeed(680, 700));
+        tr.NotifyNodeFinished(body);
+        InvokePrivateMethod(tr, "UpdateThrustState");
+        InvokePrivateMethod(tr, "RefreshOrbitUIIfNeeded");
+        StringAssert.Contains(">430 km<", readout.text);
+    }
+
+    [Test]
     public void EarthImpact_placement_and_planned_maneuver_stop_at_first_contact()
     {
         var body = SetUpDescendingOrbit();

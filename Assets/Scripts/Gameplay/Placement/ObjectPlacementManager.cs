@@ -51,6 +51,7 @@ public class ObjectPlacementManager : MonoBehaviour
     // Public for RandomSatelliteSpawner
     internal SatelliteSpawner OrbitSpawner => _satelliteSpawner;
     internal int ConstellationLimit => _maxConstellationSatellites;
+    private int AvailableConstellationSlots() => Math.Min(ConstellationLimit, _ctx.BodyService.RemainingSatelliteSlots);
     public double Mu => _ctx?.BodyService?.CentralBody is NBody earth && earth
         ? PhysicsConstants.MuMeters(earth) : _mu;
     public double EarthRadiusMeters => _earthRadiusMeters;
@@ -77,7 +78,8 @@ public class ObjectPlacementManager : MonoBehaviour
         _cameraTracker = ctx.CameraTracker;
         _uiRoot = ctx.UIRoot;
         _tutorialController = ctx.TutorialController ?? _tutorialController;
-        _fields = new PlacementFieldsUI(_uiRoot.References.placement, _uiRoot, _tutorialController, _mainCamera);
+        _fields = new PlacementFieldsUI(_uiRoot.References.placement, _uiRoot, _tutorialController, _mainCamera,
+            AvailableConstellationSlots);
         _spawnBuilder = new PlacementSpawnBuilder(
             _fields,
             _mainCamera,
@@ -98,6 +100,8 @@ public class ObjectPlacementManager : MonoBehaviour
             HideGhost();
         }
     }
+
+    private void LateUpdate() => _fields?.TickConstellation();
 
     private void OnDestroy()
     {
@@ -136,7 +140,6 @@ public class ObjectPlacementManager : MonoBehaviour
         SwitchManualPlacementToEarthCam();
 
         LockManualPlacementInputs(true);
-        ClearAllFields();
 
         if (_tutorialController != null)
             _tutorialController.hasSatelliteBeenPlaced = true;
@@ -203,8 +206,8 @@ public class ObjectPlacementManager : MonoBehaviour
     private (string text, bool warning) PreviewConstellation()
     {
         if (!_satelliteSpawner || !_ctx.BodyService || !_ctx.BodyService.CentralBody) return default;
-        int limit = Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots);
-        if (!_spawnBuilder.TryBuildConstellationSpawn(limit, out var layout, out string issue)) return default;
+        if (!_spawnBuilder.TryBuildConstellationSpawn(AvailableConstellationSlots(), out var layout, out string issue)) return default;
+        _fields.ShowConstellation(layout, _ctx.BodyService.CentralBody);
         if (!PlacementSafety.CheckLayout(layout.Members, _ctx.BodyService, out issue, out var meters))
             return (issue, true);
         var d = layout.Definition;
@@ -216,10 +219,7 @@ public class ObjectPlacementManager : MonoBehaviour
     public void PlaceConstellation()
     {
         if (!CanStartPlacement(out string error) ||
-            !_spawnBuilder.TryBuildConstellationSpawn(
-                Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots),
-                out var constellation,
-                out error))
+            !_spawnBuilder.TryBuildConstellationSpawn(AvailableConstellationSlots(), out var constellation, out error))
         {
             SetFeedback(error);
             return;
@@ -231,9 +231,7 @@ public class ObjectPlacementManager : MonoBehaviour
     internal void PlaceRandomConstellation()
     {
         if (!CanStartPlacement(out string error) ||
-            !_spawnBuilder.TryBuildRandomConstellation(
-                Math.Min(_maxConstellationSatellites, _satelliteSpawner.RemainingSatelliteSlots),
-                out var constellation, out error))
+            !_spawnBuilder.TryBuildRandomConstellation(AvailableConstellationSlots(), out var constellation, out error))
         {
             SetFeedback(error);
             return;
@@ -244,48 +242,13 @@ public class ObjectPlacementManager : MonoBehaviour
 
     private void SpawnConstellation(PlacementSpawnBuilder.ConstellationSpawnData constellation)
     {
-        if (!PlacementSafety.ClearAtEpoch(constellation.Members, _ctx.BodyService, out string error))
+        var first = _satelliteSpawner.SpawnConstellation(constellation, out string error);
+        if (!first)
         {
             SetFeedback(error);
             return;
         }
-        string constellationId = Guid.NewGuid().ToString("N");
-        var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
-
-        _satelliteSpawner.BeginBulkSpawn();
-        try
-        {
-            foreach (var member in constellation.Members)
-            {
-                NBody body = Spawn(member.Spawn, trackAfterSpawn: false);
-                var metadata = body.GetComponent<ConstellationMember>();
-                if (metadata == null)
-                    metadata = body.gameObject.AddComponent<ConstellationMember>();
-
-                metadata.Configure(
-                    constellationId,
-                    constellation.Definition.NamePrefix,
-                    member.PlaneIndex,
-                    member.SlotIndex,
-                    member.MemberIndex
-                );
-
-                spawnedMembers.Add(body);
-            }
-        }
-        finally
-        {
-            _satelliteSpawner.EndBulkSpawn();
-        }
-
-        _ctx?.ConstellationRegistry?.RegisterConstellation(
-            constellationId,
-            constellation.Definition,
-            spawnedMembers
-        );
-
-        if (spawnedMembers.Count > 0)
-            _satelliteSpawner.TrackBody(spawnedMembers[0]);
+        _satelliteSpawner.TrackBody(first);
 
         FinishPlacement(
             $"Created constellation '{constellation.Definition.NamePrefix}' with " +
@@ -324,14 +287,19 @@ public class ObjectPlacementManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Cancels the current placement, if any, and returns camera to its previous tracking target.
+    /// Discard just the launch preview. Return to the same Cartesian inputs in Free Cam.
     /// </summary>
     public void CancelPlacement()
     {
+        if (!PendingPlacement.HasSatellite) return;
+        _pendingVelocityPlacementController?.ResetVelocityManager();
+        _cameraTracker?.BreakToFreeCam();
         PendingPlacement.DestroyAndClear();
-
+        LockManualPlacementInputs(false);
         SetFeedback(string.Empty);
-        _cameraTracker?.ReturnToTracking();
+        OnPositionInputChanged(_fields?.PositionInput?.text);
+        _uiRoot?.RefreshAllUi();
+        UIHelpers.ClearSelection();
     }
 
     /// <summary>
@@ -341,6 +309,7 @@ public class ObjectPlacementManager : MonoBehaviour
     {
         SetFeedback(string.Empty);
         PendingPlacement.Clear();
+        LockManualPlacementInputs(false);
     }
 
     /// <summary>
@@ -436,6 +405,18 @@ public class ObjectPlacementManager : MonoBehaviour
         _fields?.SetFeedback(msg);
     }
 
+    internal void ShowPositionPreview(bool visible)
+    {
+        if (PendingPlacement.HasSatellite || _cameraTracker?.Mode != CameraMode.Free) return;
+        if (visible) OnPositionInputChanged(_fields?.PositionInput?.text);
+        else if (_ghostObjectPlaced)
+        {
+            if (_ghostInstance && _cameraTracker.CurrentPlaceholder == _ghostInstance.transform)
+                _cameraTracker.BreakToFreeCam();
+            HideGhost();
+        }
+    }
+
     /// <summary>
     /// Shows or moves the ghost preview to a world-space position and previews it in the camera.
     /// </summary>
@@ -464,9 +445,14 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     private bool CanStartPlacement(out string error)
     {
+        if (_ctx?.CanPlace == false)
+        {
+            error = "Placement is locked for this mission.";
+            return false;
+        }
         if (_ctx?.BodyService?.RemainingSatelliteSlots == 0)
         {
-            error = SimulationLimits.SatelliteLimitMessage;
+            error = _ctx.BodyService.LimitMessage;
             return false;
         }
 

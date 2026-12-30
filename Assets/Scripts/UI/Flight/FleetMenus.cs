@@ -30,14 +30,7 @@ internal sealed partial class GroundTrackMap
             label.alignment=Align;
             label.rectTransform.sizeDelta=new Vector2(box.sizeDelta.x-46,42);
             label.rectTransform.anchoredPosition=new Vector2(-10,0);
-            for(int sign=-1;sign<=1;sign+=2)
-            {
-                var line=Box(box,"Dropdown",box.sizeDelta.x/2-20+sign*4,0,12,2);
-                line.localRotation=Quaternion.Euler(0,0,sign*45);
-                var image=line.gameObject.AddComponent<Image>();
-                image.raycastTarget=false;
-                image.color=Accent;
-            }
+            FlightGlyph.Add(box, FlightGlyph.Symbol.Down, -20, 22, FlightTheme.Accent);
         }
 
         private void BuildMenu()

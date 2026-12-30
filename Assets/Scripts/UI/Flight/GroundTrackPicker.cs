@@ -28,12 +28,7 @@ internal sealed partial class GroundTrackMap
         value.rectTransform.sizeDelta = new Vector2(width - 55, 34);
         value.rectTransform.anchoredPosition = new Vector2(-12, -13);
         Text(box, Cyan + title.ToUpperInvariant() + "</color>", 0, 15, width - 30, 16, TextAlignmentOptions.MidlineLeft);
-        for (int sign = -1; sign <= 1; sign += 2)
-        {
-            var edge = Box(box, "Chevron", width / 2 - 23 + sign * 4, 0, 12, 2.5f);
-            edge.localRotation = Quaternion.Euler(0, 0, sign * 45);
-            edge.gameObject.AddComponent<Image>().raycastTarget = false;
-        }
+        FlightGlyph.Add(box, FlightGlyph.Symbol.Down, -23, 22, FlightTheme.Accent);
         return value;
     }
 
@@ -114,7 +109,7 @@ internal sealed partial class GroundTrackMap
 
     internal void CheckDropdown()
     {
-        if (firstOption != null && (!DropdownCurrent || Input.GetKeyDown(KeyCode.Escape))) ClosePicker();
+        if (firstOption != null && !DropdownCurrent) ClosePicker();
     }
 
     internal void OpenDropdown(TMP_Dropdown source, string title)

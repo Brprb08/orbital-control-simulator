@@ -69,11 +69,22 @@ public static class PlacementSafety
     internal static bool CheckLayout(IReadOnlyList<ConstellationGenerator.MemberSpawn> proposed,
         BodyService bodies, out string error, out double closestMeters, List<NBody> replaced = null, NBody[] assigned = null)
     {
+        return CheckSeparation(proposed, bodies.Bodies, bodies.CentralBody.state.position, out error,
+            out closestMeters, replaced, assigned);
+    }
+
+    // Mission designs launch in a new scene, independent of the current sandbox.
+    internal static bool ClearWithinFleet(IReadOnlyList<ConstellationGenerator.MemberSpawn> proposed, out string error) =>
+        CheckSeparation(proposed, Array.Empty<NBody>(), default, out error, out _, null, null);
+
+    private static bool CheckSeparation(IReadOnlyList<ConstellationGenerator.MemberSpawn> proposed,
+        IReadOnlyList<NBody> existingBodies, double3 center, out string error, out double closestMeters,
+        List<NBody> replaced, NBody[] assigned)
+    {
         var radii = new double[proposed.Count];
         for (int i = 0; i < radii.Length; i++)
             radii[i] = assigned != null && assigned[i] ? assigned[i].radius :
                 SatelliteSizing.DefaultPhysicalRadiusMeters / SimulationUnits.MetersPerUnit;
-        var center = bodies.CentralBody.state.position;
         int pairs = 0;
         double closestSquared = double.PositiveInfinity;
         string first = null;
@@ -90,7 +101,7 @@ public static class PlacementSafety
         for (int i = 0; i < proposed.Count; i++)
             for (int j = 0; j < i; j++)
                 Check(i, proposed[j].Spawn.ExactPosition, radii[j], proposed[j].Spawn.Name);
-        foreach (var existing in bodies.Bodies)
+        foreach (var existing in existingBodies)
         {
             if (!existing || existing.isCentralBody || replaced?.Contains(existing) == true) continue;
             var relative = existing.state.position - center;

@@ -118,7 +118,7 @@ public class BodyRuntimeCoordinator : MonoBehaviour
         if (simulationStep < int.MaxValue) simulationStep++;
         accumulatedSimulationTime += deltaTime;
         // Sandbox suspends transmission, but deadlines still advance with the flight clock.
-        if (ctx?.GroundControl == false && !ctx.IsMission) ctx.Uplinks.Expire();
+        if (ctx?.GroundControl == false) ctx.Uplinks.Expire();
         SimulationAdvanced?.Invoke();
     }
 
@@ -295,14 +295,18 @@ public class BodyRuntimeCoordinator : MonoBehaviour
     public void RemoveSatellite()
     {
         var target = ctx.CameraTracker?.CurrentBody;
-        if (!CanRemove(target)) return;
+        if (!CanRemove(target) || ctx.TimeController?.IsPlanningHeld == true) return;
+        // Freeze the target and membership while the player reviews the selection.
+        // A planning hold preserves an existing pause or warp on either exit.
+        ctx.TimeController?.BeginPlanningHold();
+        void ResumeClock() => ctx.TimeController?.EndPlanningHold();
         var registry = ctx.ConstellationRegistry;
         if (!registry || !registry.TryGetPlaneForBody(target, out var group, out var plane))
         {
             confirmDialog.Show($"Remove {target.name}?", () =>
             {
                 if (CanRemove(target)) RemoveConfirmed(new[] { target });
-            });
+            }, ResumeClock);
             return;
         }
 
@@ -317,11 +321,11 @@ public class BodyRuntimeCoordinator : MonoBehaviour
             else if (scope == RemovalScope.Plane && plane.Members.SequenceEqual(planeMembers)) RemoveConfirmed(planeMembers);
             else if (scope == RemovalScope.Constellation && group.Planes.SelectMany(p => p.Members).SequenceEqual(allMembers))
                 RemoveConfirmed(allMembers);
-        });
+        }, ResumeClock);
     }
 
     private bool CanRemove(NBody target) =>
-        target && !target.isCentralBody && target.CompareTag("Satellite") &&
+        ctx.CanPlace && target && !target.isCentralBody && target.CompareTag("Satellite") &&
         target == ctx.CameraTracker?.CurrentBody && !IsPendingRemoval(target) &&
         bodyService.Bodies.Contains(target);
 

@@ -18,7 +18,7 @@ public class AttitudeUIController : MonoBehaviour
     private Dictionary<AttitudeController.PointingMode, Button> modeToButton;
 
     // ui state
-    private TMP_Text slewLabel;
+    [SerializeField] private TMP_Text slewLabel;
     private AttitudeController.PointingMode lastAutoMode = AttitudeController.PointingMode.Velocity;
 
     AttitudeController CurrentAtt =>
@@ -43,7 +43,6 @@ public class AttitudeUIController : MonoBehaviour
 
     void Awake()
     {
-        slewLabel = FlightPanelStyle.Attitude(this);
         modeToButton = new Dictionary<AttitudeController.PointingMode, Button>
         {
             { AttitudeController.PointingMode.Velocity,    btnPrograde   },
@@ -182,7 +181,10 @@ public class AttitudeUIController : MonoBehaviour
             var button = kv.Value;
             if (!button) continue;
             bool selected = kv.Key == active;
-            FlightPanelStyle.MarkDirection(button, selected && !lockedByNodeBurn);
+            var colors = button.colors;
+            colors.disabledColor = selected && !lockedByNodeBurn ? colors.normalColor : FlightTheme.DisabledTint;
+            button.colors = colors;
+            if (button.image) button.image.color = selected && !lockedByNodeBurn ? FlightTheme.Primary : FlightTheme.Control;
             button.interactable = !lockedByNodeBurn && !selected;
         }
 

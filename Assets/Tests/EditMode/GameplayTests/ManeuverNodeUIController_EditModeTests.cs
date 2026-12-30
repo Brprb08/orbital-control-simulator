@@ -10,6 +10,32 @@ public class ManeuverNodeUIController_EditModeTests
     private ManeuverNodeUIController controller;
 
     [Test]
+    public void Changing_direction_edits_only_the_active_draft_even_with_a_scheduled_burn()
+    {
+        BuildController();
+        var manager = root.AddComponent<ManeuverNodeManager>();
+        manager.uiController = controller;
+        manager.Initialize(new SimContext());
+        var body = root.AddComponent<NBody>();
+        var first = new ManeuverNode { targetBody = body, isFinalized = true, burnType = BurnType.RadialOut };
+        body.ScheduleCommand(first);
+        manager.AttachSchedule(body);
+        var draft = new ManeuverNode { targetBody = body, burnType = BurnType.Prograde };
+        typeof(ManeuverNodeManager).GetField("draftNode", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(manager, draft);
+        foreach (BurnType choice in System.Enum.GetValues(typeof(BurnType)))
+        {
+            controller.burnDropdown.value = (int)choice;
+            Assert.AreEqual(choice, draft.burnType);
+            Assert.AreEqual(BurnType.RadialOut, first.burnType);
+        }
+        manager.RemoveFromEditor();
+        controller.burnDropdown.value = (int)BurnType.Retrograde;
+        Assert.AreEqual(BurnType.RadialOut, first.burnType);
+        Assert.AreEqual(BurnType.Retrograde, manager.GetBurnChoice());
+    }
+
+    [Test]
     public void Discarding_a_draft_preserves_the_queue_until_explicitly_cleared()
     {
         root = new GameObject("Queue");
@@ -241,6 +267,8 @@ public class ManeuverNodeUIController_EditModeTests
         preview.Show(default, new OrbitalParameters(true), 0, queued: true);
         StringAssert.Contains("FINAL ORBIT", preview.previewHeading.text);
         Assert.IsEmpty(preview.previewCountdown.text);
+        preview.Show(default, new OrbitalParameters(true), 0, queued: true, fuelRemainingKg: 3.25);
+        StringAssert.Contains($"{3.25:N2} kg", preview.previewCountdown.text);
         preview.UpdateCountdown(30);
         StringAssert.Contains("00:00:30", preview.previewCountdown.text);
     }

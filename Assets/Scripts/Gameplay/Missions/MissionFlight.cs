@@ -8,8 +8,15 @@ internal sealed class MissionFlight
 {
     public readonly MissionDefinition Mission;
     public readonly NBody Ship;
+    public readonly string ShipName;
+    public bool UnlimitedFuel { get; private set; }
+    public float ThrustNewtons { get; private set; }
+    public float IspSeconds { get; private set; }
     private readonly NBody partner;
     public readonly RendezvousHold Hold;
+    internal readonly CoverageSurvey Coverage;
+    internal readonly EncounterFlight Encounter;
+    private readonly System.Collections.Generic.IReadOnlyList<NBody> fleet;
     public double Inclination => current.inclination;
     public double Eccentricity => current.eccentricity;
     public double Period => current.orbitalPeriod;
@@ -26,31 +33,69 @@ internal sealed class MissionFlight
     public double DeltaV { get; private set; }
     public double FuelLeft { get; private set; }
     private OrbitalParameters current;
-    public double Metric => Mission.Metric(current);
+    public double Metric => Encounter?.Minimum ?? Mission.Metric(current);
     public double InitialError { get; }
-    public bool OnTarget => Hold?.Complete ?? (Bound && Mission.MeetsGoal(Apogee, Perigee, current));
+    public bool OnTarget => Encounter != null ? Complete : Coverage?.Passes(Mission.Target) ?? Hold?.Complete ?? (Bound && Mission.MeetsGoal(Apogee, Perigee, current));
     public bool Complete { get; private set; }
     public string Failure { get; private set; }
     public bool Ended => Complete || Failure != null;
-    public double Error => Hold?.RangeKm ?? Mission.Error(Apogee, Perigee, current);
+    public double Error => Encounter != null ? Math.Max(0, Mission.Target - Encounter.Minimum)
+        : Coverage != null ? Math.Max(0, Mission.Target - Coverage.Percent(Coverage.WorstHour))
+        : Hold?.RangeKm ?? Mission.Error(Apogee, Perigee, current);
 
     public MissionFlight(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
         : this(context, mission, Spawn(context, spawner, mission))
     {
-        ctx.CameraController.TrackBody(Ship);
-        if (partner) ctx.UIRoot.FlightUI.Rendezvous.SetMissionTarget(partner);
+        // Earth view keeps the entire objective in sight without changing which
+        // spacecraft receives commands, telemetry or constellation overlays.
+        var earth = ctx.BodyService.CentralBody;
+        ctx.CameraController.TrackEarth(earth);
+        ctx.CameraController.TrackBodyPreservingCameraMode(Ship);
+        if (mission.IsCoverage) ctx.CameraMovement.FrameSurvey();
+        else
+        {
+            int outer = mission.AltitudeGoal || mission.IsRendezvous
+                ? Math.Max(mission.Apogee, mission.Target) : mission.Apogee;
+            ctx.CameraMovement.FrameOrbit(earth.radius + outer / SimulationUnits.KilometersPerUnit,
+                mission.IsEncounter ? 2f : 1.6f, Encounter?.Relay);
+        }
+        var target = partner ? partner : Encounter?.Relay;
+        if (target) ctx.UIRoot.FlightUI.Rendezvous.SetMissionTarget(target);
     }
 
     private static (NBody ship, NBody relay) Spawn(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
     {
         var earth = context.BodyService.CentralBody;
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
-        mission.InitialState(earth.radius, mu, out var pos, out var vel);
-        var ship = spawner.SpawnSatellite("Survey 01", pos.ToVector3(), MissionDefinition.DryMass, vel.ToVector3(),
-            false, fuelMassKg: mission.Fuel);
-        if (!ship || !ship.TryConfigurePropulsion(MissionDefinition.Thrust, MissionDefinition.Isp) ||
-            !ship.TrySetUnlimitedPropellant(!mission.Finite))
-            throw new InvalidOperationException("Could not configure the mission spacecraft.");
+        if (mission.Rules.UsesWorkspace)
+            context.Sky = new SimulationSky(context, SimulationSky.FindSun(), mission.Rules.StartUtc);
+
+        // A seeded fleet already has a lead spacecraft. Keep its exact state and propulsion.
+        NBody ship;
+        if (mission.Rules.Constellation is { } design)
+        {
+            var members = ConstellationGenerator.Generate(design, PhysicsConstants.MuMeters(earth),
+                SimulationUnits.MetersPerUnit, spawner.RemainingSatelliteSlots);
+            ship = spawner.SpawnConstellation(new PlacementSpawnBuilder.ConstellationSpawnData(design, members), out var error);
+            if (!ship) throw new InvalidOperationException(error);
+        }
+        else if (mission.IsEncounter) ship = EncounterFlight.SpawnLead(spawner, mu);
+        else
+        {
+            mission.InitialState(earth.radius, mu, out var pos, out var vel);
+            ship = spawner.SpawnSatellite("Survey 01", pos.ToVector3(), MissionDefinition.DryMass, vel.ToVector3(),
+                false, fuelMassKg: mission.Fuel);
+            if (!ship || !ship.TryConfigurePropulsion(MissionDefinition.Thrust, MissionDefinition.Isp) ||
+                !ship.TrySetUnlimitedPropellant(!mission.Finite))
+                throw new InvalidOperationException("Could not configure the mission spacecraft.");
+        }
+        if (mission.IsEncounter)
+        {
+            foreach (var member in context.BodyService.GetSatellites())
+                if (!member.TrySetUnlimitedPropellant(false) || !member.TryConfigurePropulsion(1000, MissionDefinition.Isp))
+                    throw new InvalidOperationException("Could not configure the encounter fleet.");
+            return (ship, EncounterFlight.SpawnTraffic(context, spawner, ship, mu));
+        }
         NBody relay = null;
         if (mission.IsRendezvous)
         {
@@ -67,8 +112,27 @@ internal sealed class MissionFlight
         ctx = context;
         Mission = mission;
         Ship = crew.ship;
+        ShipName = Ship.name;
         radius = context.BodyService.CentralBody.radius;
+        if (mission.IsEncounter)
+        {
+            Encounter = new EncounterFlight(ctx, mission, Ship, crew.relay);
+            Sample();
+            return;
+        }
         partner = crew.relay;
+        if (mission.IsCoverage)
+        {
+            fleet = ctx.BodyService.GetSatellites();
+            Coverage = new CoverageSurvey(mission.Rules, ctx.Uplinks.Stations, (float)radius);
+            if (fleet.Count != Coverage.Total) throw new InvalidOperationException("Starting fleet is incomplete.");
+            // The challenge is to design the orbits before launch. Fly passive payloads.
+            foreach (var member in fleet)
+                if (!member.TryConfigurePropulsion(0, MissionDefinition.Isp))
+                    throw new InvalidOperationException("Could not configure the survey payload.");
+            Sample();
+            return;
+        }
         if (partner) Hold = new RendezvousHold(mission);
         Ship.ImpulseDelivered += RecordImpulse;
         Sample();
@@ -102,6 +166,19 @@ internal sealed class MissionFlight
     {
         if (Ended) return;
         Time = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
+        if (Encounter != null)
+        {
+            Failure = Encounter.Sample(Time);
+            Time = Math.Min(Time, Encounter.Duration);
+            Complete = Failure == null && Time >= Encounter.Duration;
+            if (Ship) DeltaV = Ship.DeliveredDeltaVMetersPerSecond;
+            return;
+        }
+        if (Coverage != null)
+        {
+            SampleCoverage();
+            return;
+        }
         if (!Ship || ctx.BodyRuntimeCoordinator.IsPendingRemoval(Ship))
         {
             Failure = Hold != null && (!partner || ctx.BodyRuntimeCoordinator.IsPendingRemoval(partner))
@@ -110,6 +187,9 @@ internal sealed class MissionFlight
         }
 
         FuelLeft = Ship.FuelMassKilograms;
+        UnlimitedFuel = Ship.UnlimitedPropellant;
+        ThrustNewtons = Ship.EffectiveThrustNewtons;
+        IspSeconds = Ship.SpecificImpulseSeconds;
         var orbit = OrbitalCalculations.TryParams(Ship, ctx.BodyService);
         double delivered = Ship.DeliveredDeltaVMetersPerSecond;
         double increment = delivered - DeltaV;
@@ -118,7 +198,18 @@ internal sealed class MissionFlight
         Apogee = OrbitalCalculations.RadialAltitudeKm(orbit.apogeeRadius, radius);
         Perigee = OrbitalCalculations.RadialAltitudeKm(orbit.perigeeRadius, radius);
         DeltaV = delivered;
-        bool empty = Mission.Finite && Ship.FuelMassKilograms <= 0;
+
+        // Recovery begins on an unsafe orbit. Fail on actual entry into the
+        // exclusion zone, not on the prediction the player is here to fix.
+        if (Mission.Task == Objective.Recovery &&
+            (math.length(Ship.state.position - ctx.BodyService.CentralBody.state.position) - radius)
+                * SimulationUnits.KilometersPerUnit < MissionDefinition.Floor)
+        {
+            Failure = "Below 250 km";
+            return;
+        }
+
+        bool empty = !UnlimitedFuel && FuelLeft <= 0;
         bool burning = increment > 0 || Ship.isThrusting;
         if (Hold != null)
         {
@@ -136,11 +227,41 @@ internal sealed class MissionFlight
         if (!Complete && empty) Failure = "Propellant exhausted";
     }
 
+    private void SampleCoverage()
+    {
+        var earth = ctx.BodyService.CentralBody;
+        for (int i = 0; i < fleet.Count; i++)
+        {
+            var body = fleet[i];
+            if (!body || ctx.BodyRuntimeCoordinator.IsPendingRemoval(body) || ctx.BodyRuntimeCoordinator.IsImpactHeld(body))
+            {
+                Failure = "Spacecraft lost";
+                return;
+            }
+            Coverage.Positions[i] = body.state.position - earth.state.position;
+            Coverage.Velocities[i] = body.state.velocity - earth.state.velocity;
+        }
+        Coverage.Advance(Time);
+        if (Time < CoverageSurvey.Day) return;
+        Time = CoverageSurvey.Day;
+        Complete = OnTarget;
+        if (!Complete) Failure = Coverage.Reached < fleet.Count ? "Missed ground contact" : "Coverage below target";
+    }
+
     public string Analysis()
     {
         if (Failure == "Collision with Relay")
             return "The paths crossed before the speed match. Leave a little separation at the return point and center the matching burn there. You only need to fly alongside Relay.";
         if (Failure == "Spacecraft lost") return "Keep perigee above 250 km. Watch the low point of the predicted orbit before committing a maneuver.";
+        if (Mission.Task == Objective.Recovery)
+            return Complete ? "The spacecraft stayed clear of the 250 km limit. Speeding up near apogee raised the next low point before the descent."
+                : "Use the first apogee. A short prograde burn there raises perigee while keeping the high point near 1,100 km.";
+        if (Mission.Task == Objective.LongExposure)
+            return Complete ? "The period sets the size of the orbit. You kept the same schedule while stretching the orbit enough to spend longer near apogee."
+                : "Aim for about 552 × 1,437 km. Set the high point first, then adjust the low point from there. Check both readings in the preview.";
+        if (Mission.Task == Objective.InclinedArrival)
+            return Complete ? "You matched the direction of Relay’s tilted orbit and braked into formation. Matching altitude alone would have left a sideways drift."
+                : "Change planes at the first equator crossing opposite your starting position. Descend in Relay’s plane and keep enough fuel to brake again.";
         if (Hold != null && Mission.Task != Objective.Phase)
             return Complete ? "You arrived alongside Relay with matching velocity. Departure timing controlled the gap, and the arrival burn kept it from growing."
                 : "Check the arrival altitude and plane first. If you missed along the orbit, shift departure time. Save enough fuel to circularize at Relay.";

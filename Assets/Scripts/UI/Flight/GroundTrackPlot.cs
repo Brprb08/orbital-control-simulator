@@ -13,6 +13,8 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
     internal readonly List<Vector2> Track = new(Samples * 3 + 1);
     internal readonly List<Vector2> OriginalTrack = new();
     internal int Selected, Now, Coverage;
+    internal CoverageSurvey Survey;
+    internal int SurveyHour;
     internal float Radius, BeamLimit;
     internal CoverageMask Mask;
     internal Func<int, StationRule> RuleAt;
@@ -294,6 +296,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         for (int y = -384; y <= 384; y += 128)
             Line(mesh, new Vector2(-768,y), new Vector2(768,y), y == 0 ? 2 : 1, new Color32(176, 221, 247, 72));
 
+        if (Survey != null) DrawSurvey(mesh);
         for (int i = 1; i < OriginalTrack.Count; i += 2)
             Segment(mesh, OriginalTrack[i-1], OriginalTrack[i], 3, new Color32(255, 203, 128, 190));
         for (int i = 1; i < Track.Count; i++)
@@ -315,6 +318,26 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         }
         // Orbit editor previews still use a single graphic.
         if (!liveLayer) DrawLive(mesh);
+    }
+
+    private void DrawSurvey(VertexHelper mesh)
+    {
+        const float west = CoverageSurvey.West * Width / 360;
+        const float dx = (CoverageSurvey.East - CoverageSurvey.West) * Width / (360 * CoverageSurvey.Columns);
+        for (int row = 0; row < CoverageSurvey.Rows; row++)
+        {
+            float bottom = (float)CoverageSurvey.Latitude(row) * Height / 180;
+            float top = (float)CoverageSurvey.Latitude(row + 1) * Height / 180;
+            for (int x = 0; x < CoverageSurvey.Columns; x++)
+            {
+                float left = west + x * dx;
+                bool covered = Survey.Seen(SurveyHour, row * CoverageSurvey.Columns + x);
+                var tint = covered ? new Color32(41, 222, 178, 183) : new Color32(255, 120, 83, 220);
+                const float gutter = 2;
+                Quad(mesh, new Vector2(left, bottom), new Vector2(left, top - gutter),
+                    new Vector2(left + dx - gutter, top - gutter), new Vector2(left + dx - gutter, bottom), tint);
+            }
+        }
     }
 
     private void DrawLive(VertexHelper mesh)
@@ -341,7 +364,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             if (i == Selected) continue;
             var point = Project(Caps[i]);
             Diamond(mesh, point, 8, Ink);
-            Diamond(mesh, point, 5, new Color32(220, 169, 255, 255));
+            Diamond(mesh, point, 5, FlightTheme.Member);
         }
         for (int i = 0; i < Sites.Count; i++)
         {

@@ -46,7 +46,10 @@ public class ManeuverPreviewController : MonoBehaviour
     private void LateUpdate()
     {
         if (pendingPreviewNode != null && !pendingPreviewNode.isFinalized && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
-            orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(pendingPreviewNode));
+        {
+            double now = bodyRuntimeCoordinator.SimulationTimeSeconds;
+            orbitPreviewUI.UpdateCountdown(ManeuverNodeTiming.IgnitionTime(pendingPreviewNode, bodyService, now) - now);
+        }
 
         if (previewDirty && Time.unscaledTime >= previewDirtyUntil)
         {
@@ -69,8 +72,8 @@ public class ManeuverPreviewController : MonoBehaviour
     internal void RestoreScheduledPreview(ManeuverNode node)
     {
         RequestRebuild(node, interactionActive: false, renderLine: true, immediate: true);
-        trajectoryRenderer.CommitPreviewAsPlannedManeuver();
-        trajectoryRenderer.ClearPreview();
+        trajectoryRenderer?.CommitPreviewAsPlannedManeuver();
+        trajectoryRenderer?.ClearPreview();
     }
 
     public void RequestReadoutRefresh(ManeuverNode node, bool immediate = false)
@@ -141,7 +144,7 @@ public class ManeuverPreviewController : MonoBehaviour
         float scheduleDt = BodyRuntimeCoordinator.BaseSimulationStep;
         double currentTime = node.hasPredictionSeed
             ? node.predictionSeedTime : bodyRuntimeCoordinator.SimulationTimeSeconds;
-        double previewBurnTime = ResolvePreviewBurnTime(node);
+        double previewBurnTime = ManeuverNodeTiming.IgnitionTime(node, bodyService, bodyRuntimeCoordinator.SimulationTimeSeconds);
         PreviewCoastMode coastMode = ResolvePreviewCoastMode(
             node,
             previewBurnTime,
@@ -189,8 +192,9 @@ public class ManeuverPreviewController : MonoBehaviour
             var before = OrbitalCalculations.CalculateOrbitalParameters(
                 central.TotalMassKilograms, central.state.position, prediction.StartPosition, prediction.StartVelocity);
             orbitPreviewUI.Show(before, previewOrbitParams, central.radius,
-                node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null, node.isFinalized);
-            if (!node.isFinalized) orbitPreviewUI.UpdateCountdown((float)GetTimeToNode(node));
+                node.insufficientPropellant ? availableFuel / body.FuelFlowKilogramsPerSecond : null,
+                node.isFinalized, body.UnlimitedPropellant ? null : prediction.FuelKg);
+            if (!node.isFinalized) orbitPreviewUI.UpdateCountdown(previewBurnTime - bodyRuntimeCoordinator.SimulationTimeSeconds);
         }
 
         int previewSteps;
@@ -238,7 +242,7 @@ public class ManeuverPreviewController : MonoBehaviour
         out double burnStartTime,
         out double burnDuration)
     {
-        if (node != null && node.isFinalized)
+        if (node.isFinalized)
         {
             double burnEndTime = ManeuverBurnMath.GetBurnEndTime(node);
             burnStartTime = System.Math.Max(currentTime, node.burnTime);
@@ -246,23 +250,10 @@ public class ManeuverPreviewController : MonoBehaviour
             return;
         }
 
-        burnStartTime = System.Math.Max(currentTime, burnTime);
-        burnDuration = System.Math.Max(scheduleDt, node != null ? node.duration : scheduleDt);
-    }
-
-    private double ResolvePreviewBurnTime(ManeuverNode node)
-    {
-        if (node == null || bodyRuntimeCoordinator == null)
-            return 0f;
-
-        if (node.hasPredictionSeed) return node.burnTime;
-        return ManeuverNodeTiming.TryGetBoundOrbitPeriod(bodyService, node.targetBody, out float orbitalPeriod)
-            ? ManeuverNodeTiming.ResolveFutureBurnTime(
-                node.burnTime,
-                bodyRuntimeCoordinator.SimulationTimeSeconds,
-                orbitalPeriod
-            )
-            : node.burnTime;
+        // Drafts run on the same simulation ticks that Schedule burn will commit.
+        // Existing onboard commands above keep their original, possibly fractional times.
+        burnStartTime = ManeuverNodeTiming.ManualStartStep(burnTime, currentTime) * scheduleDt;
+        burnDuration = ManeuverNodeTiming.DurationSteps(node.duration) * scheduleDt;
     }
 
     private enum PreviewCoastMode
@@ -322,19 +313,4 @@ public class ManeuverPreviewController : MonoBehaviour
     {
         AccuratePreviewLimitExceededChanged?.Invoke(exceeded);
     }
-
-    private double GetTimeToNode(ManeuverNode node)
-    {
-        if (node == null || bodyRuntimeCoordinator == null)
-            return float.NaN;
-
-        double simTime = bodyRuntimeCoordinator.SimulationTimeSeconds;
-        if (node.isFinalized || node.hasPredictionSeed)
-            return node.burnTime - simTime;
-
-        return ManeuverNodeTiming.TryGetBoundOrbitPeriod(bodyService, node.targetBody, out float orbitalPeriod)
-            ? ManeuverNodeTiming.GetTimeToNode(node.burnTime, simTime, orbitalPeriod)
-            : node.burnTime - simTime;
-    }
-
 }

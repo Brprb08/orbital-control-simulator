@@ -4,9 +4,25 @@ using System;
 
 public class SimContext
 {
-    internal bool EnableJ2 { get; set; }
-    internal bool RequireUplink { get; set; }
-    internal bool GroundControl => RequireUplink && !IsMission;
+    // Set before bootstrap so bodies, forecasts, radio and HUD see the same flight settings.
+    internal MissionRules Mission { get; private set; }
+    internal void ConfigureMission(MissionRules rules)
+    {
+        if (Mission != null || uplinks != null)
+            throw new InvalidOperationException("Set mission rules before initializing the flight.");
+        Mission = rules ?? throw new ArgumentNullException(nameof(rules));
+    }
+
+    private bool enableJ2, disableDrag, requireUplink;
+    internal bool EnableJ2 { get => Mission?.EnableJ2 ?? enableJ2; set => enableJ2 = value; }
+    internal bool DisableDrag { get => Mission?.DisableDrag ?? disableDrag; set => disableDrag = value; }
+    internal bool RequireUplink { get => Mission?.GroundControl ?? requireUplink; set => requireUplink = value; }
+    internal bool GroundControl => RequireUplink;
+    internal bool UsesWorkspace => Mission?.UsesWorkspace ?? true;
+    internal bool CanCommandFleet => !IsMissionReview && (Mission?.FleetCommands ?? true);
+    internal bool CanPlace => !IsMissionReview && (Mission?.AllowPlacement ?? true);
+    internal bool CanEditOrbits => !IsMissionReview && (Mission?.AllowOrbitEdit ?? true);
+    internal bool CanEditEngines => !IsMissionReview && (Mission?.AllowEngineEdit ?? true);
     private GroundUplinks uplinks;
     internal GroundUplinks Uplinks => uplinks ??= new GroundUplinks(this);
     private OnboardMaintenance maintenance;
@@ -15,14 +31,20 @@ public class SimContext
     internal bool CanUplink(NBody body)
     {
         if (!GroundControl || Uplinks.Contact(body).Site!=0) return true;
-        Scenarios?.Notify("No ground contact. Check Fleet Operations [F] for the next pass.");
+        Notify(CanCommandFleet ? "No ground contact. Check Fleet Operations [F] for the next pass."
+            : "No ground contact. Check the ground track [M] for the next pass.");
         return false;
     }
-    internal bool DisableDrag { get; set; }
-    internal double J2Scale => EnableJ2 && !IsMission ? PhysicsConstants.EarthJ2Scale : 0;
+
+    internal void Notify(string message)
+    {
+        if (IsMission) UIRoot?.References?.Missions?.Notify(message);
+        else Scenarios?.Notify(message);
+    }
+    internal double J2Scale => EnableJ2 ? PhysicsConstants.EarthJ2Scale : 0;
     internal ScenarioMenu Scenarios { get; set; }
     internal SimulationSky Sky { get; set; }
-    public bool IsMission { get; internal set; }
+    public bool IsMission => Mission != null;
     public bool IsMissionReview { get; internal set; }
     public BodyService BodyService { get; set; }
     public BodyRuntimeCoordinator BodyRuntimeCoordinator { get; set; }

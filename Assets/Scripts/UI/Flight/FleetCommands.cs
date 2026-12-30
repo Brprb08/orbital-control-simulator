@@ -378,7 +378,8 @@ internal sealed partial class GroundTrackMap
                 }));
             }
             options.Add(("Set attitude",ChoosePointing));
-            options.Add(("Configure propulsion",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Engine })));
+            if (Ctx.CanEditEngines)
+                options.Add(("Configure propulsion",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Engine })));
             options.Add(("Cancel scheduled burns",()=>BeginCommands(new FleetCommand { Action=FleetCommand.Kind.Cancel })));
             OpenMenu($"Command   /   {recipients.Length} spacecraft","Review each spacecraft before confirming. No changes yet.");
         }
@@ -391,7 +392,11 @@ internal sealed partial class GroundTrackMap
 
         private void ChooseDirection()
         {
-            DirectionOptions(direction=>BeginCommands(new FleetCommand {Direction=direction}));
+            // A 1 m/s default can be shorter than one physics step on a light craft.
+            // Start a new order at the minimum duration and preview each craft's delta-v.
+            bool useDuration=recipients.Any(b=>b && b.FullThrustAccelerationMetersPerSecondSquared*
+                BodyRuntimeCoordinator.BaseSimulationStep>=1);
+            DirectionOptions(direction=>BeginCommands(new FleetCommand {Direction=direction, ByDuration=useDuration}));
             OpenMenu("Maneuver direction","Each satellite uses its own orbital frame.");
         }
 
@@ -421,7 +426,7 @@ internal sealed partial class GroundTrackMap
         {
             foreach (AttitudeController.PointingMode mode in Enum.GetValues(typeof(AttitudeController.PointingMode)))
                 if (mode!=AttitudeController.PointingMode.Manual)
-                    options.Add((mode.ToString(),()=>BeginCommands(new FleetCommand {Action=FleetCommand.Kind.Point,Pointing=mode})));
+                    options.Add((mode.ToDisplayName(),()=>BeginCommands(new FleetCommand {Action=FleetCommand.Kind.Point,Pointing=mode})));
             OpenMenu("Pointing mode","Inertial uses each spacecraft's configured direction.");
         }
 
@@ -520,7 +525,7 @@ internal sealed partial class GroundTrackMap
             string title=command.Action switch {
                 FleetCommand.Kind.Burn=>command.Direction.ToDisplayName()+" burn",
                 FleetCommand.Kind.Engine=>"Propulsion settings",
-                FleetCommand.Kind.Point=>"Pointing   /   "+command.Pointing,
+                FleetCommand.Kind.Point=>"Pointing   /   "+command.Pointing.ToDisplayName(),
                 _=>"Cancel entire burn queues"
             };
             commandTitle.text=$"{title}     /     {recipients.Length} spacecraft     /     {PlanningStatus}";
@@ -552,7 +557,9 @@ internal sealed partial class GroundTrackMap
             else fieldNames[1].text="Specific impulse (s)";
             fieldNames[2].text="Thrust multiplier";
             fields[0].SetTextWithoutNotify(burn ? "60" : first.EngineThrustNewtons.ToString("R",CultureInfo.InvariantCulture));
-            fields[1].SetTextWithoutNotify(burn ? "1" : first.SpecificImpulseSeconds.ToString("R",CultureInfo.InvariantCulture));
+            fields[1].SetTextWithoutNotify(burn
+                ? (command.ByDuration ? BodyRuntimeCoordinator.BaseSimulationStep.ToString(CultureInfo.InvariantCulture) : "1")
+                : first.SpecificImpulseSeconds.ToString("R",CultureInfo.InvariantCulture));
             fields[2].SetTextWithoutNotify(burn ? "0" : first.ThrustScale.ToString("R",CultureInfo.InvariantCulture));
             if (burn && Ctx.GroundControl && command.Flexible) fields[0].SetTextWithoutNotify("0");
             if (retry!=null)
@@ -913,6 +920,7 @@ internal sealed partial class GroundTrackMap
 
         private void RestoreFlightHud()
         {
+            Ctx.CameraMovement?.EndBurnView();
             foreach (var item in hiddenHud)
             {
                 var group=item.group;
@@ -961,7 +969,9 @@ internal sealed partial class GroundTrackMap
             if (proposedNodes.Count==0) return;
             BuildOrbitList();
             EventSystem.current?.SetSelectedGameObject(null);
-            shade.GetComponent<Image>().color=Color.clear;
+            var backdrop=shade.GetComponent<Image>();
+            backdrop.color=Color.clear;
+            backdrop.raycastTarget=false;
             board.gameObject.SetActive(false);
             HideFlightHud();
             nodeLayer.gameObject.SetActive(true);
@@ -977,6 +987,13 @@ internal sealed partial class GroundTrackMap
             nextNode.gameObject.SetActive(multiple);
             nodeIndex.text=multiple ? $"{focusNode+1} of {proposedNodes.Count}" : "";
             RefreshFocus();
+            FrameNode();
+        }
+
+        private void FrameNode()
+        {
+            Ctx.CameraMovement?.FrameProposedBurn(proposedNodes[focusNode].burn);
+            ProjectNode();
         }
 
         private void TickNodes(bool fleetKey=false)
@@ -1010,10 +1027,11 @@ internal sealed partial class GroundTrackMap
                 ? canvas.worldCamera : Camera.main;
             Vector3 uv=camera && burn!=null ? camera.WorldToViewportPoint(burn.position) : Vector3.zero;
             bool visible=uv.z>0 && uv.x>=0 && uv.x<=1 && uv.y>=0 && uv.y<=1;
-            nodeMarker.gameObject.SetActive(visible);
+            UIHelpers.SetActive(nodeMarker.gameObject,visible);
             if (visible) nodeMarker.anchorMin=nodeMarker.anchorMax=new Vector2(uv.x,uv.y);
-            nodeState.text=burn==null ? "Blocked" : visible ? "Planning hold" : "Node off screen";
-            nodeState.color=visible ? Muted : Amber;
+            fitBurn.interactable=burn!=null;
+            nodeState.text=burn==null ? "Blocked" : visible ? "Fit burn" : "Find burn";
+            nodeState.color=visible ? FlightTheme.Ink : Amber;
         }
 
         private void ReturnToReview()
@@ -1034,7 +1052,9 @@ internal sealed partial class GroundTrackMap
             if (index>=0) reviewPage=index/reviewNames.Length;
             nodeLayer.gameObject.SetActive(false);
             RestoreFlightHud();
-            shade.GetComponent<Image>().color=FlightTheme.Canvas;
+            var backdrop=shade.GetComponent<Image>();
+            backdrop.color=FlightTheme.Canvas;
+            backdrop.raycastTarget=true;
             board.gameObject.SetActive(true);
             proposedNodes.Clear();
             DrawReview();

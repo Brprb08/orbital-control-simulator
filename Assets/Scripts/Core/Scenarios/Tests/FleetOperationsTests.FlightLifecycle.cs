@@ -375,6 +375,10 @@ public sealed partial class FleetOperationsTests
             Canvas.ForceUpdateCanvases();
             camera.Render();
             Assert.Greater(background.depth, ring.depth);
+            var backdrop = root.transform.Find("Removal backdrop").GetComponent<Image>();
+            Assert.IsTrue(backdrop.raycastTarget);
+            Assert.Greater(backdrop.depth, ring.depth);
+            Assert.Greater(background.depth, backdrop.depth);
             var hits = new System.Collections.Generic.List<RaycastResult>();
             foreach (float x in new[] { -.45f, 0f, .45f })
             {
@@ -451,14 +455,18 @@ public sealed partial class FleetOperationsTests
         var size = rect.sizeDelta;
         ctx.CameraController.TrackBody(craft[0]);
         ctx.BodyRuntimeCoordinator.RemoveSatellite();
+        Assert.True(ctx.TimeController.IsPlanningHeld);
         Click("Constellation");
         Click("Cancel");
+        Assert.False(ctx.TimeController.IsPlanningHeld);
+        Assert.False(root.transform.Find("Removal backdrop").gameObject.activeSelf);
         Assert.AreEqual(50, ctx.BodyService.SatelliteCount);
         ctx.BodyRuntimeCoordinator.RemoveSatellite();
         StringAssert.Contains("Remove 1 satellite?", dialog.message.text);
         Click("Plane");
         ctx.BodyService.Deregister(craft[1]);
         Click("Remove");
+        Assert.False(ctx.TimeController.IsPlanningHeld);
         Assert.AreEqual(49, ctx.BodyService.SatelliteCount);
         ctx.BodyService.Register(craft[1]);
         ctx.CameraController.TrackBody(craft[1]);

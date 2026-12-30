@@ -16,12 +16,20 @@ internal sealed class SatelliteContactForecast
         private CoastPath path;
 
         internal Coast(NBody body, NBody earth, double epoch)
+            : this(body.state.position - earth.state.position, body.state.velocity - earth.state.velocity,
+                body, (body.NextCommand?.burnTime ?? double.PositiveInfinity) - epoch) { }
+
+        internal Coast(ManeuverNode node, NBody earth)
+            : this(node.predictedPostBurnPosition - earth.state.position, node.predictedPostBurnVelocity - earth.state.velocity,
+                node.targetBody, double.PositiveInfinity, node.predictedPostBurnMassKg) { }
+
+        internal Coast(double3 position, double3 velocity, NBody body, double until, double? mass = null)
         {
-            Position = body.state.position - earth.state.position;
-            Velocity = body.state.velocity - earth.state.velocity;
+            Position = position;
+            Velocity = velocity;
             Radius = body.radius;
-            Until = (body.NextCommand?.burnTime ?? double.PositiveInfinity) - epoch;
-            path = new CoastPath(Position, Velocity, body);
+            Until = until;
+            path = new CoastPath(Position, Velocity, body, mass);
         }
 
         internal bool Advance(double mu, double seconds) =>
@@ -98,7 +106,7 @@ internal sealed class SatelliteContactForecast
         return default;
     }
 
-    private static double SurfaceEntry(double3 p, double3 v, in Coast end, double dt, double radius)
+    internal static double SurfaceEntry(double3 p, double3 v, in Coast end, double dt, double radius)
     {
         var scale = new double3(1, Wgs84.ContactScaleY(radius, end.Radius), 1);
         return BodyPhysicsStepper.RelativeContact(p * scale, v * scale,
