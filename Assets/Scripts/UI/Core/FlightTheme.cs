@@ -23,6 +23,13 @@ internal static class FlightTheme
 
     internal static readonly Color DisabledTint = new(.46f, .46f, .46f, .42f);
 
+    internal static void OverlayTint(Button target, bool visible)
+    {
+        if (!target) return;
+        if (target.image) target.image.color = visible ? Active : Control;
+        Feedback(target);
+    }
+
     internal static void Feedback(Selectable control)
     {
         var colors = ColorBlock.defaultColorBlock;

@@ -6,6 +6,9 @@ using UnityEngine;
 // reversal. Roll about this axis has no effect on the engine force.
 internal struct BurnAxis
 {
+    // The last valid orbital frame belongs to this propagation. Copies used
+    // by preview and closest-approach bisection cannot steer another burn.
+    private Vector3 velocityDirection, angularMomentum;
     private double3 forward;
     private double rate;
     private bool limited, following, lagging;
@@ -113,8 +116,7 @@ internal struct BurnAxis
         Math.Min(BodyRuntimeCoordinator.BaseSimulationStep, math.radians(.25) / rate);
 
     internal bool TryCommand(BurnType type, bool vector, Vector3 direction, double3 position, double3 velocity,
-        double3 center, float thrust, double seconds, ref Vector3 vCache, ref Vector3 hCache,
-        out Vector3 force, out sbyte sign)
+        double3 center, float thrust, double seconds, out Vector3 force, out sbyte sign)
     {
         if (Turning)
         {
@@ -131,6 +133,6 @@ internal struct BurnAxis
         }
         return ManeuverBurnMath.TryBuildIntegrationCommand(type, vector, direction,
             position.ToVector3(), velocity.ToVector3(), center.ToVector3(), thrust,
-            ref vCache, ref hCache, out force, out sign);
+            ref velocityDirection, ref angularMomentum, out force, out sign);
     }
 }

@@ -2,22 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Unity.Mathematics;
-using Work = TrajectoryMatchedPredictionWorkItem;
+using Work = TrajectoryInitialState;
 
-public static partial class RendezvousPlanner
+public sealed partial class RendezvousPlanner
 {
     // Test a bounded set of windows for Safe and Waypoint arrivals.
     // Both approaches solve for the moving offset, including its velocity.
-    private static Result TryCircularWindows(Work a, Work b, Propulsion engine, double epoch,
-        double period, double targetPeriod, double radius, double targetRadius, int requestedBurnCount,
-        TimingPreference preference, Settings settings, Progress progress,
-        CancellationToken cancel, out double estimate)
+    private Result TryCircularWindows(double period, double targetPeriod, double radius, double targetRadius,
+        out double estimate)
     {
         estimate = 0;
         double horizon = settings.MaxHorizon;
         if (a.Mu != b.Mu || a.J2Scale != b.J2Scale) return null;
         bool driftOrbit = Math.Abs(radius - targetRadius) < .005 * radius;
-        if (driftOrbit && (requestedBurnCount > 2 || horizon < period)) return null;
+        if (driftOrbit && (burnCount > 2 || horizon < period)) return null;
         double3 pole = math.normalizesafe(math.cross(a.StartPosition, a.StartVelocity));
         double3 otherPole = math.normalizesafe(math.cross(b.StartPosition, b.StartVelocity));
         double angle = Math.Atan2(math.dot(pole, math.cross(a.StartPosition, b.StartPosition)),
@@ -60,10 +58,8 @@ public static partial class RendezvousPlanner
             x[count * 3 - 3] = match.x;
             x[count * 3 - 2] = match.y;
             x[count * 3 - 1] = match.z;
-            if (!BuildVectorBurns(x, engine, epoch, settings, out var burns, out double fuel,
-                out double cost, out var deltaVs) || burns[count - 1].End > horizon || cost > limit) return;
-            var trial = new Trial { Burns = burns, Dv = cost, Fuel = fuel, Residual = Array.Empty<double>(),
-                DeltaVs = deltaVs, End = burns[count - 1].End, Parameters = x };
+            var trial = new Trial();
+            if (!TryBuildBurns(x, SearchKind.Phasing, trial) || trial.End > horizon || trial.Dv > limit) return;
             if (HasMeaningfulBurns(trial)) options.Add(trial);
         }
 
@@ -130,9 +126,7 @@ public static partial class RendezvousPlanner
             double second = Math.Sqrt(a.Mu / targetRadius) * SimulationUnits.MetersPerUnit *
                 (1 - Math.Sqrt(2 - targetRadius / axis));
             estimate = Math.Sqrt(planeCost * planeCost + Math.Pow(first + second, 2));
-            int firstCount = requestedBurnCount == 0 ? 2 : requestedBurnCount;
-            int lastCount = requestedBurnCount == 0 ? 4 : requestedBurnCount;
-            for (int count = firstCount; count <= lastCount; count++)
+            for (int count = FirstFamily; count <= LastFamily; count++)
                 foreach (double scale in new[] { 1.0, .92, 1.08, .85, 1.15 })
                     CheckWindow(departure, transfer * scale, p, v, math.normalizesafe(v) * first, 1.5 * estimate, count);
         }
@@ -141,7 +135,7 @@ public static partial class RendezvousPlanner
         options.Sort((x, y) => x.Dv.CompareTo(y.Dv));
         if (options.Count > 9) options.RemoveRange(9, options.Count - 9);
         // Replay actual engine duration, fuel, clearance and arrival before accepting.
-        return ValidateTrials(a, b, cancel, options, preference, settings, progress, out _, phasing: true);
+        return ValidateTrials(options, SearchKind.Phasing, out _);
     }
 
     // First reviewable departure for a half-ellipse between different radii.
@@ -166,7 +160,7 @@ public static partial class RendezvousPlanner
             for (int i = 0; i < count - 1; i++)
             {
                 if (i > 0) impulse = new double3(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
-                if (engine.Finite) mass *= Math.Exp(-math.length(impulse) / (engine.Isp * 9.80665));
+                if (engine.Finite) mass *= Math.Exp(-math.length(impulse) / (engine.Isp * PhysicsConstants.StandardGravityMetersPerSecondSquared));
                 velocity += impulse / SimulationUnits.MetersPerUnit;
                 double dt = x[count * 3 + i + 1] - x[count * 3 + i];
                 Coast(a, ref position, ref velocity, dt, mass, cancel);

@@ -11,11 +11,19 @@ public class RocketThrustAudio : MonoBehaviour
     private Coroutine fadeCoroutine;
     private bool thrustActive;
 
-    private SimContext ctx;
+    private ThrustController controller;
 
-    public void Initialize(SimContext ctx)
+    public void Initialize(ThrustController controller)
     {
-        this.ctx = ctx;
+        if (this.controller) this.controller.ThrustPresentationChanged -= SetThrustActive;
+        this.controller = controller;
+        controller.ThrustPresentationChanged += SetThrustActive;
+        SyncBurnState();
+    }
+
+    private void OnDestroy()
+    {
+        if (controller) controller.ThrustPresentationChanged -= SetThrustActive;
     }
 
     void Awake()
@@ -38,10 +46,10 @@ public class RocketThrustAudio : MonoBehaviour
 
     private void SyncBurnState()
     {
-        SetThrustActive(ctx?.ThrustController != null && ctx.ThrustController.IsPresentingThrust);
+        SetThrustActive(controller && controller.IsPresentingThrust);
     }
 
-    public void SetThrustActive(bool active)
+    private void SetThrustActive(bool active)
     {
         if (thrustActive == active || thrustSource == null) return;
         thrustActive = active;

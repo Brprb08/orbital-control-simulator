@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 using UnityEngine;
 using Coast = SatelliteContactForecast.Coast;
 using Pass = ConjunctionSweep.Pass;
@@ -34,14 +32,13 @@ internal sealed class ConjunctionMonitor : IDisposable
     // the acknowledgement until after closest approach, even across that gap.
     private readonly List<Alert> announced = new();
     private readonly List<(NBody body, double delivered, double ignition, bool coasting)> sources = new();
-    private Task<List<Pass>> job;
+    private readonly ForecastJob<List<Pass>> job = new();
     private ConjunctionSweep.CoastWindow window;
     private ConjunctionSweep.ClearPrefix clear;
     private double firstIgnition;
     private List<Pass> forecast;
     private CoastStop route;
     private int environment;
-    private CancellationTokenSource cancellation;
     private int version = -1;
     private double epoch;
     private double span = ConjunctionSweep.Horizon;
@@ -122,10 +119,7 @@ internal sealed class ConjunctionMonitor : IDisposable
         Current = null;
         NextWarningTime = double.PositiveInfinity;
         alerts.Clear();
-        cancellation?.Cancel();
-        cancellation?.Dispose();
-        cancellation = null;
-        job = null;
+        job.Cancel();
     }
 
     public void Dispose() => Invalidate();
@@ -142,7 +136,7 @@ internal sealed class ConjunctionMonitor : IDisposable
     {
         var service = ctx.BodyService;
         double elapsed = now - epoch;
-        if (window == null || forecast == null || job != null || elapsed < 0 ||
+        if (window == null || forecast == null || job.Pending || elapsed < 0 ||
             elapsed + ConjunctionSweep.Horizon >= span || environment != service.CoastEnvironmentRevision ||
             rendezvous != ctx.ManeuverNodeManager.HasRendezvousPlan) return false;
 
@@ -172,10 +166,8 @@ internal sealed class ConjunctionMonitor : IDisposable
         var previous = forecast;
         var paths = Snapshot(earth, now);
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms, radius = earth.radius;
-        cancellation = new CancellationTokenSource();
-        var token = cancellation.Token;
-        job = Task.Run(() => active.Revise(previous, indices.ToArray(), paths,
-            mu, radius, elapsed, token), token);
+        job.Start(token => active.Revise(previous, indices.ToArray(), paths,
+            mu, radius, elapsed, token));
         return true;
     }
 
@@ -193,7 +185,7 @@ internal sealed class ConjunctionMonitor : IDisposable
     {
         Tick();
         if (ctx.TimeController.Destination == null) return false;
-        if (job == null) return true;
+        if (!job.Pending) return version >= 0;
         if (clear == null) return false;
         // Do not outrun the warning horizon, or invalidate a window by
         // starting a burn before its complete pre-burn screen is available.
@@ -212,26 +204,26 @@ internal sealed class ConjunctionMonitor : IDisposable
             if (ReviseWindow(now)) return;
             Invalidate();
         }
-        if (job != null && job.IsCompleted)
+        if (job.TryTake(out var passes, out var error))
         {
-            if (job.IsFaulted)
+            clear = null;
+            if (error != null)
             {
-                ReleaseWindow();
-                Debug.LogException(job.Exception);
+                // No part of a failed window can authorize a later warp, even
+                // when the clock, destination and body revisions are unchanged.
+                Invalidate();
+                Debug.LogException(error);
                 if (ctx.TimeController.Destination != null)
                 {
                     ctx.TimeController.SetTimeScale(1);
                     ctx.Notify("Event warp stopped. Approach forecast unavailable.");
                 }
+                return;
             }
-            if (job.Status == TaskStatus.RanToCompletion) UpdateAlerts(job.Result, now);
-            job = null;
-            clear = null;
-            cancellation.Dispose();
-            cancellation = null;
+            UpdateAlerts(passes, now);
         }
         if (now >= NextWarningTime || (Current != null && Current.When <= now)) Choose(now);
-        if (job != null || (version >= 0 && now - epoch < Math.Max(120, span - ConjunctionSweep.Horizon))) return;
+        if (job.Pending || (version >= 0 && now - epoch < Math.Max(120, span - ConjunctionSweep.Horizon))) return;
 
         var earth = ctx.BodyService.CentralBody;
         if (!earth) return;
@@ -245,8 +237,8 @@ internal sealed class ConjunctionMonitor : IDisposable
         rendezvous = ctx.ManeuverNodeManager.HasRendezvousPlan;
         version = ctx.BodyService.CoastRevision;
         sources.Clear();
-        foreach (var b in ctx.BodyService.Bodies)
-            if (b && !b.isCentralBody && !b.isReferenceOrbit && b.radius > 0 && b.CompareTag("Satellite"))
+        foreach (var b in ctx.BodyService.Satellites)
+            if (b && !b.isCentralBody && !b.isReferenceOrbit && b.radius > 0)
             {
                 double ignition = Ignition(b);
                 sources.Add((b, b.DeliveredDeltaVMetersPerSecond, ignition, Coasting(b)));
@@ -279,14 +271,12 @@ internal sealed class ConjunctionMonitor : IDisposable
             UpdateAlerts(ConjunctionSweep.Find(paths, mu, radius, span, default), now);
         else
         {
-            cancellation = new CancellationTokenSource();
-            var token = cancellation.Token;
             double horizon = span;
             var active = window;
             firstIgnition = first;
             var progress = clear = trip > 0 && paths.Length >= 128 ? new ConjunctionSweep.ClearPrefix() : null;
-            job = Task.Run(() => ConjunctionSweep.Find(paths, mu, radius, horizon, token,
-                window: active, clear: progress), token);
+            job.Start(token => ConjunctionSweep.Find(paths, mu, radius, horizon, token,
+                window: active, clear: progress));
         }
     }
 

@@ -2,6 +2,7 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using static FlightControls;
 
 // Analysis forecasts a coast. Survey follows the assigned spacecraft through
 // burns, link interruptions and orbit edits, including while the map is closed.
@@ -54,7 +55,7 @@ internal sealed partial class GroundTrackMap
     private void ToggleSurvey()
     {
         if (SurveyOpen) { CloseSurvey(); return; }
-        CloseAnalysis();
+        analysis.Close();
         panel.gameObject.SetActive(false);
         if (!surveyPanel) BuildSurvey();
         surveyPanel.gameObject.SetActive(true);
@@ -94,7 +95,7 @@ internal sealed partial class GroundTrackMap
         else if (!confirmEnd)
         {
             run.SetWindow(run.Window == 3600 ? 21600 : run.Window == 21600 ? 900 : 3600);
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
         }
         confirmEnd = false;
         nextRefresh = 0;
@@ -118,7 +119,7 @@ internal sealed partial class GroundTrackMap
         else ctx.SetSurvey(null);
         confirmEnd = false;
         plot.SurveyCell = -1;
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         nextRefresh = 0;
     }
 

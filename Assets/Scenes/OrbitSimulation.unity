@@ -41654,7 +41654,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   trajectoryRenderer: {fileID: 0}
   _tutorialController: {fileID: 716810392}
-  planet: {fileID: 0}
   placeholderMass: 0
   raiseApogeeSpeedScale: 1.08
   lowerPerigeeSpeedScale: 0.92
@@ -41702,7 +41701,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   _mainCamera: {fileID: 330585545}
   _satelliteSpawner: {fileID: 1119227884}
-  _pendingVelocityPlacementController: {fileID: 1119227881}
   _tutorialController: {fileID: 716810392}
   _metersPerUnit: 10000
   _mu: 398600441800000
@@ -41710,8 +41708,6 @@ MonoBehaviour:
   _maxConstellationSatellites: 50
   _ghostPreviewPrefab: {fileID: 913149381424323304, guid: 9997e5835dc224442bf55346e9c52a4b, type: 3}
   _manualPlacementEarthCamDistance: 3200
-  _pendingPlacement:
-    satellite: {fileID: 0}
 --- !u!114 &1119227884
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -41726,7 +41722,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   spherePrefab: {fileID: 8138528938423591098, guid: 739c2da935a11ac43a6ee56e5cef1dbb, type: 3}
   ghostSatPrefab: {fileID: 913149381424323304, guid: 9997e5835dc224442bf55346e9c52a4b, type: 3}
-  trajectoryRenderer: {fileID: 0}
 --- !u!114 &1119227885
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -41739,8 +41734,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4c007e513f990954e84df1fd582118c7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  placementManager: {fileID: 0}
-  satelliteSpawner: {fileID: 1119227884}
   randomSatButton: {fileID: 135207881}
   burstButton: {fileID: 0}
   clickCount: 1
@@ -49505,7 +49498,7 @@ MonoBehaviour:
     cameraControls: {fileID: 790294473}
     dropdown: {fileID: 1612063109}
     constellationNavigationPanel: {fileID: 1350379385}
-    confirmRemoveSatPanel: {fileID: 1867441399}
+    removalDialog: {fileID: 1354312602}
   flight:
     burnControlButton: {fileID: 844738191}
     burnControlsPanel: {fileID: 2034361207}
@@ -50657,8 +50650,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   bodyDropdown: {fileID: 1744299771}
-  dropdownObserver: {fileID: 0}
-  tutorialController: {fileID: 716810392}
 --- !u!114 &1354312600
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -50686,8 +50677,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   simulationStep: 0
   accumulatedSimulationTime: 0
-  bodyDropdown: {fileID: 1744299771}
-  confirmDialog: {fileID: 1354312602}
   impactEffectPrefab: {fileID: 2342291993314903651, guid: 30249df8351262d459ad7416d39aec7d, type: 3}
   impactEffectScale: 3
   scaleImpactWithCameraDistance: 1
@@ -51827,18 +51816,6 @@ MonoBehaviour:
       - m_Target: {fileID: 237235845}
         m_TargetAssemblyTypeName: UIButtonSound, CoreRuntime
         m_MethodName: PlayClickSound
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument:
-          m_BoolArgument: 0
-        m_CallState: 2
-      - m_Target: {fileID: 1354312601}
-        m_TargetAssemblyTypeName: BodyRuntimeCoordinator, CoreRuntime
-        m_MethodName: RemoveSatellite
         m_Mode: 1
         m_Arguments:
           m_ObjectArgument: {fileID: 0}
@@ -59325,8 +59302,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   _cameraMovement: {fileID: 0}
   _freeCamera: {fileID: 0}
-  _bodies: []
-  _currentIndex: 0
 --- !u!114 &1667378691
 MonoBehaviour:
   m_ObjectHideFlags: 0

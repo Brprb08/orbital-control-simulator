@@ -128,7 +128,7 @@ internal static class CoverageAnalysis
             bool area = t % areaStep == 0;
             if (area) grid.Clear();
             bool contact = false, network = false;
-            double yaw = math.radians(BodyPhysicsStepper.EarthRotationRate * (double)t);
+            double yaw = math.radians(SimulationSky.EarthRotationRate * (double)t);
             double cos = Math.Cos(yaw), sin = Math.Sin(yaw);
             double best = -1;
             for (int i = 0; i < orbits.Length; i++)

@@ -11,9 +11,9 @@ public partial class ManeuverNodeManager
     {
         if (HasRendezvousPlan || context?.IsMissionReview == true)
             return;
-        if (ManualNodeCount >= MaxManualNodes)
+        if (ManualNodeCount >= SpacecraftPlan.Capacity)
         {
-            uiController?.ShowManualNodeLimitFeedback(MaxManualNodes);
+            uiController?.ShowManualNodeLimitFeedback(SpacecraftPlan.Capacity);
             return;
         }
         bool addingToSequence = CurrentNode != null && CurrentNode.isFinalized;
@@ -102,8 +102,7 @@ public partial class ManeuverNodeManager
             node.position = TrajectorySampler.PositionAt(node, desiredBurnTime - startTime);
             ActivatePreviewNode(node);
 
-            if (tutorialController != null && tutorialController.inTutorialMode)
-                tutorialController.hasSetupNode = true;
+            tutorialController?.Record(RequirementType.ClickSetupForNode);
         };
         if (precedingNode != null)
             RequestPostBurnNodeSnapshot(precedingNode, onSnapshot);
@@ -145,14 +144,14 @@ public partial class ManeuverNodeManager
         }
 
         node.isFinalized = true;
-        node.targetBody.LogCommand($"Queued {node.burnType.ToDisplayName()} at T+{node.burnTime:F1}s");
-        context.Scenarios?.Modified();
+        node.targetBody.Onboard.Log($"Queued {node.burnType.ToDisplayName()} at T+{node.burnTime:F1}s");
+        context.Changes.Modified();
         node.marker.transform.SetParent(null, true);
         node.pinnedWorldPosition = node.marker.transform.position;
         node.isPinned = true;
 
         SetPlanBody(node.targetBody);
-        planBody.ScheduleCommand(node);
+        planBody.Onboard.Schedule(node);
         draftNode = null;
         draftCenter = null;
 
@@ -160,8 +159,7 @@ public partial class ManeuverNodeManager
         visualController?.SetupNodeVisuals(node, isPreview: false, manager: this);
         uiController?.SetEditingEnabled(false);
 
-        if (tutorialController != null && tutorialController.inTutorialMode)
-            tutorialController.hasPlacedNode = true;
+        tutorialController?.Record(RequirementType.PlaceManeuverNode);
 
         // The last edit may still be waiting for a full preview. Draw the quantized command.
         previewController?.RestoreScheduledPreview(node);

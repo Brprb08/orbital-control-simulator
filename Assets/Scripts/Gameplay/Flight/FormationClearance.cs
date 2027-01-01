@@ -64,7 +64,6 @@ internal static class FormationClearance
                 return coast.At(mu, to - origin, out p, out v);
 
             var node = orders[index];
-            if (now == origin || now == node.burnTime) predictor.ResetDirectionCaches();
             var seed = new ManeuverNode {
                 targetBody = Body, burnType = node.burnType, usesVectorDirection = node.usesVectorDirection,
                 vectorDirectionWorld = node.vectorDirectionWorld, hasPredictionSeed = true,
@@ -130,7 +129,7 @@ internal static class FormationClearance
         {
             if (!body || body == earth || body.isReferenceOrbit || !body.isActiveAndEnabled ||
                 ctx.BodyRuntimeCoordinator.IsPendingRemoval(body)) continue;
-            var orders = ctx.ManeuverNodeManager.OrdersFor(body).ToArray();
+            var orders = body.Onboard.ToArray();
             // A scheduled burn has a known cutoff. Start the segment from the
             // live mass and velocity even when ignition was before this sweep.
             bool firing = orders.Length > 0 && orders[0].burnTime <= epoch &&

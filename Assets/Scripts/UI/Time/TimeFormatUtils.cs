@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 public static class TimeFormatUtils
@@ -22,4 +23,10 @@ public static class TimeFormatUtils
         return (sign * (abs / 3600f), "hr");
     }
 
+    internal static string FleetClock(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0 || seconds > 1e10) return "-";
+        var span = TimeSpan.FromSeconds(Math.Ceiling(seconds));
+        return $"{(int)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00}";
+    }
 }

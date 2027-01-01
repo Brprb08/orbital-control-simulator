@@ -9,7 +9,8 @@ internal sealed class SimulationSky
     private static readonly DateTime J2000 = new(2000, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     private const double Rad = Math.PI / 180;
     internal const double GreenwichDegreesPerDay = 15 * 24.065709824279;
-    private readonly SimContext ctx;
+    internal const float EarthRotationRate = (float)(GreenwichDegreesPerDay / 86400);
+    private readonly BodyRuntimeCoordinator runtime;
     internal readonly Light Sun;
     private readonly Quaternion sceneLight;
     private DateTime anchor;
@@ -17,7 +18,7 @@ internal sealed class SimulationSky
     private Quaternion anchorRotation;
     internal bool Sidereal { get; private set; }
     internal bool DynamicSun { get; private set; }
-    internal DateTime Utc => UtcAt(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+    internal DateTime Utc => UtcAt(runtime.SimulationTimeSeconds);
 
     internal DateTime UtcAt(double seconds)
     {
@@ -27,9 +28,9 @@ internal sealed class SimulationSky
         return anchor.AddTicks((long)Math.Round(ticks));
     }
 
-    internal SimulationSky(SimContext context, Light sun, DateTime utc)
+    internal SimulationSky(BodyRuntimeCoordinator runtime, Light sun, DateTime utc)
     {
-        ctx = context;
+        this.runtime = runtime;
         Sun = sun;
         sceneLight = sun ? sun.transform.rotation : Quaternion.identity;
         Set(utc, true, true);
@@ -46,8 +47,8 @@ internal sealed class SimulationSky
     internal void Set(DateTime utc, bool sidereal, bool dynamicSun)
     {
         anchor = utc;
-        anchorSeconds = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
-        anchorRotation = ctx.BodyService.CentralBody.transform.rotation;
+        anchorSeconds = runtime.SimulationTimeSeconds;
+        anchorRotation = runtime.CentralBody.transform.rotation;
         Sidereal = sidereal;
         DynamicSun = dynamicSun;
         if (Sun && !dynamicSun) Sun.transform.rotation = sceneLight;
@@ -56,9 +57,9 @@ internal sealed class SimulationSky
 
     internal void Refresh()
     {
-        var earth = ctx.BodyService.CentralBody;
+        var earth = runtime.CentralBody;
         if (!earth) return;
-        earth.transform.rotation = RotationAt(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+        earth.transform.rotation = RotationAt(runtime.SimulationTimeSeconds);
         if (Sun && DynamicSun) Sun.transform.rotation = Quaternion.LookRotation(-Direction(Utc), Vector3.up);
     }
 
@@ -68,7 +69,7 @@ internal sealed class SimulationSky
     {
         double elapsed = seconds - anchorSeconds;
         if (!Sidereal)
-            return Quaternion.AngleAxis((float)(-elapsed * BodyPhysicsStepper.EarthRotationRate % 360), Vector3.up) * anchorRotation;
+            return Quaternion.AngleAxis((float)(-elapsed * EarthRotationRate % 360), Vector3.up) * anchorRotation;
         return Quaternion.AngleAxis((float)(180 - Greenwich(UtcAt(seconds))), Vector3.up);
     }
 

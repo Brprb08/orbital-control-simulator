@@ -399,7 +399,7 @@ public class UIRoot_EditModeTests
 
         var placementController = new GameObject("PendingVelocityPlacementController").AddComponent<PendingVelocityPlacementController>();
         placementController.transform.SetParent(rig.Root.transform, false);
-        rig.Ctx.PendingVelocityPlacementController = placementController;
+        rig.Ctx.ObjectPlacementManager.Initialize(rig.Ctx, placementController);
 
         var pendingPlaceholder = new GameObject("PendingPlaceholder");
         pendingPlaceholder.transform.SetParent(rig.Root.transform, false);
@@ -419,7 +419,7 @@ public class UIRoot_EditModeTests
         var freeCamButton = rig.UIRefs.navigation.freeCamButton;
         var trackCamButton = rig.UIRefs.navigation.trackCamButton;
         var removeSatelliteButton = rig.UIRefs.navigation.removeSatellite;
-        var confirmRemoveSatPanel = rig.UIRefs.navigation.confirmRemoveSatPanel;
+        var confirmRemoveSatPanel = rig.UIRefs.navigation.removalDialog.panel;
 
         Assert.NotNull(earthButton);
         Assert.NotNull(apogeePerigeePanel);
@@ -446,8 +446,7 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(removeSatelliteButton.gameObject.activeSelf);
         Assert.IsFalse(confirmRemoveSatPanel.activeSelf);
 
-        placementController.ResetVelocityManager();
-        placementController.planet = null;
+        rig.Ctx.ObjectPlacementManager.CancelPlacement();
         rig.UI.RefreshAllUi();
 
         Assert.IsFalse(earthButton.gameObject.activeSelf);
@@ -502,7 +501,7 @@ public class UIRoot_EditModeTests
         Assert.IsFalse(rig.UIRefs.placement.randomPlacementPanel.activeSelf);
 
         Assert.IsTrue(rig.UIRefs.navigation.cameraControls.activeSelf);
-        Assert.IsFalse(rig.UIRefs.navigation.confirmRemoveSatPanel.activeSelf);
+        Assert.IsFalse(rig.UIRefs.navigation.removalDialog.panel.activeSelf);
     }
 
     [Test]

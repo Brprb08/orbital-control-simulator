@@ -38,19 +38,19 @@ public class AttitudeController : MonoBehaviour
     private const float CROSS_EPS2 = 1e-10f;
 
     private NBody nbody;
-    private SimContext ctx;
+    private ScenarioChanges changes;
     private ICameraTracker tracker;
     private bool initialAlignment = true;
     private bool holdValid;
     internal PointingMode ResumeMode { get; private set; }
     private Vector3 holdX, holdY;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(ICameraTracker cameraTracker, NBody earth, ScenarioChanges changes)
     {
         UnbindTrackingEvents();
-        this.ctx = ctx;
+        this.changes = changes;
         nbody = GetComponent<NBody>();
-        tracker = ctx.CameraTracker;
+        tracker = cameraTracker;
         if (tracker != null)
         {
             tracker.OnTrackedBodyChanged += OnSelection;
@@ -70,7 +70,6 @@ public class AttitudeController : MonoBehaviour
                 position = transform.position;
                 velocity = nbody.velocity;
             }
-            var earth = ctx.BodyService?.CentralBody;
             var r = earth ? position - earth.transform.position : position;
             if (r.sqrMagnitude > EPS && velocity.sqrMagnitude > EPS)
                 ApplyOrientation(0, r, velocity, velocity);
@@ -162,7 +161,7 @@ public class AttitudeController : MonoBehaviour
     public void SetMode(PointingMode newMode)
     {
         initialAlignment = false; // Includes restoring a saved orientation mid-slew.
-        if (mode != newMode) ctx?.Scenarios?.Modified();
+        if (mode != newMode) changes?.Modified();
         if (newMode == PointingMode.HoldCurrent)
         {
             if (mode != PointingMode.HoldCurrent) ResumeMode = mode;
@@ -200,67 +199,35 @@ public class AttitudeController : MonoBehaviour
 
     private void ComputeTargetAxes(Vector3 r, Vector3 v, out Vector3 xHat, out Vector3 yUp)
     {
-        Vector3 center = Vector3.zero;
-        Vector3 worldPos = center + r;
-
-        OrbitalFrame frame = OrbitalFrameUtility.Build(
-            worldPos,
-            v,
-            center,
-            ref vCache,
-            ref hCache
-        );
-
+        var frame = new OrbitalFrame(r, v, ref vCache, ref hCache);
         switch (mode)
         {
             case PointingMode.Velocity:
-                xHat = frame.prograde;
-                yUp = frame.radialOut;
-                break;
-
             case PointingMode.Retrograde:
-                xHat = frame.retrograde;
-                yUp = frame.radialOut;
+                xHat = mode == PointingMode.Velocity ? frame.Prograde : -frame.Prograde;
+                yUp = frame.RadialOut;
                 break;
 
             case PointingMode.Nadir:
-                xHat = frame.radialIn;
-                yUp = frame.prograde;
-                break;
-
             case PointingMode.Zenith:
-                xHat = frame.radialOut;
-                yUp = frame.prograde;
+                xHat = mode == PointingMode.Zenith ? frame.RadialOut : -frame.RadialOut;
+                yUp = frame.Prograde;
                 break;
 
             case PointingMode.Normal:
-                if (frame.hasNormal)
-                {
-                    xHat = frame.normal;
-                    yUp = frame.prograde;
-                }
-                else
-                {
-                    BuildTangentFrame(frame.radialOut, out var tHat, out var nFb);
-                    xHat = nFb;
-                    Vector3 vT = v - Vector3.Dot(v, frame.radialOut) * frame.radialOut;
-                    yUp = (vT.sqrMagnitude > CROSS_EPS2) ? vT.normalized : tHat;
-                }
-                break;
-
             case PointingMode.AntiNormal:
-                if (frame.hasNormal)
+                if (frame.HasNormal)
                 {
-                    xHat = frame.antiNormal;
-                    yUp = frame.prograde;
+                    xHat = frame.Normal;
+                    yUp = frame.Prograde;
                 }
                 else
                 {
-                    BuildTangentFrame(frame.radialOut, out var tHat, out var nFb);
-                    xHat = -nFb;
-                    Vector3 vT = v - Vector3.Dot(v, frame.radialOut) * frame.radialOut;
-                    yUp = (vT.sqrMagnitude > CROSS_EPS2) ? vT.normalized : tHat;
+                    BuildTangentFrame(frame.RadialOut, out var tangent, out xHat);
+                    Vector3 transverse = v - Vector3.Dot(v, frame.RadialOut) * frame.RadialOut;
+                    yUp = transverse.sqrMagnitude > CROSS_EPS2 ? transverse.normalized : tangent;
                 }
+                if (mode == PointingMode.AntiNormal) xHat = -xHat;
                 break;
 
             case PointingMode.Inertial:

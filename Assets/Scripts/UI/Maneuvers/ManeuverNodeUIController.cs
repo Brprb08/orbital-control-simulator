@@ -58,7 +58,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
     internal bool TimelineVisible => visibleBurns > 0 && burnTimeline && burnTimeline.isActiveAndEnabled;
 
     private readonly (bool vector, BurnType direction, double seconds, double duration, double dv, bool limited)[] timelineRows =
-        new (bool, BurnType, double, double, double, bool)[ManeuverNodeManager.MaxManualNodes];
+        new (bool, BurnType, double, double, double, bool)[SpacecraftPlan.Capacity];
     private readonly StringBuilder timelineText = new(640);
     private int visibleBurns;
     private bool showingActiveBurn;
@@ -98,10 +98,10 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         burnPrompt.text = caption;
     }
 
-    public void UpdateTimeline(Queue<ManeuverNode> plan, double now, bool firing)
+    public void UpdateTimeline(IReadOnlyList<ManeuverNode> plan, double now, bool firing)
     {
         if (!burnTimeline) return;
-        if (plan == null || plan.Count == 0 || !plan.Peek().isFinalized)
+        if (plan == null || plan.Count == 0 || !plan[0].isFinalized)
         {
             if (visibleBurns > 0) burnTimeline.text = string.Empty;
             if (scheduledBurns) UIHelpers.SetActive(scheduledBurns.gameObject, false);
@@ -112,8 +112,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
 
         int count = 0;
         bool changed = showingActiveBurn != firing;
-        foreach (var node in plan) Read(node);
-        RefreshPointing(plan.Peek(), now, firing, count);
+        for (int i = 0; i < plan.Count; i++) Read(plan[i]);
+        RefreshPointing(plan[0], now, firing, count);
         if (!changed && visibleBurns == count) return;
         if (scheduledBurns && count != visibleBurns)
         {
@@ -438,8 +438,8 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         if (setupLabel != null)
         {
             originalSetupLabel ??= setupLabel.text;
-            setupLabel.text = editingDraft ? $"Draft {count} of {ManeuverNodeManager.MaxManualNodes}"
-                : count >= ManeuverNodeManager.MaxManualNodes ? $"{count} burns queued"
+            setupLabel.text = editingDraft ? $"Draft {count} of {SpacecraftPlan.Capacity}"
+                : count >= SpacecraftPlan.Capacity ? $"{count} burns queued"
                 : count > 0 ? "Add next burn" : originalSetupLabel;
         }
         if (removeLabel != null)

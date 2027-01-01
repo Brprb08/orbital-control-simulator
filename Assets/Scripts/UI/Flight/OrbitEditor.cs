@@ -5,16 +5,40 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
+using static FlightControls;
 
-internal sealed partial class GroundTrackMap
+internal sealed partial class OrbitEditor
 {
+    private readonly SimContext ctx;
+    private readonly RawImage earth;
+    private readonly UnityEngine.Events.UnityAction toggleAnalysis;
+    private readonly Action<NBody> closed;
+    private GroundTrackPlot livePlot;
+    private bool OnMap => livePlot != null;
     private OrbitEdit edit;
+
+    internal bool NeedsReview => dirty;
+    internal bool HasChanges => changed;
+    internal OrbitEdit ValidDraft => ready ? edit : null;
+    internal RectTransform PreviewFrame => previewFrame;
+    internal GroundTrackPlot PreviewPlot => previewPlot;
+
+    internal OrbitEditor(SimContext context, Transform parent, RawImage earth,
+        UnityEngine.Events.UnityAction toggleAnalysis, Action<NBody> closed)
+    {
+        ctx = context;
+        this.earth = earth;
+        this.toggleAnalysis = toggleAnalysis;
+        this.closed = closed;
+        BuildEditor(parent);
+    }
+
     private RectTransform shield, card, layoutFields;
     private TMP_Text phaseCaption, heading, scopeLabel, message, applyText, warning, compareButton;
     private RectTransform comparison;
     private TMP_Text currentStats, proposedStats;
     private bool compare, changed, replacement;
-    internal bool HideCurrentOrbit => Editing && !IsOpen && ready && changed && !compare;
+    internal bool HideCurrentOrbit => Editing && !OnMap && ready && changed && !compare;
     private readonly double[] original = new double[12];
     private readonly double[] exact = new double[12];
     private readonly string[] formatted = new string[12];
@@ -29,27 +53,9 @@ internal sealed partial class GroundTrackMap
     private ConstellationDefinition initial;
     internal bool Editing => edit != null;
 
-    private static TMP_InputField CreateInput(RectTransform field, RectTransform viewport, Image background, TMP_Text label)
+    private void BuildEditor(Transform host)
     {
-        // TMP creates the caret in OnEnable only when its text component is already assigned.
-        field.gameObject.SetActive(false);
-        var input = field.gameObject.AddComponent<TMP_InputField>();
-        input.targetGraphic = background;
-        input.textViewport = viewport;
-        input.textComponent = label;
-        input.richText = false;
-        input.onFocusSelectAll = false;
-        input.customCaretColor = true;
-        input.caretColor = FlightTheme.Accent;
-        input.caretWidth = 3;
-        input.selectionColor = new Color32(44, 171, 230, 112);
-        field.gameObject.SetActive(true);
-        return input;
-    }
-
-    private void BuildEditor()
-    {
-        shield = Box(root.parent, "Orbit editor", 0, 0, 0, 0);
+        shield = Box(host, "Orbit editor", 0, 0, 0, 0);
         shield.anchorMin = Vector2.zero;
         shield.anchorMax = Vector2.one;
         shield.gameObject.AddComponent<Image>();
@@ -57,13 +63,13 @@ internal sealed partial class GroundTrackMap
         card.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
         heading = Text(card, "", -90, 457, 292, 24, TextAlignmentOptions.MidlineLeft);
         heading.richText = false;
-        compareButton = Button("Show current", 153, 456, 166, () =>
+        compareButton = MakeButton("Show current", 153, 456, 166, () =>
         {
             compare = !compare;
             compareButton.text = compare ? "Hide current" : "Show current";
-            if (IsOpen) UpdateMapPreview();
+            if (OnMap) UpdateMapPreview();
         }, card);
-        scopeLabel = Button("Edit scope", 0, 397, 472, () => StartDraft(edit.Group == null ? GroupOf(edit.Target) : null), card);
+        scopeLabel = MakeButton("Edit scope", 0, 397, 472, () => StartDraft(edit.Group == null ? ctx.ConstellationRegistry?.GroupOf(edit.Target) : null), card);
         layoutFields = Box(card, "Walker layout", 0, 0, 526, 1000);
         for (int i = 0; i < inputs.Length; i++)
         {
@@ -100,9 +106,9 @@ internal sealed partial class GroundTrackMap
         warning.rectTransform.sizeDelta = new Vector2(472, 68);
         message = Text(card, "", 0, -396, 472, 18, TextAlignmentOptions.MidlineLeft);
         message.textWrappingMode = TextWrappingModes.Normal;
-        Button("Cancel", -172, -452, 128, CloseEditor, card);
-        Button("Reset", -36, -452, 122, () => StartDraft(edit.Group), card);
-        applyText = Button("Apply changes", 138, -452, 196, ApplyEdit, card);
+        MakeButton("Cancel", -172, -452, 128, Close, card);
+        MakeButton("Reset", -36, -452, 122, () => StartDraft(edit.Group), card);
+        applyText = MakeButton("Apply changes", 138, -452, 196, ApplyEdit, card);
         applyOrbit = applyText.GetComponentInParent<Button>();
         applyOrbit.image.color = FlightTheme.Primary;
         foreach (RectTransform child in card)
@@ -116,27 +122,21 @@ internal sealed partial class GroundTrackMap
         BuildMapPreview();
     }
 
-    internal void OpenEditor(NBody body)
+    internal void Open(NBody body, GroundTrackPlot map)
     {
-        if (Editing || !body || body.isCentralBody || body.isReferenceOrbit || !ctx.CanEditOrbits ||
-            ctx.TimeController.IsPlanningHeld) return;
-        CloseSurvey();
+        livePlot = map;
         ctx.TimeController.BeginPlanningHold();
-        if (!shield) BuildEditor();
-        panel.gameObject.SetActive(false);
         shield.SetAsLastSibling();
         shield.gameObject.SetActive(true);
-        shield.GetComponent<Image>().color = IsOpen ? FlightTheme.Canvas : new Color32(1, 7, 15, 65);
-        previewFrame.gameObject.SetActive(IsOpen);
-        edit = new OrbitEdit(ctx, body, null);
-        StartDraft(null);
-        TickEditor();
-        if (IsOpen) PlaceAnalysis();
+        shield.GetComponent<Image>().color = OnMap ? FlightTheme.Canvas : new Color32(1, 7, 15, 65);
+        previewFrame.gameObject.SetActive(OnMap);
+        StartDraft(null, body);
+        Tick();
     }
 
-    private void StartDraft(ConstellationRecord group)
+    private void StartDraft(ConstellationRecord group, NBody target = null)
     {
-        edit = new OrbitEdit(ctx, edit.Target, group);
+        edit = new OrbitEdit(ctx, target ?? edit.Target, group);
         bool layout = group != null;
         layoutFields.gameObject.SetActive(layout);
         spacingEdited = false;
@@ -147,8 +147,8 @@ internal sealed partial class GroundTrackMap
         card.sizeDelta = new Vector2(526, layout ? 1000 : 760);
         heading.text = "EDIT ORBIT    /    " + (layout ? group.Name : edit.Target.name);
         scopeLabel.text = layout ? "Constellation design   /   Switch to single" :
-            GroupOf(edit.Target) != null ? "Single satellite   /   Switch to constellation" : "Single satellite    /    Paused";
-        scopeLabel.GetComponentInParent<Button>().interactable = GroupOf(edit.Target) != null;
+            ctx.ConstellationRegistry?.GroupOf(edit.Target) != null ? "Single satellite   /   Switch to constellation" : "Single satellite    /    Paused";
+        scopeLabel.GetComponentInParent<Button>().interactable = ctx.ConstellationRegistry?.GroupOf(edit.Target) != null;
         replacement = !edit.Read(out initial);
         if (replacement)
         {
@@ -241,7 +241,6 @@ internal sealed partial class GroundTrackMap
     private void Review()
     {
         dirty = false;
-        if (IsOpen) InvalidateAnalysis();
         string error = ValidateEdit();
         ready = error == null;
         changed = replacement || initial.LegacyAngleSpacing ||
@@ -281,13 +280,13 @@ internal sealed partial class GroundTrackMap
             warning.text = changed ? $"{count}. {action}\nExisting members keep fuel but lose orbit edits."
                 : "Editing the saved design. Apply moves every member.";
         }
-        else if (GroupOf(edit.Target) != null)
+        else if (ctx.ConstellationRegistry?.GroupOf(edit.Target) != null)
             warning.text = "Only this satellite moves. Other members stay in place.";
         if (changed && edit.ClearsPlan)
             warning.text += (warning.text.Length > 0 ? "\n" : "") + "Clears nodes, burns, uploads and station keeping.";
         message.text = !changed ? "Change a value to preview the new orbit." :
-            IsOpen ? "Preview uses your current communications settings." : "Gold shows the proposed orbit.";
-        if (IsOpen) UpdateMapPreview();
+            OnMap ? "Preview uses your current communications settings." : "Gold shows the proposed orbit.";
+        if (OnMap) UpdateMapPreview();
         else if (changed) BuildGhost();
     }
 
@@ -302,23 +301,20 @@ internal sealed partial class GroundTrackMap
             message.text = "Review the warnings above. Confirm to apply.";
             return;
         }
-        var focus = edit.Commit();
-        if (IsOpen) selected = focus;
-        CloseEditor();
+        Finish(edit.Commit());
     }
 
-    internal void TickEditor()
+    internal void Tick()
     {
         if (!edit.Target || !edit.Target.isActiveAndEnabled || !ctx.TimeController.IsPlanningHeld)
-        { CloseEditor(); return; }
+        { Close(); return; }
         float scale = Mathf.Min(shield.rect.height / 1040, shield.rect.width / 1780);
         card.localScale = Vector3.one * scale;
         card.anchoredPosition = Vector2.right * (285 * scale - shield.rect.width / 2);
         previewFrame.localScale = Vector3.one * Mathf.Min((shield.rect.width - 600 * scale) / 1536, shield.rect.height / 1000);
         previewFrame.anchoredPosition = Vector2.right * (278 * scale);
         if (dirty) Review();
-        if (IsOpen) TickAnalysis();
-        if (ready && changed && !IsOpen)
+        if (ready && changed && !OnMap)
         {
             if (ctx.CameraMovement && (ctx.CameraMovement.RotatedThisFrame || ctx.CameraMovement.ZoomedThisFrame))
             {
@@ -329,23 +325,25 @@ internal sealed partial class GroundTrackMap
         }
     }
 
-    private void CloseEditor()
+    internal void Close() => Finish(null);
+
+    private void Finish(NBody applied)
     {
         EventSystem.current?.SetSelectedGameObject(null);
         shield.gameObject.SetActive(false);
         ReleaseDraft();
-        if (IsOpen) PlaceAnalysis();
-        nextRefresh = 0;
+        closed(applied);
     }
 
     private void ReleaseDraft()
     {
         ClearGhost();
         edit = null;
+        livePlot = null;
         if (ctx.TimeController) ctx.TimeController.EndPlanningHold();
     }
 
-    private void DisposeEditor()
+    internal void Dispose()
     {
         if (Editing) ReleaseDraft();
         if (shield) Object.Destroy(shield.gameObject);

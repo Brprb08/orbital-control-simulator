@@ -6,8 +6,24 @@ using UnityEngine;
 
 // Match the flight panel in the picker, preview, uplink queue and history.
 // Keep enum names and numeric IDs stable for saved scenarios.
-internal static class FleetPointingLabels
+internal static class FleetCommandLabels
 {
+    internal static string ToDisplayName(this FleetTiming mode, bool groundControl) => mode switch
+    {
+        FleetTiming.Position=>"Orbital position",
+        FleetTiming.Ascending=>"Ascending node",
+        FleetTiming.Descending=>"Descending node",
+        FleetTiming.Apogee=>"Next apogee",
+        FleetTiming.Perigee=>"Next perigee",
+        FleetTiming.Formation=>"Restore slots",
+        FleetTiming.Reference=>"Same path",
+        FleetTiming.ReferenceAltitude=>"Heights only",
+        FleetTiming.Receipt=>"Upon receipt",
+        FleetTiming.AfterReceipt=>"Delay after receipt",
+        FleetTiming.Coordinated=>"Simultaneous",
+        _=>groundControl ? "Fixed time" : "Simultaneous"
+    };
+
     internal static string ToDisplayName(this AttitudeController.PointingMode mode) => mode switch
     {
         AttitudeController.PointingMode.Velocity => "Prograde",
@@ -40,6 +56,16 @@ internal sealed class FleetCommand
     internal NBody Reference;
     internal bool IsTransfer => Timing==FleetTiming.Reference || Timing==FleetTiming.ReferenceAltitude || Timing==FleetTiming.Formation;
 
+    // The preview uses its frozen epoch and schedule. The queue uses the live
+    // head so a cancellation cannot arrive after ignition.
+    internal double UploadDeadline(double created, ManeuverNode proposed, ManeuverNode head) => Action switch
+    {
+        Kind.Cancel => head.burnTime,
+        Kind.Burn when Flexible => Lifetime > 0 ? created + Lifetime : GroundUplinks.Never,
+        Kind.Burn => proposed.burnTime,
+        _ => created + 86400
+    };
+
     internal sealed class Review
     {
         internal NBody Body;
@@ -60,7 +86,7 @@ internal sealed class FleetCommand
     internal string Blocked(SimContext ctx,NBody b,bool receiving=false)
     {
         // Single-ship planning uses the same radio for delivery and cancellation as fleet orders.
-        bool manualCancel = Action == Kind.Cancel && ctx.GroundControl && ctx.CameraTracker?.CurrentBody == b;
+        bool manualCancel = Action == Kind.Cancel && ctx.GroundControl && ctx.CameraController?.CurrentBody == b;
         if (!b || !b.isActiveAndEnabled || b.isCentralBody || b.isReferenceOrbit || ctx.IsMissionReview ||
             (!receiving && !manualCancel && !ctx.CanCommandFleet) ||
             ctx.BodyRuntimeCoordinator.IsPendingRemoval(b)) return "Unavailable";
@@ -73,17 +99,17 @@ internal sealed class FleetCommand
         if (manager.RendezvousUses(b)) return "Rendezvous active";
         if (manager.EditingNode?.targetBody==b && !manager.EditingNode.isFinalized) return "Unconfirmed draft";
         if (!receiving && ctx.GroundControl && ctx.Uplinks.Conflict(b,Action) is string conflict) return conflict;
-        if (Action==Kind.Cancel) return manager.NextFor(b)==null ? "No scheduled burns" : null;
+        if (Action==Kind.Cancel) return b.NextCommand==null ? "No scheduled burns" : null;
         if (Action==Kind.Point)
         {
             if (!b.GetComponent<AttitudeController>()) return "No attitude controller";
-            if (ScheduledBurn.ControlsAttitude(manager.NextFor(b), Epoch)) return "Preparing for burn";
+            if (ScheduledBurn.ControlsAttitude(b.NextCommand, Epoch)) return "Preparing for burn";
         }
         if (Action==Kind.Engine && !ctx.CanEditEngines) return "Engine settings are fixed for this mission";
         if (Action==Kind.Engine && (!b.CanEditFlightConfiguration || manager.PlanUses(b))) return "Schedule locked";
         if (Action==Kind.Burn)
         {
-            if (manager.CountFor(b) >= ManeuverNodeManager.MaxManualNodes)
+            if (b.Onboard.Count >= SpacecraftPlan.Capacity)
                 return "Queue full or locked";
             if (!receiving && ctx.GroundControl && !Flexible && ctx.Uplinks.Pending.Any(t=>t.Body==b && t.Data.Flexible))
                 return "Wait for flexible orders before fixing ignition";
@@ -98,9 +124,8 @@ internal sealed class FleetCommand
             return new Review {Body=b,IsLeader=true,Error="Reference spacecraft   /   No maneuver"};
         var r=new Review {Body=b,Error=Blocked(ctx,b,receiving)};
         if (r.Error!=null) return r;
-        var manager=ctx.ManeuverNodeManager;
-        r.Head=manager.NextFor(b);
-        r.Count=manager.CountFor(b);
+        r.Head=b.NextCommand;
+        r.Count=b.Onboard.Count;
         if (ctx.GroundControl && !receiving)
         {
             r.Waiting=ctx.Uplinks.WaitingBurns(b).Count();
@@ -159,7 +184,6 @@ internal sealed class FleetCommand
             if (n.duration>3600) { r.Error="Fleet preview limited to one hour per burn"; return false; }
             if (!inputs.Unlimited && n.duration*inputs.Flow>fuel+1e-8)
             { r.Error="Insufficient remaining fuel"; return false; }
-            predictor.ResetDirectionCaches();
             double turnStart = proposed ? Math.Max(time, readyAt) : time;
             var result=predictor.Predict(n,inputs,centralMass,center,time,n.burnTime,n.duration,true,true,n.burnTime-turnStart);
             if (!math.all(math.isfinite(result.Position)) || !math.all(math.isfinite(result.Velocity)) ||
@@ -178,7 +202,7 @@ internal sealed class FleetCommand
             previous=n;
             return true;
         }
-        var orders=ctx.ManeuverNodeManager.OrdersFor(b);
+        IEnumerable<ManeuverNode> orders = b.Onboard;
         if (r.Waiting>0) orders=orders.Concat(ctx.Uplinks.WaitingBurns(b));
         foreach (var existing in orders)
         {
@@ -191,7 +215,7 @@ internal sealed class FleetCommand
         if (relative) start=Math.Max(time,start);
         double Duration(double amount)
         {
-            double exhaust=inputs.Isp*NBody.StandardGravityMetersPerSecondSquared;
+            double exhaust=inputs.Isp*PhysicsConstants.StandardGravityMetersPerSecondSquared;
             return inputs.Unlimited ?
                 amount*mass/inputs.Thrust :
                 mass*(1-Math.Exp(-amount/exhaust))/inputs.Flow;
@@ -204,7 +228,7 @@ internal sealed class FleetCommand
             if (belowMinimum) duration=BodyRuntimeCoordinator.BaseSimulationStep;
             if (!(duration>=BodyRuntimeCoordinator.BaseSimulationStep && duration<=3600 && start+duration>start))
             { r.Error="Burn must last 0.02 to 3600 s"; return false; }
-            if (r.Count+r.Waiting+(r.Node==null ? 1 : 2)>ManeuverNodeManager.MaxManualNodes)
+            if (r.Count+r.Waiting+(r.Node==null ? 1 : 2)>SpacecraftPlan.Capacity)
             { r.Error="Transfer needs two free burn slots"; return false; }
             var burn=new ManeuverNode { targetBody=b,burnTime=start,duration=duration,burnType=direction,
                 usesVectorDirection=vector!=default,vectorDirectionWorld=vector,
@@ -237,7 +261,7 @@ internal sealed class FleetCommand
         double mu=PhysicsConstants.GDouble*central.TotalMassKilograms;
         if (Timing==FleetTiming.Formation)
         {
-            if (!FormationTransfer.Shared(ctx,Reference,b,out var group))
+            if (!FormationTransfer.Shared(ctx.ConstellationRegistry,Reference,b,out var group))
             { r.Error="Choose a reference in this constellation or change the match mode."; return; }
             if (Reference.isThrusting || ctx.ManeuverNodeManager.PlanUses(Reference) || ctx.Uplinks.WaitingBurns(Reference).Any())
             { r.Error="Wait for the reference to finish its orders."; return; }
@@ -257,7 +281,7 @@ internal sealed class FleetCommand
                 }
                 if (MeetsSlot(p,v,time,out _,out _))
                 { r.InSlot=true; r.Error="Already in slot   /   No maneuver"; return; }
-                if (r.Count+r.Waiting+2>ManeuverNodeManager.MaxManualNodes)
+                if (r.Count+r.Waiting+2>SpacecraftPlan.Capacity)
                 { r.Error="Transfer needs two free burn slots"; return; }
                 var initial=(time,mass,fuel,previous);
                 bool VectorBurn(double center,double3 impulse)
@@ -352,7 +376,7 @@ internal sealed class FleetCommand
         {
             // Use the mass and fuel left after earlier orders for the editor limits.
             double DeltaV(double seconds) => inputs.Unlimited ? seconds*inputs.Thrust/mass :
-                inputs.Isp*NBody.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-seconds*inputs.Flow));
+                inputs.Isp*PhysicsConstants.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-seconds*inputs.Flow));
             r.MaxDuration=inputs.Unlimited ? 3600 : Math.Min(3600,fuel/inputs.Flow);
             r.MinDeltaV=DeltaV(.02);
             r.MaxDeltaV=DeltaV(r.MaxDuration);
@@ -486,9 +510,51 @@ internal sealed class FleetCommand
         if (review.PreviewOnly || review.Error!=null || ctx.BodyRuntimeCoordinator.SimulationTimeSeconds!=Epoch ||
             Blocked(ctx,b)!=null || !System.Linq.Enumerable.Contains(ctx.BodyService.Bodies,b)) return false;
         var manager=ctx.ManeuverNodeManager;
-        if (manager.NextFor(b)!=review.Head || manager.CountFor(b)!=review.Count) return false;
+        if (b.NextCommand!=review.Head || b.Onboard.Count!=review.Count) return false;
         if (IsTransfer && (!Reference || Reference.isThrusting || manager.PlanUses(Reference))) return false;
         return !ctx.GroundControl || ctx.Uplinks.WaitingBurns(b).Count()==review.Waiting;
+    }
+
+    internal int Submit(SimContext ctx, IEnumerable<Review> reviews,
+        IReadOnlyDictionary<NBody, FleetCommand> assignments = null)
+    {
+        Batch = Guid.NewGuid().ToString("N");
+        var op = FleetOperation.Create(this, ctx.GroundControl);
+        var rows=new List<FleetOperation.Result>();
+        var recipients = new HashSet<NBody>();
+        int sent=0;
+        foreach(var review in reviews)
+        {
+            var b=review.Body;
+            if (!b || review.IsLeader || review.InSlot || !recipients.Add(b)) continue;
+            var order = assignments == null ? this : assignments[b];
+            order.Batch=op.id;
+            var member=b.GetComponent<ConstellationMember>();
+            var row=new FleetOperation.Result {
+                body=b.ScenarioId, name=b.name, group=member ? member.constellationName : null,
+                reference=order.MaintainSpacing ? order.Reference.ScenarioId : null,
+                plane=member ? member.planeIndex : -1, slot=member ? member.slotIndex : -1
+            };
+            rows.Add(row);
+            if (!order.Apply(ctx,review))
+            {
+                row.state=FleetState.Blocked;
+                row.reason=review.Error ?? "The plan changed before confirmation. Review a new command.";
+                row.ended=Epoch;
+                continue;
+            }
+            sent++;
+            row.Plan(review);
+            if (!op.ground) row.Accept(Action, 0, Epoch);
+        }
+        if (rows.Count>0)
+        {
+            if (op.maintainSpacing && rows.Any(r=>r.reference!=op.reference)) op.reference=null;
+            op.results=rows.ToArray();
+            ctx.Journal.Record(op, sent);
+            ctx.Changes.Modified();
+        }
+        return sent;
     }
 
     internal bool Apply(SimContext ctx,Review review)
@@ -519,11 +585,11 @@ internal sealed class FleetCommand
                 break;
             case Kind.Engine:
                 if (!b.TryConfigurePropulsion((float)Amount,(float)Isp,(float)Scale)) return false;
-                b.LogCommand($"Engine {Amount:G5} N / {Isp:G5} s / {Scale:G4}x");
+                b.Onboard.Log($"Engine {Amount:G5} N / {Isp:G5} s / {Scale:G4}x");
                 break;
             case Kind.Point:
                 b.GetComponent<AttitudeController>().SetMode(Pointing);
-                b.LogCommand("Attitude "+Pointing.ToDisplayName());
+                b.Onboard.Log("Attitude "+Pointing.ToDisplayName());
                 break;
             case Kind.Cancel:
                 manager.CancelFor(b);

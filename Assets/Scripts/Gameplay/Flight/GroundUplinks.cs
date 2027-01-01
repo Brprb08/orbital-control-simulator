@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Unity.Mathematics;
 using UnityEngine;
-using Upload=ScenarioData.Upload;
-using GroundReport=ScenarioData.GroundReport;
 using Command=ScenarioPlan.Command;
 using Kind=FleetCommand.Kind;
 
@@ -17,40 +16,13 @@ internal sealed class GroundUplinks
     private static readonly Unity.Profiling.ProfilerMarker DeliveryMarker = new("Orbit.Radio.Deliver");
     internal const double Seconds=6; // Five seconds of data plus a one-second acknowledgement.
     internal const double Never=1e15; // finite for JSON and legacy deadline comparisons
-    internal readonly FleetJournal Journal=new();
-    internal string LastBatch;
-    internal int BatchSize, Delivered, Completed;
-    internal void StartBatch(string id,int count)
-    {
-        LastBatch=id;
-        BatchSize=count;
-        Delivered=Completed=0;
-    }
-    internal void Complete(string id)
-    {
-        if (id!=null && id==LastBatch && Completed<Delivered) Completed++;
-    }
-    internal string Progress()
-    {
-        if (BatchSize==0) return null;
-        int waiting=0,sending=0;
-        foreach(var t in pending)
-            if (t.Data.batch==LastBatch)
-            {
-                if (ctx.GroundControl && t.Data.station!=0) sending++;
-                else waiting++;
-            }
-        int missed=BatchSize-waiting-sending-Delivered;
-        return $"Latest batch   /   {BatchSize} spacecraft     {waiting} waiting     {sending} uploading     {Delivered} acknowledged     {Completed} finished     {Math.Max(0,missed)} undelivered";
-    }
-
     internal const int MaxPending=4;
     internal GroundStations Stations { get; }
 
     internal sealed class Ticket
     {
         internal NBody Body;
-        internal Upload Data;
+        internal UplinkPacket Data;
         internal string Failure;
         internal GroundReport Result;
         internal Kind Action => (Kind)Data.kind;
@@ -79,7 +51,7 @@ internal sealed class GroundUplinks
     private void Report(Ticket t,FleetState state,string reason=null)
     {
         var p=t.Data;
-        Journal.Transfer(t,state,Now,reason);
+        ctx.Journal.Transfer(t.Data,state,Now,reason);
         if (!t.Body) return;
         reports[p.body]=t.Result=new GroundReport {
             body=p.body, command=t.Name, ended=Now, state=state, reason=reason,
@@ -91,8 +63,12 @@ internal sealed class GroundUplinks
     private readonly HashSet<NBody> seen=new();
     private GroundStations.ChannelPool pool;
     internal StationRule Rule(int index) => Stations.Rule(index,Now);
+    internal CoverageMask FootprintMask(int focus) =>
+        Stations.Count == 0 ? Stations.Mask : Rule(Math.Max(0, focus)).Mask;
+
     internal int Channels => Enumerable.Range(0,Stations.Count).Sum(i=>Rule(i).Online() ? Rule(i).Capacity : 0);
-    private double Now => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
+    internal NBody Earth => ctx.BodyService.CentralBody;
+    internal double Now => ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
     internal GroundUplinks(SimContext context)
     {
         ctx = context;
@@ -100,10 +76,22 @@ internal sealed class GroundUplinks
         context.Mission?.InitializeNetwork(Stations);
         Stations.Changed += () => { pool = null; StationRevision++; };
     }
-    internal bool Active => ctx.GroundControl && pending.Count>0;
+    internal bool Required => ctx.GroundControl;
+    internal bool AllowsManualControl(NBody body) => !Required || Contact(body).Site != 0;
+    internal bool Active => Required && pending.Count > 0;
+
+    // Optimistic bound, even if every channel is free and in contact. An
+    // acknowledgement at the instant of ignition is already too late.
+    internal double MaximumUploadsBefore(double seconds)
+    {
+        int capacity = 0;
+        for (int i = 0; i < Stations.Count; i++) capacity += Rule(i).Capacity;
+        return Math.Max(0, Math.Ceiling(seconds / Seconds) - 1) * capacity;
+    }
+
     internal int StationRevision { get; private set; }
-    internal bool AwaitingGuidance(NBody body) =>
-        ctx.GroundControl && body && First(body)?.Action == Kind.Guidance;
+    // Switching modes suspends delivery. The packet still needs its selected craft on resumption.
+    internal bool AwaitingGuidance(NBody body) => body && First(body)?.Action == Kind.Guidance;
 
     internal IReadOnlyList<Ticket> Pending => pending;
     internal Ticket First(NBody b)
@@ -149,7 +137,7 @@ internal sealed class GroundUplinks
 
     internal StationContact Contact(NBody b,int required=0)
     {
-        var earth=ctx.BodyService.CentralBody;
+        var earth=Earth;
         if (!b || !earth || Stations.Count==0) return default;
         var p=EarthFixedPosition(b,earth);
         StationContact best=default;
@@ -170,49 +158,9 @@ internal sealed class GroundUplinks
         return best;
     }
 
-    internal static bool Valid(Upload p,HashSet<string> ids,double now)
-    {
-        if (p==null || !Guid.TryParseExact(p.id,"N",out _) || !ids.Contains(p.body) ||
-            !Enum.IsDefined(typeof(Kind),p.kind) || !(p.created>=0 && p.created<=now &&
-            p.deadline>p.created && double.IsFinite(p.deadline) && p.progress>=0 && p.progress<Seconds)) return false;
-        if (!(p.deferUntil >= 0 && p.deferUntil <= p.deadline) ||
-            p.deferUntil > 0 && (p.progress != 0 || p.station != 0 || (Kind)p.kind != Kind.Burn)) return false;
-        bool Plan(ScenarioPlan.Command[] burns) =>
-            new ScenarioPlan {body=p.body,burns=burns}.Valid(ids,p.created);
-        if (p.prior!=null && !Plan(p.prior)) return false;
-        if (!Enum.IsDefined(typeof(FleetTiming),p.timing) || p.timing!=0 && (Kind)p.kind!=Kind.Burn) return false;
-        if (p.wholePlane && !p.maintainSpacing || p.maintainSpacing &&
-            (p.timing!=(int)FleetTiming.Formation || p.burns?.Length!=2 || p.prior!=null ||
-             !Guid.TryParseExact(p.batch,"N",out _))) return false;
-        if (p.Flexible)
-        {
-            bool match=(FleetTiming)p.timing is FleetTiming.Reference or FleetTiming.ReferenceAltitude or FleetTiming.Formation;
-            if (!(p.delay>=0 && p.delay<=172800 && Math.Abs(p.angle)<=360) ||
-                (match ? !ids.Contains(p.partner) || p.partner==p.body : !(p.amount>0 && double.IsFinite(p.amount)))) return false;
-        }
-        if (p.cancelMaintenance!=null) return (Kind)p.kind==Kind.Cancel && p.prior==null &&
-            p.batch==null && Guid.TryParseExact(p.cancelMaintenance,"N",out _);
-        if ((Kind)p.kind==Kind.Cancel) return p.prior!=null && p.deadline==p.prior[0].start;
-        if (p.maintainSpacing && !(p.fuelLimit>=0 && double.IsFinite(p.fuelLimit))) return false;
-        if ((Kind)p.kind is Kind.Guidance or Kind.AbortGuidance)
-        {
-            if (!ids.Contains(p.partner) || p.body==p.partner || !(p.replacesArrival>=0 && double.IsFinite(p.replacesArrival))) return false;
-            if ((Kind)p.kind==Kind.AbortGuidance) return p.replacesArrival>0 && p.deadline<=p.replacesArrival;
-            if (p.guided==null || p.guided.body!=p.body || p.guided.target!=p.partner ||
-                !p.guided.Valid(ids,p.created) || p.guided.burns.Length==0 || p.guided.burns[0].start-5!=p.deadline ||
-                p.departure?.Length!=12 || !p.departure.All(double.IsFinite)) return false;
-        }
-        if ((Kind)p.kind==Kind.Point) return Enum.IsDefined(typeof(AttitudeController.PointingMode),p.pointing);
-        if (!(p.thrust>=0 && p.thrust<=NBody.MaxThrustNewtons && p.isp>=SimulationLimits.MinIspSeconds &&
-            p.isp<=SimulationLimits.MaxIspSeconds && p.scale>=0 && p.scale<=SimulationLimits.MaxThrustScale &&
-            p.thrust*p.scale<=NBody.MaxThrustNewtons)) return false;
-        return (Kind)p.kind is Kind.Engine or Kind.Guidance || (p.burns?.Length is 1 or 2 && Plan(p.burns) &&
-            (p.Flexible || p.deadline==p.burns[0].start) && (p.prior?.Length ?? 0)+p.burns.Length<=4);
-    }
+    internal UplinkPacket[] Capture() => pending.Where(t=>t.Body).Select(t=>t.Data.Snapshot()).ToArray();
 
-    internal Upload[] Capture() => pending.Where(t=>t.Body).Select(t=>t.Data.Snapshot()).ToArray();
-
-    internal void Restore(Upload[] data,Dictionary<string,NBody> bodies,GroundReport[] saved=null)
+    internal void Restore(UplinkPacket[] data,Dictionary<string,NBody> bodies,GroundReport[] saved=null)
     {
         pending.Clear();
         reports.Clear();
@@ -229,7 +177,7 @@ internal sealed class GroundUplinks
     // outcomes in the fleet journal, never infer delivery from a current orbit or plan.
     internal void RecoverReports(Dictionary<string,NBody> bodies)
     {
-        foreach (var op in Journal.Records)
+        foreach (var op in ctx.Journal.Records)
         {
             if (!op.ground) continue;
             foreach (var row in op.results)
@@ -265,10 +213,10 @@ internal sealed class GroundUplinks
     internal bool QueueGuidance(NBody body,NBody target,RendezvousPlanner.Result plan,double epoch,
         double replaces,double deadline=0)
     {
-        if (!ctx.GroundControl || !body || !target || First(body)!=null || First(target)!=null ||
+        if (!Required || !body || !target || First(body)!=null || First(target)!=null ||
             ctx.Maintenance.Busy(body) || ctx.Maintenance.Busy(target)) return false;
         bool cancel=plan==null;
-        var data=new Upload {id=Guid.NewGuid().ToString("N"),body=body.ScenarioId,partner=target.ScenarioId,
+        var data=new UplinkPacket {id=Guid.NewGuid().ToString("N"),body=body.ScenarioId,partner=target.ScenarioId,
             kind=(int)(cancel ? Kind.AbortGuidance : Kind.Guidance),created=Now,replacesArrival=replaces,
             deadline=cancel ? deadline : epoch+plan.Burns[0].Start-5,
             thrust=body.EngineThrustNewtons,isp=body.SpecificImpulseSeconds,scale=body.ThrustScale,
@@ -278,14 +226,7 @@ internal sealed class GroundUplinks
         {
             if (!plan.CoastReference.TrySample(plan.Burns[0].Start,out var s)) return false;
             data.departure=new[]{s.A.x,s.A.y,s.A.z,s.B.x,s.B.y,s.B.z,s.VA.x,s.VA.y,s.VA.z,s.VB.x,s.VB.y,s.VB.z};
-            data.guided=new ScenarioPlan {body=data.body,target=data.partner,arrival=epoch+plan.ArrivalSeconds,
-                contactM=plan.Goal.ContactDistanceMeters,distanceM=plan.Goal.DistanceMeters,
-                mode=(int)plan.Goal.Mode,direction=(int)plan.Goal.Direction,
-                flightM=plan.FlightPositionTolerance,flightMps=plan.FlightSpeedTolerance,
-                arrivalM=plan.ArrivalDistanceTolerance,arrivalMps=plan.ArrivalSpeedTolerance,
-                burns=plan.Burns.Select((b,i)=>new ScenarioPlan.Command {start=epoch+b.Start,duration=b.Duration,
-                    type=(int)b.Type,deltaVMps=plan.BurnDeltaVs[i],marker=new float[3],
-                    vector=b.UsesVectorDirection ? ScenarioSnapshot.Vec(b.VectorDirectionWorld.ToVector3()) : null}).ToArray()};
+            data.guided = ScenarioPlan.ForUpload(data.body, data.partner, plan, epoch);
         }
         var ticket=new Ticket {Body=body,Data=data};
         pending.Add(ticket);
@@ -296,12 +237,12 @@ internal sealed class GroundUplinks
     internal bool Queue(FleetCommand command,FleetCommand.Review review)
     {
         var b=review.Body;
-        if (!ctx.GroundControl || ctx.IsMissionReview || Conflict(b,command.Action)!=null) return false;
+        if (!Required || ctx.IsMissionReview || Conflict(b,command.Action)!=null) return false;
         if (command.Action==Kind.Burn && !command.Flexible && pending.Any(t=>t.Body==b && t.Data.Flexible)) return false;
-        var prior=ctx.ManeuverNodeManager.OrdersFor(b).Concat(WaitingBurns(b)).ToArray();
-        var packet=new Upload {
+        var prior=b.Onboard.Concat(WaitingBurns(b)).ToArray();
+        var packet=new UplinkPacket {
             id=Guid.NewGuid().ToString("N"),body=b.ScenarioId,kind=(int)command.Action,batch=command.Batch,
-            created=Now,deadline=Now+86400,pointing=(int)command.Pointing,
+            created=Now,pointing=(int)command.Pointing,
             thrust=b.EngineThrustNewtons,isp=b.SpecificImpulseSeconds,scale=b.ThrustScale,unlimited=b.UnlimitedPropellant
         };
         if (command.Action==Kind.Burn || command.Action==Kind.Cancel)
@@ -310,11 +251,10 @@ internal sealed class GroundUplinks
             if (command.Action==Kind.Burn)
             {
                 var node=review.Node;
-                if (node==null || node.usesVectorDirection && !command.IsTransfer || prior.Length+(review.Second==null ? 1 : 2)>4 ||
+                if (node==null || node.usesVectorDirection && !command.IsTransfer || prior.Length+(review.Second==null ? 1 : 2)>SpacecraftPlan.Capacity ||
                     prior.Length>0 && ManeuverBurnMath.GetBurnEndTime(prior.Last())>node.burnTime) return false;
                 packet.burns=review.Second==null ? new[]{Command.FromManeuver(node)} : new[]{Command.FromManeuver(node),Command.FromManeuver(review.Second)};
                 packet.timing=(int)command.Timing;
-                packet.deadline=node.burnTime;
                 if (command.Flexible)
                 {
                     packet.amount=command.Amount;
@@ -327,14 +267,9 @@ internal sealed class GroundUplinks
                     if (command.MaintainSpacing && !b.UnlimitedPropellant)
                         packet.fuelLimit=review.Fuel*OnboardMaintenance.FuelMargin;
                     packet.partner=command.IsTransfer ? command.Reference.ScenarioId : null;
-                    packet.deadline=command.Lifetime>0 ? Now+command.Lifetime : Never;
                 }
             }
-            else
-            {
-                if (prior.Length==0) return false;
-                packet.deadline=prior[0].burnTime;
-            }
+            else if (prior.Length == 0) return false;
         }
         if (command.Action==Kind.Engine)
         {
@@ -342,7 +277,8 @@ internal sealed class GroundUplinks
             packet.isp=(float)command.Isp;
             packet.scale=(float)command.Scale;
         }
-        if (!(packet.deadline>Now+Seconds)) return false;
+        packet.deadline = command.UploadDeadline(packet.created, review.Node, prior.FirstOrDefault());
+        if (!(packet.deadline > packet.created + Seconds)) return false;
         var ticket=new Ticket {Body=b,Data=packet};
         pending.Add(ticket);
         Log(ticket,"queued");
@@ -352,9 +288,9 @@ internal sealed class GroundUplinks
     internal bool CancelMaintenance(NBody body,string batch)
     {
         if (!body || !ctx.Maintenance.Has(body,batch)) return false;
-        if (!ctx.GroundControl) return ctx.Maintenance.Cancel(body,batch);
+        if (!Required) return ctx.Maintenance.Cancel(body,batch);
         if (First(body)!=null) return false;
-        var ticket=new Ticket {Body=body,Data=new Upload {
+        var ticket=new Ticket {Body=body,Data=new UplinkPacket {
             id=Guid.NewGuid().ToString("N"),body=body.ScenarioId,kind=(int)Kind.Cancel,
             cancelMaintenance=batch,created=Now,deadline=Never
         }};
@@ -365,8 +301,8 @@ internal sealed class GroundUplinks
 
     private void Log(Ticket ticket,string message)
     {
-        if (ticket.Body) ticket.Body.LogCommand($"Uplink {ticket.Data.id.Substring(0,6)} {ticket.Name} / {message}",Now);
-        ctx.Scenarios?.Modified();
+        if (ticket.Body) ticket.Body.Onboard.Log($"Uplink {ticket.Data.id.Substring(0,6)} {ticket.Name} / {message}",Now);
+        ctx.Changes.Modified();
     }
 
     internal void Withdraw(Ticket t)
@@ -394,7 +330,7 @@ internal sealed class GroundUplinks
     {
         if (!b) return;
         reports.Remove(b.ScenarioId);
-        if (Journal.Records.Count>0) Journal.Lost(b.ScenarioId,Now);
+        if (ctx.Journal.Records.Count>0) ctx.Journal.Lost(b.ScenarioId,Now);
         ctx.Maintenance.RemoveBody(b);
         pending.RemoveAll(t=>t.Body==b);
         for(int i=pending.Count-1;i>=0;i--)
@@ -432,10 +368,30 @@ internal sealed class GroundUplinks
         foreach(var t in pending)
             if (t.Data.station!=0 && (id==0 || id==t.Data.station))
             {
-                Journal.Transfer(t,FleetState.Interrupted,Now,"station changed");
+                ctx.Journal.Transfer(t.Data,FleetState.Interrupted,Now,"station changed");
                 Log(t,"interrupted / station changed");
                 t.Data.station=0;
             }
+    }
+
+    private bool ReceiveGuidance(UplinkPacket packet, NBody body, NBody target, out string failure)
+    {
+        double now = Now;
+        RendezvousPlanner.Result result;
+        try { result = packet.guided.RebuildEncounter(body, target, ctx.BodyService, now); }
+        catch (InvalidDataException error) { failure = error.Message; return false; }
+
+        failure = "Not enough time to point for the departure burn. Plan a later transfer.";
+        if (!ManeuverNodeManager.DepartureOpen(body, result, 0)) return false;
+
+        var d = packet.departure;
+        double3 At(int i) => new(d[i], d[i + 1], d[i + 2]);
+        failure = "Departure state changed during upload.";
+        if (!result.Prediction.TrySample(result.Burns[0].Start, out var actual) ||
+            !result.MatchesFlight(actual, At(0), At(6), At(3), At(9))) return false;
+
+        failure = "Could not restore the scheduled rendezvous burns.";
+        return ctx.ManeuverNodeManager.InstallSchedule(body, target, result, now, ManeuverNodeManager.ScheduleSource.Upload);
     }
 
     private bool Deliver(Ticket t)
@@ -444,7 +400,7 @@ internal sealed class GroundUplinks
         var p=t.Data;
         var manager=ctx.ManeuverNodeManager;
         // A restored or retransmitted packet must not repeat a completed delivery.
-        if (Journal.Find(p.batch, p.body) is { Pending: false })
+        if (ctx.Journal.Find(p.batch, p.body) is { Pending: false })
         {
             t.Failure = "Order already processed.";
             return false;
@@ -463,11 +419,11 @@ internal sealed class GroundUplinks
                 manager.ClearNode();
                 return true;
             }
-            if (ctx.CameraTracker.CurrentBody!=b || target.isThrusting || target.Onboard.Count>0 ||
+            if (ctx.CameraController.CurrentBody!=b || target.isThrusting || target.Onboard.Count>0 ||
                 (p.replacesArrival==0 && (manager.HasNode || manager.HasRendezvousPlan)) ||
                 b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
                 b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return false;
-            return manager.ReceiveGuidance(p, b, target, out var reason) || Reject(reason);
+            return ReceiveGuidance(p, b, target, out var reason) || Reject(reason);
         }
         var cmd=new FleetCommand {Action=t.Action,Epoch=Now,Timing=(FleetTiming)p.timing,Pointing=(AttitudeController.PointingMode)p.pointing,
             Amount=p.thrust,Isp=p.isp,Scale=p.scale};
@@ -479,14 +435,14 @@ internal sealed class GroundUplinks
             var check=cmd.Preview(ctx,b,receiving:true);
             return check.Error==null && cmd.Execute(ctx,check);
         }
-        var live=manager.OrdersFor(b).ToArray();
+        var live=b.Onboard.ToArray();
         var expected=(p.prior ?? Array.Empty<ScenarioPlan.Command>()).Where(c=>c.start+c.duration>Now).ToArray();
         if (live.Length!=expected.Length) return Reject("The onboard burn queue changed before delivery.");
         for(int i=0;i<live.Length;i++)
             if (live[i].burnTime!=expected[i].start || live[i].duration!=expected[i].duration ||
                 (int)live[i].burnType!=expected[i].type) return Reject("The scheduled burn changed before delivery.");
         if (t.Action==Kind.Cancel) { manager.CancelFor(b); return true; }
-        if ((!p.Flexible && live.Length+p.burns.Length>ManeuverNodeManager.MaxManualNodes) ||
+        if ((!p.Flexible && live.Length+p.burns.Length>SpacecraftPlan.Capacity) ||
             b.EngineThrustNewtons!=p.thrust || b.SpecificImpulseSeconds!=p.isp ||
             b.ThrustScale!=p.scale || b.UnlimitedPropellant!=p.unlimited) return Reject("Propulsion settings or available burn slots changed.");
         if (p.maintainSpacing)
@@ -534,178 +490,11 @@ internal sealed class GroundUplinks
 
     private void StoreFlexible(Ticket t,FleetCommand cmd,FleetCommand.Review review)
     {
-        Journal.Find(t.Data.batch,t.Data.body)?.Plan(review);
+        ctx.Journal.Find(t.Data.batch,t.Data.body)?.Plan(review);
         cmd.Execute(ctx,review);
         // Only the immediate successor depends directly on this new schedule.
         var later=pending.FirstOrDefault(x=>x!=t && x.Body==t.Body && x.Action==Kind.Burn);
-        if (later!=null) later.Data.prior=ctx.ManeuverNodeManager.OrdersFor(t.Body).Select(Command.FromManeuver).ToArray();
-    }
-
-    // A read-only replay of the radio queue. Coast ephemerides remain estimates.
-    internal sealed class Coordination
-    {
-        private sealed class Radio
-        {
-            internal readonly NBody Body;
-            internal CoastPath Path;
-            internal Packet Head, Tail;
-            private double epoch = -1;
-            private double3 position;
-            private bool valid;
-
-            internal Radio(NBody body, CoastPath path) { Body = body; Path = path; }
-
-            internal bool At(double mu, double time, out double3 p)
-            {
-                if (epoch != time)
-                {
-                    epoch = time;
-                    valid = Path.At(mu, time, out var point);
-                    if (valid)
-                    {
-                        double a = math.radians(BodyPhysicsStepper.EarthRotationRate * time);
-                        double c = Math.Cos(a), s = Math.Sin(a);
-                        position = new double3(c * point.x + s * point.z, point.y, -s * point.x + c * point.z);
-                    }
-                }
-                p = position;
-                return valid;
-            }
-        }
-
-        private sealed class Packet
-        {
-            internal Radio Radio;
-            internal Packet Next;
-            internal int Station;
-            internal double Left, Deadline, Wait;
-            internal Ticket Order;
-            internal bool Target, Burn, Expired;
-        }
-
-        internal readonly Dictionary<NBody,double> Receipts = new();
-        private readonly List<Packet> packets = new();
-        private readonly List<Packet> transmitting = new();
-        private readonly GroundStations.ChannelPool pool;
-        private readonly double mu;
-        private double elapsed;
-        internal int Missing { get; private set; }
-        internal double Completion => elapsed;
-
-        private Radio watch;
-        internal Ticket Competing { get; private set; }
-        internal double ContactStart { get; private set; } = -1;
-        internal double ContactEnd { get; private set; } = -1;
-        private double lastLinked;
-
-        internal Coordination(GroundUplinks network, NBody[] members, double lifetime = 0,
-            NBody inspect = null, Ticket defer = null, double deferSeconds = 0)
-        {
-            var earth = network.ctx.BodyService.CentralBody;
-            var local = Quaternion.Inverse(earth.transform.rotation);
-            mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
-            double epoch = network.Now;
-            pool = new GroundStations.ChannelPool(network.Stations, epoch, earth.radius);
-            var radios = new Dictionary<NBody,Radio>();
-            void Add(NBody body, double deadline, Ticket ticket = null)
-            {
-                if (!radios.TryGetValue(body, out var radio))
-                {
-                    var path = CoastPath.ForGroundForecast(body, earth, local);
-                    radios.Add(body, radio = new Radio(body, path));
-                }
-                var packet = new Packet {
-                    Radio = radio, Deadline = deadline, Station = ticket?.Data.station ?? 0, Order = ticket,
-                    Wait = ticket == null ? 0 : ticket == defer ? deferSeconds : ticket.Data.deferUntil - epoch,
-                    Left = Seconds - (ticket?.Data.progress ?? 0), Target = ticket == null,
-                    Burn = ticket == null || ticket.Action == Kind.Burn
-                };
-                if (radio.Tail == null) radio.Head = packet;
-                else radio.Tail.Next = packet;
-                radio.Tail = packet;
-                packets.Add(packet);
-            }
-            foreach (var ticket in network.pending) Add(ticket.Body, ticket.Data.deadline - epoch, ticket);
-            foreach (var body in members.Distinct())
-            {
-                Add(body, lifetime > 0 ? lifetime : Never - epoch);
-                Missing++;
-            }
-            if (inspect) radios.TryGetValue(inspect, out watch);
-            // Stable ties match submission order. Only each radio's head is eligible.
-            packets = packets.OrderBy(p => p.Deadline).ToList();
-        }
-
-        private void Allocate(Packet p, bool retain)
-        {
-            var radio = p.Radio;
-            if (!radio.At(mu, elapsed, out var point)) { p.Station = 0; return; }
-            p.Station = pool.Claim(point, retain ? p.Station : 0);
-            if (p.Station != 0) transmitting.Add(p);
-        }
-
-        internal bool Step()
-        {
-            if (pool.Count == 0 || Missing == 0 || elapsed >= 86400) return false;
-            double dt = pool.Begin(elapsed, Math.Min(1, 86400 - elapsed));
-            transmitting.Clear();
-            foreach (var p in packets)
-            {
-                if (p.Deadline <= elapsed + 1e-7 && !p.Expired)
-                {
-                    p.Expired = true;
-                    if (p.Burn)
-                        for (var later = p.Next; later != null; later = later.Next)
-                            if (later.Burn) later.Expired = true;
-                }
-                if (!p.Expired) dt = Math.Min(dt, p.Deadline - elapsed);
-            }
-            foreach (var p in packets)
-            {
-                var radio = p.Radio;
-                while (radio.Head?.Expired == true) radio.Head = radio.Head.Next;
-                if (radio.Head == p && p.Station != 0) Allocate(p, true);
-            }
-            bool targetsLeft = false;
-            foreach (var p in packets)
-            {
-                if (p.Expired) continue;
-                targetsLeft |= p.Target;
-                if (p.Wait > elapsed) { dt = Math.Min(dt, p.Wait - elapsed); continue; }
-                if (pool.Available > 0 && p.Radio.Head == p && p.Station == 0) Allocate(p, false);
-            }
-            if (!targetsLeft) return false;
-            if (watch != null && watch.At(mu, elapsed, out var current))
-            {
-                if (pool.Linked(current, elapsed))
-                {
-                    if (ContactStart < 0) ContactStart = elapsed;
-                    lastLinked = elapsed;
-                    if (watch.Head?.Station == 0 && Competing == null)
-                        foreach (var busy in transmitting)
-                            if (busy.Order != null && busy.Radio != watch && busy.Order.Data.progress == 0 &&
-                                busy.Order.Data.station == 0 && busy.Order.Action == Kind.Burn &&
-                                pool.Visible(current, busy.Station)) { Competing = busy.Order; break; }
-                }
-                else if (ContactStart >= 0 && ContactEnd < 0) ContactEnd = lastLinked;
-            }
-            foreach (var p in transmitting) dt = Math.Min(dt, p.Left);
-            elapsed += dt;
-            foreach (var p in transmitting)
-            {
-                if (!p.Radio.At(mu, elapsed, out var end) || !pool.Visible(end, p.Station))
-                {
-                    p.Station = 0;
-                    continue;
-                }
-                p.Left -= dt;
-                if (p.Left > 1e-7 || p.Deadline <= elapsed + 1e-7) continue;
-                p.Radio.Head = p.Next;
-                if (p.Target) { Receipts[p.Radio.Body] = elapsed; Missing--; }
-            }
-            packets.RemoveAll(p => p.Expired || (p.Left <= 1e-7 && p.Radio.Head != p));
-            return Missing > 0 && elapsed < 86400;
-        }
+        if (later!=null) later.Data.prior=t.Body.Onboard.Select(Command.FromManeuver).ToArray();
     }
 
     internal float Begin(float limit)
@@ -713,7 +502,7 @@ internal sealed class GroundUplinks
         using var sample = ChannelsMarker.Auto();
         Expire();
         if (pending.Count==0) return limit;
-        var earth=ctx.BodyService.CentralBody;
+        var earth=Earth;
         pool ??= new GroundStations.ChannelPool(Stations,0,earth.radius);
         var local=Quaternion.Inverse(earth.transform.rotation);
         double3 Position(NBody body) => (local*(body.state.position-earth.state.position).ToVector3()).ToDouble3();
@@ -732,7 +521,7 @@ internal sealed class GroundUplinks
             if (p.station!=0 && pool.Claim(Position(t.Body),p.station)==0)
             {
                 p.station=0;
-                Journal.Transfer(t,FleetState.Interrupted,Now,"waiting for contact");
+                ctx.Journal.Transfer(t.Data,FleetState.Interrupted,Now,"waiting for contact");
                 Log(t,"interrupted / waiting for contact");
             }
             if (hasStations && p.station==0)
@@ -755,7 +544,7 @@ internal sealed class GroundUplinks
             int id=pool.Claim(Position(t.Body));
             if (id==0) continue;
             t.Data.lastStation=t.Data.station=id;
-            Journal.Transfer(t,FleetState.Uploading,Now);
+            ctx.Journal.Transfer(t.Data,FleetState.Uploading,Now);
             Log(t,$"transmitting via GS{id:00}");
         }
         candidates.Clear();
@@ -772,7 +561,7 @@ internal sealed class GroundUplinks
         if (!packet.Flexible || !ticket.Body.isThrusting) return false;
         if (packet.station!=0)
         {
-            Journal.Transfer(ticket,FleetState.Interrupted,Now,"waiting for burn cutoff");
+            ctx.Journal.Transfer(ticket.Data,FleetState.Interrupted,Now,"waiting for burn cutoff");
             Log(ticket,"interrupted / waiting for burn cutoff");
             packet.station=0;
         }
@@ -789,7 +578,7 @@ internal sealed class GroundUplinks
             string site=station>0 ? $" Last station GS{station:00}." : "";
             return $"{p.progress:F1} of {Seconds:0} s sent.{site}";
         }
-        if (!ctx.GroundControl) return "Uploads were on hold in Sandbox.";
+        if (!Required) return "Uploads were on hold in Sandbox.";
         if (First(t.Body)!=t) return "An earlier order was still queued.";
         if (p.Flexible && t.Body.isThrusting) return "Waiting for the burn to end.";
         if (Stations.Count==0) return "No ground stations were configured.";
@@ -820,7 +609,7 @@ internal sealed class GroundUplinks
     {
         online=false;
         int index=Stations.IndexOf(ticket.Data.station);
-        var earth=ctx.BodyService.CentralBody;
+        var earth=Earth;
         if (index<0 || !earth) return false;
         var rule=Rule(index);
         online=rule.Online();
@@ -852,7 +641,7 @@ internal sealed class GroundUplinks
             if (!visible || !online)
             {
                 p.station=0;
-                Journal.Transfer(t,FleetState.Interrupted,Now,"signal lost");
+                ctx.Journal.Transfer(t.Data,FleetState.Interrupted,Now,"signal lost");
                 Log(t,"interrupted / signal lost");
             }
             i++;
@@ -864,7 +653,6 @@ internal sealed class GroundUplinks
     {
         var p=t.Data;
         Report(t,FleetState.Onboard);
-        if (p.batch!=null && p.batch==LastBatch) Delivered++;
         Log(t,$"acknowledged GS{p.station:00} / "+(p.maintainSpacing ? "objective onboard" :
             t.Action is Kind.Burn or Kind.Guidance ? "stored onboard" : "completed"));
     }

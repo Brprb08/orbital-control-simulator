@@ -17,7 +17,7 @@ public partial class FlightExecution_EditModeTests
         while (target - clock.SimulationTimeSeconds > 1e-8)
         {
             double before = clock.SimulationTimeSeconds;
-            step((float)Math.Min(tick, target - before));
+            rig.BodyService.AdvancePhysics((float)Math.Min(tick, target - before));
             if (clock.SimulationTimeSeconds <= before) Assert.Fail($"Flight stopped at {before} s");
         }
         Assert.That(clock.SimulationTimeSeconds, Is.EqualTo(target).Within(1e-6));
@@ -74,9 +74,9 @@ public partial class FlightExecution_EditModeTests
         }
     }
 
-    private TrajectoryMatchedPredictionWorkItem Snapshot()
+    private TrajectoryInitialState Snapshot()
     {
-        Assert.IsTrue(TrajectoryMatchedPredictor.TryBuildWorkItem(body, rig.BodyService, default, out var start));
+        Assert.IsTrue(TrajectoryInitialState.TryCapture(body, rig.BodyService.CentralBody, out var start));
         return start;
     }
 
@@ -90,7 +90,7 @@ public partial class FlightExecution_EditModeTests
         nodes.CurrentNode.burnType = direction;
         nodes.CurrentNode.burnTime = 3.137;
         nodes.CurrentNode.duration = 6.923;
-        step(50);
+        rig.BodyService.AdvancePhysics(50);
         Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(69.23).Within(.0001));
         Assert.Less(math.distance(before, math.cross(body.state.position, body.state.velocity)), 1e-8);
     }
@@ -130,7 +130,7 @@ public partial class FlightExecution_EditModeTests
             int seconds = i * CoverageAnalysis.StationStep;
             FlyTo(seconds, 5);
             var p = body.state.position;
-            double yaw = math.radians(BodyPhysicsStepper.EarthRotationRate * (double)seconds);
+            double yaw = math.radians(SimulationSky.EarthRotationRate * (double)seconds);
             double x = p.x * Math.Cos(yaw) + p.z * Math.Sin(yaw);
             bool visible = x > mask.Limit((float)math.length(p), rig.Earth.radius);
             Assert.AreEqual(visible, report.Serving[i] == 1);
@@ -147,11 +147,11 @@ public partial class FlightExecution_EditModeTests
         double i = math.radians(inclination);
         double n = Math.Sqrt(Mu / (700 * 700 * 700));
         body.state.velocity = 700 * n * new double3(0, Math.Sin(i), Math.Cos(i));
-        Assert.IsTrue(OrbitalCalculations.TryJ2NodeRate(OrbitalCalculations.TryParams(body, rig.BodyService), out var display));
+        Assert.IsTrue(OrbitalCalculations.TryJ2NodeRate(BodyOrbit.Parameters(body, rig.BodyService), out var display));
         double duration = 15 * 2 * Math.PI / n;
         FlyTo(duration, 5);
         var h = math.cross(body.state.position, body.state.velocity);
-        var elements = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var elements = BodyOrbit.Parameters(body, rig.BodyService);
         double measured = Mathf.DeltaAngle(0, elements.RAAN) * 86400.0 / duration;
         // The reference uses mean elements. Allow short-period and higher-order terms.
         double expected = math.degrees(-1.5 * 1.08262668e-3 * n *
@@ -204,7 +204,7 @@ public partial class FlightExecution_EditModeTests
         }
     }
 
-    private void CheckMatched(TrajectoryMatchedPredictionWorkItem start, int t, Burn[] burns = null)
+    private void CheckMatched(TrajectoryInitialState start, int t, Burn[] burns = null)
     {
         Assert.IsTrue(TrajectoryMatchedPredictor.TryPropagatePairToTime(start, start, t, default, out var predicted, burns));
         CheckState($"Matched {t}s", predicted.A, predicted.VA, .1, .001);

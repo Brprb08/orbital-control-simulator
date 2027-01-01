@@ -120,15 +120,7 @@ public class CameraMovement_EditModeTests
         nb.isCentralBody = false;
         nb.radius = radius;
         nb.cameraDistanceRadius = camRadius;
-        nb.state = new NBody.OrbitalState(
-            new double3(go.transform.position.x, go.transform.position.y, go.transform.position.z),
-            double3.zero,
-            0f,
-            nb.trueMass,
-            nb.radius,
-            nb.dragCoefficient,
-            Vector3.zero
-        );
+        nb.state = new NBody.OrbitalState(go.transform.position.ToDouble3(), double3.zero);
         return nb;
     }
 
@@ -330,15 +322,7 @@ public class CameraMovement_EditModeTests
         var body = CreateBody(rig.Root.transform, "Sat", 20f, 40f);
         body.transform.position = new Vector3(11f, 22f, 33f);
         body.velocity = new Vector3(1f, 2f, 3f);
-        body.state = new NBody.OrbitalState(
-            new double3(body.transform.position.x, body.transform.position.y, body.transform.position.z),
-            new double3(1, 2, 3),
-            0f,
-            body.trueMass,
-            body.radius,
-            body.dragCoefficient,
-            Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(body.transform.position.ToDouble3(), new double3(1, 2, 3));
 
         rig.CamMove.ApplyBodyFocus(body);
         InvokeLateUpdate(rig.CamMove);
@@ -380,15 +364,7 @@ public class CameraMovement_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var body = CreateBody(rig.Root.transform, "Sat", 20f, 40f);
         body.transform.position = Vector3.zero;
-        body.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            body.trueMass,
-            body.radius,
-            body.dragCoefficient,
-            Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         rig.CamMove.distance = 50f;
         rig.CamMove.height = 10f;
@@ -425,15 +401,7 @@ public class CameraMovement_EditModeTests
         var body = CreateBody(rig.Root.transform, "SatX", 20f, 40f);
         body.transform.position = new Vector3(737.8137f, 0f, 0f);
         body.velocity = new Vector3(0f, 0f, 2f);
-        body.state = new NBody.OrbitalState(
-            new double3(737.8137, 0.0, 0.0),
-            new double3(0.0, 0.0, 2.0),
-            0f,
-            body.trueMass,
-            body.radius,
-            body.dragCoefficient,
-            Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(new double3(737.8137, 0.0, 0.0), new double3(0.0, 0.0, 2.0));
 
         rig.Controller.TrackBody(body);
         InvokeLateUpdate(rig.CameraInfoUI);
@@ -487,29 +455,44 @@ public class CameraMovement_EditModeTests
     }
 
     [Test]
-    public void IsPointerOverDropdown_returns_false_when_dropdown_missing()
+    public void Camera_input_is_clear_when_no_popup_is_present()
     {
         rig = SimTestBootstrap.CreateBasic(0);
-
-        Assert.IsFalse(rig.CamMove.IsPointerOverDropdown());
+        Assert.IsFalse(UIHelpers.PointerOverUI(Vector2.zero));
     }
 
+    // Register the same raycasters as Play Mode through their normal enable/disable callbacks.
+    [ExecuteAlways] private sealed class TestEvents : UnityEngine.EventSystems.EventSystem { }
+    [ExecuteAlways] private sealed class TestRaycaster : UnityEngine.UI.GraphicRaycaster { }
+
     [Test]
-    public void IsPointerOverDropdown_returns_false_when_cached_dropdown_is_inactive()
+    public void Only_a_visible_popup_blocks_camera_input()
     {
         rig = SimTestBootstrap.CreateBasic(0);
-
-        var dropdown = new GameObject("Dropdown List");
-        dropdown.AddComponent<RectTransform>();
-        dropdown.SetActive(false);
-
+        var camera = rig.CamMove.MainCamera;
+        var canvas = new GameObject("Overlay", typeof(Canvas)).GetComponent<Canvas>();
+        canvas.transform.SetParent(rig.Root.transform, false);
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = camera;
+        canvas.gameObject.AddComponent<TestRaycaster>();
+        var popup = new GameObject("Popup", typeof(RectTransform)).AddComponent<UnityEngine.UI.Image>();
+        popup.transform.SetParent(canvas.transform, false);
+        rig.Root.AddComponent<TestEvents>();
+        var target = new RenderTexture(320, 180, 16);
         try
         {
-            Assert.IsFalse(rig.CamMove.IsPointerOverDropdown());
+            camera.targetTexture = target;
+            Canvas.ForceUpdateCanvases();
+            camera.Render();
+            var center = RectTransformUtility.WorldToScreenPoint(camera, popup.rectTransform.position);
+            Assert.IsTrue(UIHelpers.PointerOverUI(center));
+            popup.gameObject.SetActive(false);
+            Assert.IsFalse(UIHelpers.PointerOverUI(center));
         }
         finally
         {
-            UnityEngine.Object.DestroyImmediate(dropdown);
+            camera.targetTexture = null;
+            UnityEngine.Object.DestroyImmediate(target);
         }
     }
 }

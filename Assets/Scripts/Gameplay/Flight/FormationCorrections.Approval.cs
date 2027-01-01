@@ -13,7 +13,6 @@ internal sealed partial class FormationCorrections
         var layout = group.Definition;
         var ground = ctx.GroundControl;
         var bodies = ctx.BodyService.Bodies.ToArray();
-        var manager = ctx.ManeuverNodeManager;
         var network = ctx.Uplinks;
         var clock = ctx.BodyRuntimeCoordinator;
         // Keep the query lazy so confirmation reads the same fields again.
@@ -24,12 +23,12 @@ internal sealed partial class FormationCorrections
                 b.TotalMassKilograms, b.FuelMassKilograms, b.EngineThrustNewtons,
                 b.SpecificImpulseSeconds, b.ThrustScale, b.UnlimitedPropellant, b.isThrusting,
                 member?.slotIndex, member?.planeIndex, member?.MaintenanceExcluded,
-                clock.IsPendingRemoval(b), manager.NextFor(b),
-                manager.CountFor(b), b.J2Scale, b.EffectiveDrag, b.DragAreaSquareUnits,
+                clock.IsPendingRemoval(b), b.NextCommand,
+                b.Onboard.Count, b.J2Scale, b.EffectiveDrag, b.DragAreaSquareUnits,
                 b.ScenarioId, member?.hasDepartedIdealSlot, b.state.force);
         });
         // A node or packet can change in place while the planning clock is held.
-        var orders = bodies.SelectMany(b => manager.OrdersFor(b).Select(n =>
+        var orders = bodies.SelectMany(b => b.Onboard.Select(n =>
             (b, n, n.targetBody, n.burnTime, n.duration, n.burnType, n.usesVectorDirection,
              n.vectorDirectionWorld, n.isFinalized, n.earlyCutoff, n.deliveredMps, n.batch, n.leg,
              n.moreInBatch, n.predictedBurnEndTime, n.predictedPostBurnPosition, n.predictedPostBurnVelocity,
@@ -46,7 +45,7 @@ internal sealed partial class FormationCorrections
         {
             if (network.Pending.Count == 0) return Array.Empty<byte>();
             using var stream = new MemoryStream();
-            var codec = new DataContractSerializer(typeof(ScenarioData.Upload[]));
+            var codec = new DataContractSerializer(typeof(UplinkPacket[]));
             codec.WriteObject(stream, network.Pending.Select(t => t.Data).ToArray());
             return stream.ToArray();
         }
@@ -70,11 +69,11 @@ internal sealed partial class FormationCorrections
         {
             var order = row.Command;
             if (!row.Ready || order.Batch != null || !order.CanApply(ctx, row.Review) ||
-                !FormationTransfer.Shared(ctx, order.Reference, row.Body, out var live) || live != group ||
+                !FormationTransfer.Shared(ctx.ConstellationRegistry, order.Reference, row.Body, out var live) || live != group ||
                 ctx.Uplinks.First(row.Body) != null || ctx.Uplinks.First(order.Reference) != null)
                 return 0;
         }
-        int sent = ctx.Uplinks.Journal.Submit(ctx, rows[0].Command, rows.Select(r => r.Review),
+        int sent = rows[0].Command.Submit(ctx, rows.Select(r => r.Review),
             rows.ToDictionary(r => r.Body, r => r.Command));
         if (sent > 0) ctx.ConstellationRegistry.Monitor.Sample(group);
         return sent;
@@ -88,7 +87,7 @@ internal sealed partial class FormationCorrections
         forecast = null;
         var body = review.Body;
         if (review.Second == null || review.Count != 0 ||
-            !FormationTransfer.Shared(ctx, order.Reference, body, out var group) ||
+            !FormationTransfer.Shared(ctx.ConstellationRegistry, order.Reference, body, out var group) ||
             !ctx.ConstellationRegistry.TryGetPlaneForBody(body, out _, out var record))
             return "The formation or flight plan changed.";
         var plan = new FormationCorrections(ctx, group);
@@ -115,7 +114,7 @@ internal sealed partial class FormationCorrections
     internal static IEnumerable ScreenDelivery(SimContext ctx, Result[] rows)
     {
         var command = rows[0].Command;
-        if (!FormationTransfer.Shared(ctx, command.Reference, rows[0].Body, out var group))
+        if (!FormationTransfer.Shared(ctx.ConstellationRegistry, command.Reference, rows[0].Body, out var group))
         {
             foreach (var row in rows) row.RejectPath("Constellation unavailable");
             yield break;

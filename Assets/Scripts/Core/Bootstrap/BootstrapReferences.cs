@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using System.Text;
 
 /// <summary>
 /// Inspector-assigned scene references required to compose the simulation.
@@ -47,4 +48,62 @@ public sealed class BootstrapReferences
     [Header("Other")]
     public RocketThrustAudio rocketThrustAudio;
     public TutorialController tutorialController;
+
+    internal bool TryValidate(out string error)
+    {
+        var missing = new StringBuilder();
+        void Require(UnityEngine.Object component, string name)
+        {
+            if (!component) missing.Append("- ").AppendLine(name);
+        }
+
+        Require(lineVisibilityController, nameof(lineVisibilityController));
+        Require(bodyService, nameof(bodyService));
+        Require(bodyRuntimeCoordinator, nameof(bodyRuntimeCoordinator));
+        Require(cameraMovement, nameof(cameraMovement));
+        Require(cameraButtonProxy, nameof(cameraButtonProxy));
+        Require(freeCamera, nameof(freeCamera));
+        Require(uIRoot, nameof(uIRoot));
+        Require(cameraController, nameof(cameraController));
+        Require(bodyDropdownManager, nameof(bodyDropdownManager));
+        Require(trajectoryRenderer, nameof(trajectoryRenderer));
+        Require(maneuverNodeManager, nameof(maneuverNodeManager));
+        Require(thrustController, nameof(thrustController));
+        Require(timeController, nameof(timeController));
+        Require(trajectoryComputeController, nameof(trajectoryComputeController));
+        Require(objectPlacementManager, nameof(objectPlacementManager));
+        Require(constellationRegistry, nameof(constellationRegistry));
+        Require(pendingVelocityPlacementController, nameof(pendingVelocityPlacementController));
+        Require(randomSatelliteSpawner, nameof(randomSatelliteSpawner));
+        Require(satelliteSpawner, nameof(satelliteSpawner));
+        Require(constellationTrajectoryOverlay, nameof(constellationTrajectoryOverlay));
+        Require(constellationIndicatorController, nameof(constellationIndicatorController));
+        Require(rocketThrustAudio, nameof(rocketThrustAudio));
+        Require(tutorialController, nameof(tutorialController));
+        Require(attitudeUIController, nameof(attitudeUIController));
+        Require(nBodyVectorOverlayController, nameof(nBodyVectorOverlayController));
+
+        error = missing.Length == 0 ? null : "[SimulationBootstrap] Missing required references:\n" + missing;
+        return error == null;
+    }
+
+    // Keep components that only need wiring out of the flight-wide context.
+    internal SimContext CreateContext()
+    {
+        return new SimContext
+        {
+            BodyRuntimeCoordinator = bodyRuntimeCoordinator,
+            CameraController = cameraController,
+            CameraMovement = cameraMovement,
+            ManeuverNodeManager = maneuverNodeManager,
+            ThrustController = thrustController,
+            TimeController = timeController,
+            UIRoot = uIRoot,
+            TrajectoryRenderer = trajectoryRenderer,
+            ObjectPlacementManager = objectPlacementManager,
+            ConstellationRegistry = constellationRegistry,
+            TutorialController = tutorialController,
+            BodyService = bodyService,
+        };
+    }
 }

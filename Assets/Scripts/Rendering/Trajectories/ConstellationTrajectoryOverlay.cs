@@ -24,7 +24,7 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
     private SimContext ctx;
     private Camera viewer;
 
-    public void Initialize(SimContext context)
+    internal void Initialize(SimContext context)
     {
         ctx = context;
         viewer = Camera.main;
@@ -47,14 +47,11 @@ public sealed class ConstellationTrajectoryOverlay : MonoBehaviour
     {
         if (ctx == null) return;
         if (!viewer) viewer = Camera.main;
-        var selected = CameraVisibilityPolicy.SelectedBody(ctx.CameraTracker);
         var earth = ctx.BodyService.CentralBody;
         int used = 0;
         if (earth && ctx.TrajectoryRenderer && ctx.UIRoot?.HideCurrentOrbit != true &&
-            CameraVisibilityPolicy.IsTrackedOrbitVisible(ctx.CameraTracker, viewer, selected,
-                ctx.TrajectoryRenderer.lineDisableDistance) &&
-            CameraVisibilityPolicy.TryGetSelectedConstellation(ctx.CameraTracker, ctx.ConstellationRegistry,
-                out var group, out _))
+            CameraVisibilityPolicy.VisibleConstellation(ctx.CameraController, viewer, ctx.ConstellationRegistry,
+                ctx.TrajectoryRenderer.lineDisableDistance, out var selected) is { } group)
         {
             // The selected member already has a full trajectory in TrajectoryRenderer.
             foreach (var plane in group.Planes)

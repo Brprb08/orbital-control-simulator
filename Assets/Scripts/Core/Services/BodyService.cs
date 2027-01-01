@@ -4,12 +4,13 @@ using System.Linq;
 using System;
 
 /// <summary>Discovers and registers simulation bodies and publishes membership changes.</summary>
-public class BodyService : MonoBehaviour, IBodyService
+public class BodyService : MonoBehaviour
 {
     private readonly List<NBody> _bodies = new();
     private readonly HashSet<NBody> registered = new();
+    private readonly List<NBody> satellites = new();
     private readonly List<NBody> predictionSources = new();
-    private int sourceFrame = -1;
+    internal IReadOnlyList<NBody> PredictionSources => predictionSources;
     internal int MembershipVersion { get; private set; }
     // A paused clock alone cannot identify an unpowered path. Edits,
     // propulsion and the first onboard ignition also change its validity.
@@ -24,29 +25,11 @@ public class BodyService : MonoBehaviour, IBodyService
         CoastRevision++;
     }
 
-    // Prediction and the Kepler display must agree about additional attractors.
-    internal static bool IsPredictionSource(NBody body) => body.isCentralBody || body.CompareTag("Planet");
-
-    // A bulk spawn runs Start for the entire fleet in one frame. Scan once,
-    // preserving the existing per-body snapshot and central-body ordering.
-    internal List<NBody> PredictionSourcesFor(NBody owner)
-    {
-        if (sourceFrame != Time.frameCount)
-        {
-            predictionSources.Clear();
-            foreach (var body in _bodies)
-            {
-                if (!body || !IsPredictionSource(body)) continue;
-                if (body.isCentralBody) predictionSources.Insert(0, body);
-                else predictionSources.Add(body);
-            }
-            sourceFrame = Time.frameCount;
-        }
-        var result = new List<NBody>(predictionSources);
-        result.Remove(owner);
-        return result;
-    }
     public IReadOnlyList<NBody> Bodies => _bodies;
+    // The camera and flight displays follow tagged satellites in registration order.
+    // Untagged payloads still count towards the mission limit.
+    public IReadOnlyList<NBody> Satellites => satellites;
+    internal int SatelliteIndexOf(NBody body) => satellites.IndexOf(body);
     internal bool IsRegistered(NBody body) => body && registered.Contains(body);
     public NBody CentralBody => _central;
     public int SatelliteCount { get; private set; }
@@ -68,7 +51,7 @@ public class BodyService : MonoBehaviour, IBodyService
     public event Action<NBody> BodyRemoved;
     internal event Action MembershipChanged;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         physicsStepper?.Dispose();
         this.ctx = ctx;
@@ -83,14 +66,14 @@ public class BodyService : MonoBehaviour, IBodyService
         physicsStepper = new BodyPhysicsStepper(this, ctx);
     }
 
-    private void FixedUpdate()
+    internal void FixedUpdate()
     {
         // Unity may still dispatch queued ticks when warp drops just before a pause.
         if (!DrivePhysics) return;
         var clock = ctx?.TimeController;
-        if (clock == null) physicsStepper?.Step(Time.fixedDeltaTime);
+        if (clock == null) AdvancePhysics(Time.fixedDeltaTime);
         else if (clock.Destination == null && clock.ActiveTimeScale > 0)
-            physicsStepper?.Step(clock.SimulationStepSeconds);
+            AdvancePhysics(clock.SimulationStepSeconds);
     }
 
     private void Update()
@@ -99,23 +82,9 @@ public class BodyService : MonoBehaviour, IBodyService
             AdvanceEventWarp();
     }
 
-    // Run complete ticks until the render budget expires or a forecast is pending.
-    internal void AdvanceEventWarp()
-    {
-        double frameBudgetSeconds = SatelliteCount >= 128 ? .012 : .009;
-        var clock = ctx.TimeController;
-        double until = Time.realtimeSinceStartupAsDouble + frameBudgetSeconds;
-        do
-        {
-            if (clock.Destination == null || clock.ActiveTimeScale <= 0) return;
-            if (ctx.Approaches != null && !ctx.Approaches.ReadyForWarp()) return;
-            double step = clock.NextPhysicsStep();
-            var stop = clock.Destination;
-            if (stop == null) return;
-            if (step > 0) physicsStepper.StepUntil(step, stop.StopAfterRadio);
-            clock.CheckArrival(stop);
-        } while (Time.realtimeSinceStartupAsDouble < until);
-    }
+    // Both clock paths use the same integrator and membership cache.
+    internal void AdvancePhysics(double seconds) => physicsStepper?.Step(seconds);
+    internal void AdvanceEventWarp() => physicsStepper.AdvanceEventWarp();
 
     private void OnDestroy() => physicsStepper?.Dispose();
 
@@ -134,10 +103,12 @@ public class BodyService : MonoBehaviour, IBodyService
         SatelliteSizing.ApplyVisualScale(body);
 
         _bodies.Add(body);
+        if (body.CompareTag("Satellite")) satellites.Add(body);
         registered.Add(body);
         MembershipVersion++;
         InvalidateCoasts();
-        sourceFrame = -1;
+        if (body.isCentralBody) predictionSources.Insert(0, body);
+        else if (body.CompareTag("Planet")) predictionSources.Add(body);
         if (satellite) SatelliteCount++;
         if (body.isCentralBody) { _central = body; }
 
@@ -146,7 +117,7 @@ public class BodyService : MonoBehaviour, IBodyService
 
         if (!body.isCentralBody)
         {
-            att.Initialize(ctx);
+            att.Initialize(ctx.CameraController, _central, ctx.Changes);
         }
         else
         {
@@ -154,7 +125,6 @@ public class BodyService : MonoBehaviour, IBodyService
             att.enabled = false;
         }
 
-        ctx.LineVisibilityController?.RegisterNBody(body);
         BodyAdded?.Invoke(body);
 
         NotifyMembershipChanged();
@@ -164,6 +134,7 @@ public class BodyService : MonoBehaviour, IBodyService
     {
         if (!body) return;
         if (!_bodies.Remove(body)) return;
+        satellites.Remove(body);
         if (body.isThrusting) body.StopThrust();
         // Deregistration can precede destruction or leave an object alive for reuse.
         if (body.TryGetComponent<AttitudeController>(out var attitude))
@@ -173,11 +144,11 @@ public class BodyService : MonoBehaviour, IBodyService
         }
         ctx?.Uplinks.RemoveBody(body);
         if (ctx?.ManeuverNodeManager != null) ctx.ManeuverNodeManager.CancelFor(body);
-        else body.ClearOnboard();
+        else body.Onboard.CancelAll();
         registered.Remove(body);
         MembershipVersion++;
         InvalidateCoasts();
-        sourceFrame = -1;
+        predictionSources.Remove(body);
         if (CountsTowardLimit(body)) SatelliteCount--;
 
         if (body == _central) { _central = null; }
@@ -217,11 +188,4 @@ public class BodyService : MonoBehaviour, IBodyService
 
         MembershipChanged?.Invoke();
     }
-
-    /// <summary>
-    /// Returns all registered bodies tagged as <c>Satellite</c>.
-    /// </summary>
-    public IReadOnlyList<NBody> GetSatellites()
-        => _bodies.Where(b => b.CompareTag("Satellite")).ToList();
-
 }

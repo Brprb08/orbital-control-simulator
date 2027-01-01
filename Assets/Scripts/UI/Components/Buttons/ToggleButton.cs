@@ -2,27 +2,27 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-[RequireComponent(typeof(Button))]
 /// <summary>
 /// Handles a UI button that toggles visibility for specific line types (Prediction, Origin, or Apogee/Perigee).
 /// Integrates with LineVisibilityController and updates its visual state using color changes.
 /// </summary>
+[RequireComponent(typeof(Button))]
 public class ToggleButton : MonoBehaviour
 {
-    [Header("References")]
-    [SerializeField] private LineVisibilityController controller; // Assigned in Inspector when possible
+    private LineVisibilityController controller;
     private Button button;
 
     [Header("Line Type")]
     public LineVisibilityController.LineType lineType;
 
-    private bool isOn;
-    private SimContext ctx;
+    private ScenarioChanges changes;
 
-    /// <summary>
-    /// Injects the simulation context used for resolving the line visibility controller.
-    /// </summary>
-    public void Initialize(SimContext ctx) => this.ctx = ctx;
+    internal void Initialize(LineVisibilityController lines, ScenarioChanges changes)
+    {
+        controller = lines;
+        this.changes = changes;
+        RefreshVisibility();
+    }
 
     /// <summary>
     /// Initializes button references.
@@ -33,43 +33,17 @@ public class ToggleButton : MonoBehaviour
         button.onClick.AddListener(ToggleState);
     }
 
-    /// <summary>
-    /// Resolves controller reference and sets initial button color state.
-    /// </summary>
-    void Start()
-    {
-        EnsureController();
-        RefreshVisibility();
-    }
-
-    /// <summary>
-    /// Ensures that a valid LineVisibilityController reference exists, resolving through context or fallback lookup.
-    /// </summary>
-    private void EnsureController()
-    {
-        if (controller != null) return;
-
-        if (ctx != null) controller = ctx.LineVisibilityController;
-
-#if UNITY_2023_1_OR_NEWER
-        if (controller == null) controller = FindFirstObjectByType<LineVisibilityController>();
-#else
-        if (controller == null) controller = FindObjectOfType<LineVisibilityController>();
-#endif
-
-        if (controller == null)
-            Debug.LogError($"[{nameof(ToggleButton)}] No {nameof(LineVisibilityController)} found.");
-    }
+    // A collapsed panel can run Awake after the UI has already been wired.
+    private void Start() => RefreshVisibility();
 
     /// <summary>
     /// Toggles the current visibility state for the assigned line type and updates the button color.
     /// </summary>
     public void ToggleState()
     {
-        isOn = !isOn;
-        ctx?.Scenarios?.Modified();
-        if (controller != null)
-            controller.SetLineVisibility(lineType, isOn);
+        if (!controller) return;
+        controller.SetLineVisibility(lineType, !controller.IsVisible(lineType));
+        changes?.Modified();
 
         RefreshVisibility();
 
@@ -83,7 +57,7 @@ public class ToggleButton : MonoBehaviour
     internal void RefreshVisibility()
     {
         if (!button) return;
-        if (controller) isOn = controller.GetInitialLineState(lineType);
+        bool isOn = controller && controller.IsVisible(lineType);
         if (button.GetComponentInChildren<TMPro.TMP_Text>(true) is { } label)
         {
             label.text = lineType switch
@@ -94,14 +68,6 @@ public class ToggleButton : MonoBehaviour
                 _ => label.text
             };
         }
-        ApplyOverlayTint(button, isOn);
-    }
-
-    internal void ApplyOverlayTint(Button target, bool visible)
-    {
-        if (!target) return;
-        // Vectors can initialize before the collapsed overlay buttons have run Awake.
-        if (target.image) target.image.color = visible ? FlightTheme.Active : FlightTheme.Control;
-        FlightTheme.Feedback(target);
+        FlightTheme.OverlayTint(button, isOn);
     }
 }

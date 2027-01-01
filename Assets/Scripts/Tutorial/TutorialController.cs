@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text;
 using TMPro;
 using UnityEngine;
@@ -13,16 +14,10 @@ public class TutorialController : MonoBehaviour
     [SerializeField] private Button backButton;
     [SerializeField] private Transform topicList;
 
-    // Existing flight and placement controllers report successful actions here.
-    public bool inTutorialMode = true;
-    [System.NonSerialized] public bool hasSwitchedSatellites, hasSwitchedToEarthCam;
-    [System.NonSerialized] public bool hasPositionBeenEnteredForSatellite, hasMassBeenEnteredForSatellite;
-    [System.NonSerialized] public bool hasRadiusBeenEnteredForSatellite, hasSatelliteBeenPlaced;
-    [System.NonSerialized] public bool hasAddVelocity, hasSetVelocity, hasChangedTimeScale;
-    [System.NonSerialized] public bool hasAppliedThrust, hasSetupNode, hasPlacedNode;
-
+    [SerializeField] internal bool inTutorialMode = true;
     private SimContext ctx;
-    private readonly TutorialProgress progress = new();
+    private FreeCamera freeCamera;
+    private readonly HashSet<RequirementType> completed = new();
     private readonly TutorialStep[] steps = TutorialSequence.Default();
     private TMP_Text nextLabel;
     private Button topics;
@@ -33,9 +28,10 @@ public class TutorialController : MonoBehaviour
 
     public bool IsOpen => tutorialPanel && tutorialPanel.activeInHierarchy;
 
-    public void Initialize(SimContext context)
+    internal void Initialize(SimContext context, FreeCamera freeCamera)
     {
         ctx = context;
+        this.freeCamera = freeCamera;
         if (IsOpen) OpenTutorial();
     }
 
@@ -115,11 +111,7 @@ public class TutorialController : MonoBehaviour
         page = index;
         if (!started)
         {
-            progress.Reset();
-            hasSwitchedSatellites = hasSwitchedToEarthCam = hasChangedTimeScale = false;
-            hasPositionBeenEnteredForSatellite = hasMassBeenEnteredForSatellite = false;
-            hasRadiusBeenEnteredForSatellite = hasSatelliteBeenPlaced = false;
-            hasAddVelocity = hasSetVelocity = hasAppliedThrust = hasSetupNode = hasPlacedNode = false;
+            completed.Clear();
             started = true;
         }
         browsing = false;
@@ -155,37 +147,37 @@ public class TutorialController : MonoBehaviour
         }
     }
 
+    // A flight action can be completed on an earlier page or while the guide is minimized.
+    internal void Record(RequirementType action)
+    {
+        if (!started || !inTutorialMode || !completed.Add(action)) return;
+        if (watching && IsOpen) DrawPractice();
+    }
+
     private void LateUpdate()
     {
         if (!watching || !IsOpen || ctx == null) return;
 
         bool changed = false;
         foreach (var (action, _) in steps[page].Practice)
-            if (!progress.Done(action))
-                changed |= progress.Record(action, Observed(action));
+            if (!completed.Contains(action) && Observed(action))
+                changed |= completed.Add(action);
         if (changed) DrawPractice();
     }
 
     private bool Observed(RequirementType action) => action switch
     {
-        SwitchSatelliteTrack => hasSwitchedSatellites,
-        SwitchToEarthCam => hasSwitchedToEarthCam,
-        ChangedTimeScale => hasChangedTimeScale,
         SurveyStarted => ctx.Survey != null,
         SurveyDelivered => ctx.Survey?.Deliveries > 0,
-        EnterPosition => hasPositionBeenEnteredForSatellite,
-        EnterMass => hasMassBeenEnteredForSatellite,
-        EnterRadius => hasRadiusBeenEnteredForSatellite,
-        PlaceSatellite => hasSatelliteBeenPlaced,
-        AddVelocity => hasAddVelocity,
-        SetVelocity => hasSetVelocity,
         Engine => ctx.UIRoot.References.engine.enginePanel.activeInHierarchy,
-        ApplyThrust => hasAppliedThrust,
-        ClickSetupForNode => hasSetupNode,
-        PlaceManeuverNode => hasPlacedNode,
         Rendezvous => ctx.UIRoot.FlightUI.Rendezvous.IsModeActive,
         Target => ctx.UIRoot.FlightUI.Rendezvous.TargetBody != null,
-        _ => TutorialProgress.CameraAction(action, ctx.CameraMovement, ctx.FreeCamera)
+        RotateViewRMB => ctx.CameraMovement && ctx.CameraMovement.RotatedThisFrame,
+        ZoomScroll => ctx.CameraMovement && ctx.CameraMovement.ZoomedThisFrame,
+        SwitchToFreeCam => ctx.CameraMovement && ctx.CameraMovement.IsFreeCamMode,
+        MoveFree => freeCamera && freeCamera.MovedHorizontally,
+        RotateViewRMBFree => freeCamera && freeCamera.RotatedThisFrame,
+        _ => false
     };
 
     private void DrawPractice()
@@ -195,7 +187,7 @@ public class TutorialController : MonoBehaviour
         int done = 0;
         foreach (var (action, label) in actions)
         {
-            bool complete = progress.Done(action);
+            bool complete = completed.Contains(action);
             if (complete) done++;
             labels.Append(complete ? "<color=#75E5B5>[x] " : "<color=#C8D8E5>[ ] ")
                 .Append(label).Append("</color>    ");

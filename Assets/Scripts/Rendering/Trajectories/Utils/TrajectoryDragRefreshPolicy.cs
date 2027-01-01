@@ -39,7 +39,7 @@ public sealed class TrajectoryDragRefreshPolicy
         }
         else
         {
-            OrbitalParameters orbitalParameters = OrbitalCalculations.TryParams(trackedBody, bodyService);
+            OrbitalParameters orbitalParameters = BodyOrbit.Parameters(trackedBody, bodyService);
             if (orbitalParameters.isValid)
                 DragRefreshOrbitActive =
                     trackedBody.EffectiveDrag > 0f &&

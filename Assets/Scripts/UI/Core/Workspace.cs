@@ -12,8 +12,8 @@ public partial class UIRoot
 
     private bool HudRequired => FlightViewCovered || FlightPickerOpen || groundTrack?.Editing == true ||
         ctx.TimeController?.IsPlanningHeld == true || tutorialController?.IsOpen == true ||
-        ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true ||
-        ctx.BodyRuntimeCoordinator?.confirmDialog?.panel?.activeInHierarchy == true;
+        PendingManualPlacement ||
+        refs.navigation.removalDialog?.panel?.activeInHierarchy == true;
 
     internal void ToggleHud()
     {
@@ -86,10 +86,10 @@ public partial class UIRoot
                 ((RectTransform)simulationButton.transform).anchoredPosition;
         buttons.Bind(fitOrbit, FitOrbit);
         warpMenu?.Bind(ctx, buttons);
-        buttons.Bind(inspector,()=>{folded=!folded; ctx.Scenarios?.Modified();UpdateWorkspace();});
-        buttons.Bind(dataMode,()=>{telemetry=(telemetry+1)%3;ctx.Scenarios?.Modified();UpdateWorkspace();});
+        buttons.Bind(inspector,()=>{folded=!folded; ctx.Changes.Modified();UpdateWorkspace();});
+        buttons.Bind(dataMode,()=>{telemetry=(telemetry+1)%3;ctx.Changes.Modified();UpdateWorkspace();});
         var orbit=refs.trajectory;
-        sources=new TMP_Text[]{ctx.CameraInfoUIController.Height,ctx.CameraInfoUIController.Speed,
+        sources=new TMP_Text[]{cameraInfo.Height,cameraInfo.Speed,
             orbit.perigeeText,orbit.apogeeText,orbit.inclinationText,orbit.orbitalPeriodText,
             orbit.timeToPerigeeText,orbit.timeToApogeeText,orbit.semiMajorAxisText,orbit.eccentricityText,
             orbit.raanText,orbit.meanAnomalyText};
@@ -162,7 +162,7 @@ public partial class UIRoot
         var planned = nodes && nodes.HasNode && nodes.EditingNode.targetBody == cameraTracker.CurrentBody
             ? nodes.PreviewOrbitParams : default;
         if (meeting.IsModeActive && meeting.TargetBody)
-            planned = OrbitalCalculations.TryParams(meeting.TargetBody, ctx.BodyService);
+            planned = BodyOrbit.Parameters(meeting.TargetBody, ctx.BodyService);
         ctx.CameraMovement.FitSelectedOrbit(area, planned);
     }
 
@@ -183,7 +183,7 @@ public partial class UIRoot
                 pauseOnMap ? new Vector2(744,-138) : pausePosition;
         }
         bool tracking=cameraTracker.Mode!=CameraMode.Free &&
-            ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive!=true;
+            !PendingManualPlacement;
         // Training review still has a live camera. Survey and avoidance end on the report.
         bool report = ctx.IsMissionReview && ctx.UsesWorkspace;
         bool visible=tracking && !GroundTrackOpen && !report;
@@ -192,7 +192,7 @@ public partial class UIRoot
         {
             nextFleetStatus=Time.unscaledTime+.2f;
             fleetLabel.text=ctx.Uplinks.AwaitingGuidance(cameraTracker.CurrentBody) ? "Fleet  [F]   /   Plan uploading" :
-                !ctx.RequireUplink ? "Fleet Operations  [F]" :
+                !ctx.GroundControl ? "Fleet Operations  [F]" :
                 HasContact(cameraTracker.CurrentBody) ? "Fleet  [F]    /    Uplink live" : "Fleet  [F]    /    No uplink";
         }
         UIHelpers.SetActive(findMember.gameObject,visible && ctx.CanCommandFleet && !flightUI.Rendezvous.IsModeActive &&
@@ -204,9 +204,9 @@ public partial class UIRoot
         if (fitOrbit) UIHelpers.SetActive(fitOrbit.gameObject, visible && cameraTracker.CurrentBody && !FlightPickerOpen);
         bool encounter=flightUI.Rendezvous.IsModeActive;
         var guideDock = encounter ? GuideDock.Rendezvous :
-            ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true ? GuideDock.Launch :
+            PendingManualPlacement ? GuideDock.Launch :
             tracking && flightUI.PanelState != 0 ? GuideDock.Flight : GuideDock.Left;
-        tutorialUI?.FitGuide(hud, guideDock, ctx.ManualVelocityPlacementUIController?.OrbitReadout);
+        tutorialUI?.FitGuide(hud, guideDock, velocityUI?.OrbitReadout);
         int layout=(findMember.gameObject.activeSelf?1:0) | (commsButton.gameObject.activeSelf?2:0) |
             (displayExpanded?4:0) | (editOrbitButton.gameObject.activeSelf?8:0) | (encounter?16:0) | (refs.navigation.constellationNavigationPanel.activeSelf?64:0) |
             (refs.navigation.trackedSatellites.gameObject.activeSelf?128:0) | (folded?256:0);
@@ -309,9 +309,9 @@ public partial class UIRoot
         plotView = refs.rendezvous.relativePlot ? refs.rendezvous.relativePlot.Projection : 0,
         plotSpan = refs.rendezvous.relativePlot ? refs.rendezvous.relativePlot.WindowIndex : 0,
         vectors=vectorOverlayController && vectorOverlayController.showVectors,
-        trajectory=ctx.LineVisibilityController.GetInitialLineState(LineVisibilityController.LineType.Prediction),
-        origin=ctx.LineVisibilityController.GetInitialLineState(LineVisibilityController.LineType.Origin),
-        apsides=ctx.LineVisibilityController.GetInitialLineState(LineVisibilityController.LineType.ApogeePerigee)
+        trajectory=lineVisibility.IsVisible(LineVisibilityController.LineType.Prediction),
+        origin=lineVisibility.IsVisible(LineVisibilityController.LineType.Origin),
+        apsides=lineVisibility.IsVisible(LineVisibilityController.LineType.ApogeePerigee)
     };
 
     internal void RestoreWorkspace(ScenarioData.Workspace state, NBody observed)
@@ -322,13 +322,10 @@ public partial class UIRoot
         telemetry=Mathf.Clamp(state.telemetry,0,2);
         flightUI.RestorePanel(state.panel);
         if (observed) flightUI.Rendezvous.RestoreObservation(observed, state);
-        var lines=ctx.LineVisibilityController;
-        lines.SetLineVisibility(LineVisibilityController.LineType.Prediction,state.trajectory);
-        lines.SetLineVisibility(LineVisibilityController.LineType.Origin,state.origin);
-        lines.SetLineVisibility(LineVisibilityController.LineType.ApogeePerigee,state.apsides);
-        if (refs.trajectory.toggleOptionsPanel)
-            foreach (var toggle in refs.trajectory.toggleOptionsPanel.GetComponentsInChildren<ToggleButton>(true))
-                toggle.RefreshVisibility();
+        lineVisibility.SetLineVisibility(LineVisibilityController.LineType.Prediction,state.trajectory);
+        lineVisibility.SetLineVisibility(LineVisibilityController.LineType.Origin,state.origin);
+        lineVisibility.SetLineVisibility(LineVisibilityController.LineType.ApogeePerigee,state.apsides);
+        trajectoryUI.RefreshVisibility();
         if (vectorOverlayController && state.vectors!=vectorOverlayController.showVectors) vectorUI.Toggle();
         RefreshAll();
     }

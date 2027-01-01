@@ -114,11 +114,8 @@ public class PendingVelocityPlacementController_EditModeTests
         manualOrbitRefs = MakeManualOrbitRefs();
         SetPrivateField(ui, "_manualOrbitReadoutRefs", manualOrbitRefs);
 
-        rig.Ctx.ManualVelocityPlacementUIController = ui;
-        rig.Ctx.PendingVelocityPlacementController = mgr;
-
-        ui.Initialize(rig.Ctx);
-        mgr.Initialize(rig.Ctx);
+        ui.Initialize();
+        mgr.Initialize(rig.Ctx, ui);
     }
 
     [Test]
@@ -294,7 +291,7 @@ public class PendingVelocityPlacementController_EditModeTests
         mgr.ConfigurePendingPlacement(planet, 12345f, TestRadiusMeters);
 
         Assert.IsTrue(panel.activeSelf);
-        Assert.That(mgr.planet, Is.EqualTo(planet));
+        Assert.That(mgr.PendingBody, Is.EqualTo(planet));
 
         mgr.ApplyVelocityToPlanet(Vector3.forward);
 
@@ -539,7 +536,8 @@ public class PendingVelocityPlacementController_EditModeTests
         Assert.AreEqual(0.002f, nbody.radius, 0.000001f);
         Assert.AreEqual(NBody.DefaultDragAreaSquareMeters(12345), nbody.DragAreaSquareMeters, 1e-10);
         Assert.AreEqual(beforeCount + 1, rig.BodyService.Bodies.Count);
-        Assert.IsTrue(mgr.HasAppliedVelocity);
+        Assert.IsTrue(rig.BodyService.IsRegistered(nbody));
+        Assert.IsNull(mgr.PendingBody);
     }
 
     [Test]
@@ -559,8 +557,8 @@ public class PendingVelocityPlacementController_EditModeTests
 
         Assert.IsNull(planet.GetComponent<NBody>());
         Assert.AreEqual(beforeCount, rig.BodyService.Bodies.Count);
-        Assert.That(mgr.planet, Is.EqualTo(planet));
-        Assert.IsFalse(mgr.HasAppliedVelocity);
+        Assert.That(mgr.PendingBody, Is.EqualTo(planet));
+        Assert.IsTrue(mgr.IsManualVelocityPlacementActive);
     }
 
     [Test]
@@ -578,8 +576,8 @@ public class PendingVelocityPlacementController_EditModeTests
 
         var nbody = planet.GetComponent<NBody>();
         Assert.IsNull(nbody);
-        Assert.That(mgr.planet, Is.EqualTo(planet));
-        Assert.IsFalse(mgr.HasAppliedVelocity);
+        Assert.That(mgr.PendingBody, Is.EqualTo(planet));
+        Assert.IsTrue(mgr.IsManualVelocityPlacementActive);
         Assert.AreEqual(2, rig.BodyService.Bodies.Count);
     }
 
@@ -605,7 +603,7 @@ public class PendingVelocityPlacementController_EditModeTests
 
         mgr.ApplyVelocityToPlanet(Vector3.forward);
 
-        Assert.IsNull(mgr.planet);
+        Assert.IsNull(mgr.PendingBody);
         Assert.IsFalse(input.interactable);
         Assert.IsFalse(slider.interactable);
         Assert.IsFalse(button.interactable);
@@ -631,36 +629,32 @@ public class PendingVelocityPlacementController_EditModeTests
     }
 
     [Test]
-    public void ClearManualArtifacts_resets_velocity_state_and_disables_ui()
+    public void Destroyed_placeholder_is_no_longer_eligible_for_launch()
     {
         BuildManager();
+        var placeholder = new GameObject("Placeholder");
+        placeholder.transform.SetParent(rig.Root.transform, false);
+        placeholder.transform.position = new Vector3(700f, 0f, 0f);
+        mgr.ConfigurePendingPlacement(placeholder, 1000f, TestRadiusMeters);
+        Assert.IsTrue(mgr.IsManualVelocityPlacementActive);
 
-        var input = GetPrivateField<TMP_InputField>(ui, "_velocityInputField");
-        var slider = GetPrivateField<Slider>(ui, "_speedSlider");
-        var button = GetPrivateField<Button>(ui, "_setVelocityButton");
-
-        input.interactable = true;
-        input.text = "1,2,3";
-        slider.interactable = true;
-        slider.value = 3f;
-        button.interactable = true;
-        mgr.planet = new GameObject("Planet");
-
-        mgr.ClearManualArtifacts();
-
-        Assert.IsFalse(input.interactable);
-        Assert.AreEqual("", input.text);
-        Assert.IsFalse(slider.interactable);
-        Assert.AreEqual(0f, slider.value);
-        Assert.IsFalse(button.interactable);
-        Assert.IsNull(mgr.planet);
-        Assert.IsFalse(mgr.HasAppliedVelocity);
+        int count = rig.BodyService.Bodies.Count;
+        UnityEngine.Object.DestroyImmediate(placeholder);
+        mgr.ApplyVelocityToPlanet(Vector3.forward);
+        Assert.IsFalse(mgr.IsManualVelocityPlacementActive);
+        Assert.AreEqual(count, rig.BodyService.Bodies.Count);
     }
 
     [Test]
     public void ResetVelocityManager_disables_velocity_ui_and_clears_pending_state()
     {
         BuildManager();
+        var placeholder = new GameObject("Placeholder");
+        placeholder.transform.SetParent(rig.Root.transform, false);
+        placeholder.transform.position = new Vector3(700f, 0f, 0f);
+        mgr.ConfigurePendingPlacement(placeholder, 1000f, TestRadiusMeters);
+        Assert.IsTrue(mgr.IsManualVelocityPlacementActive);
+
 
         var input = GetPrivateField<TMP_InputField>(ui, "_velocityInputField");
         var slider = GetPrivateField<Slider>(ui, "_speedSlider");
@@ -672,10 +666,6 @@ public class PendingVelocityPlacementController_EditModeTests
         slider.value = 2f;
         button.interactable = true;
 
-        SetPrivateField(mgr, "_isVelocitySet", true);
-        SetPrivateField(mgr, "_manualVelocityPlacementUiActive", true);
-        mgr.planet = new GameObject("PlaceholderPlanet");
-
         mgr.ResetVelocityManager();
 
         Assert.IsFalse(input.interactable);
@@ -683,9 +673,8 @@ public class PendingVelocityPlacementController_EditModeTests
         Assert.IsFalse(slider.interactable);
         Assert.AreEqual(0f, slider.value);
         Assert.IsFalse(button.interactable);
-        Assert.IsNull(mgr.planet);
+        Assert.IsNull(mgr.PendingBody);
         Assert.IsFalse(mgr.IsManualVelocityPlacementActive);
-        Assert.IsFalse(mgr.HasAppliedVelocity);
     }
 
     [Test]
@@ -694,6 +683,6 @@ public class PendingVelocityPlacementController_EditModeTests
         BuildManager();
 
         Assert.DoesNotThrow(() => mgr.ApplyVelocityToPlanet(Vector3.one));
-        Assert.IsFalse(mgr.HasAppliedVelocity);
+        Assert.IsFalse(mgr.IsManualVelocityPlacementActive);
     }
 }

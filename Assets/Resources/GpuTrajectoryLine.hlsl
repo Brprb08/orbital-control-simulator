@@ -6,6 +6,7 @@ float _MaxCurveDeviation;
 CBUFFER_START(UnityPerMaterial)
     half4 _Color;
     float _LinePixelWidth;
+    float3 _LineOffset;
 CBUFFER_END
 
 float3 Point(int index)
@@ -62,7 +63,7 @@ Varyings vert(uint vertexID : SV_VertexID)
         p += offset;
     }
 
-    float4 center = TransformWorldToHClip(p);
+    float4 center = TransformWorldToHClip(p + _LineOffset);
     // Quotient rule for projected tangent. No projection of a behind-camera neighbor.
     float4 delta = mul(UNITY_MATRIX_VP, float4(tangent,0));
     float2 direction = (delta.xy * center.w - center.xy * delta.w) * _ScaledScreenParams.xy;

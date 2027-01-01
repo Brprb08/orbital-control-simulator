@@ -59,10 +59,9 @@ internal sealed class ScheduledBurn
     }
 
     internal bool TryBuildCommand(double3 position, double3 velocity, double3 center, double seconds,
-        ref Vector3 velocityCache, ref Vector3 normalCache, out Vector3 force, out sbyte normalSign) =>
+        out Vector3 force, out sbyte normalSign) =>
         Axis.TryCommand(SourceNode.burnType, SourceNode.usesVectorDirection, SourceNode.vectorDirectionWorld,
-            position, velocity, center, thrustNewtons, seconds, ref velocityCache, ref normalCache,
-            out force, out normalSign);
+            position, velocity, center, thrustNewtons, seconds, out force, out normalSign);
 
     internal static void UpdateAttitude(
         AttitudeController attitude,

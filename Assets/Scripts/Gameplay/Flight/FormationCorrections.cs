@@ -106,7 +106,7 @@ internal sealed partial class FormationCorrections
         if (ctx.GroundControl && targets.Count > 0)
         {
             Progress = "Checking station passes";
-            var network = new GroundUplinks.Coordination(ctx.Uplinks, targets.Select(t => t.row.Body).ToArray());
+            var network = new UplinkForecast(ctx.Uplinks, targets.Select(t => t.row.Body).ToArray());
             while (network.Step()) yield return null;
             receipts = network.Receipts;
         }
@@ -160,7 +160,7 @@ internal sealed partial class FormationCorrections
         // In flight, the clock advances while path screening yields. Take every
         // plane's baseline at the same epoch as the clearance paths.
         var approvedRows = receivingBatch == null ? null :
-            ctx.Uplinks.Journal.Records.FirstOrDefault(op => op.id == receivingBatch)?.results;
+            ctx.Journal.Records.FirstOrDefault(op => op.id == receivingBatch)?.results;
         var planes = proposals.GroupBy(r => r.Plane).Where(g => g.Count() > 1 || g.First().Command.WholePlane).Select(g =>
         {
             var plane = new Plane(this, group.GetPlane(g.Key));

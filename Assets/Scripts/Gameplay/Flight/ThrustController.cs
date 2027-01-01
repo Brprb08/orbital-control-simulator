@@ -45,10 +45,11 @@ public class ThrustController : MonoBehaviour
 
     private SimContext ctx;
 
+    internal event System.Action<bool> ThrustPresentationChanged;
     internal bool IsPresentingThrust => manualBody != null || displayedBurn != null;
     internal bool IsShowingScheduledBurn => displayedBurn != null;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         this.ctx = ctx;
         this.cameraController = ctx.CameraController;
@@ -102,7 +103,7 @@ public class ThrustController : MonoBehaviour
         }
         if (manualBody == null) return;
         if (!manualBody.HasUsableThrust || cameraController?.CurrentBody != manualBody ||
-            ctx?.CanUplink(manualBody) == false)
+            !CheckManualContact(manualBody))
         {
             StopManualThrustAndEffects();
             return;
@@ -150,10 +151,7 @@ public class ThrustController : MonoBehaviour
         UpdateThrustParticleSystem(targetBody, adjustedThrustDirection);
         trajectoryRenderer?.RequestPredictionRefresh();
 
-        if (tutorialController != null && tutorialController.inTutorialMode)
-        {
-            tutorialController.hasAppliedThrust = true;
-        }
+        tutorialController?.Record(RequirementType.ApplyThrust);
     }
 
 
@@ -214,7 +212,7 @@ public class ThrustController : MonoBehaviour
             ReleaseThrustTimeScaleLimit();
             StopThrustVisuals();
         }
-        ctx?.RocketThrustAudio?.SetThrustActive(active);
+        ThrustPresentationChanged?.Invoke(active);
         ctx?.UIRoot?.RefreshFlightUi();
     }
 
@@ -244,7 +242,7 @@ public class ThrustController : MonoBehaviour
         var ship = cameraController?.CurrentBody;
         if (IsPresentingThrust || timeController?.ActiveTimeScale == 0 || ctx?.IsMissionReview == true ||
             !ship || ship.NextCommand != null ||
-            !ship.HasUsableThrust || ctx?.CanUplink(ship) == false)
+            !ship.HasUsableThrust || !CheckManualContact(ship))
         {
             EventSystem.current?.SetSelectedGameObject(null);
             return;
@@ -280,9 +278,17 @@ public class ThrustController : MonoBehaviour
         timeController?.EndTemporaryMaxTimeScale();
     }
 
+    private bool CheckManualContact(NBody body)
+    {
+        if (ctx == null || ctx.Uplinks.AllowsManualControl(body)) return true;
+        ctx.Notify(ctx.CanCommandFleet ? "No ground contact. Check Fleet Operations [F] for the next pass."
+            : "No ground contact. Check the ground track [M] for the next pass.");
+        return false;
+    }
+
     private void RecheckManualContact()
     {
-        if (manualBody != null && ctx?.CanUplink(manualBody) == false)
+        if (manualBody != null && !CheckManualContact(manualBody))
             StopManualThrustAndEffects();
     }
 }

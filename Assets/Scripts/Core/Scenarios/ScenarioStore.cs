@@ -7,8 +7,6 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Xml;
 
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ScenarioTests")]
-
 internal sealed class ScenarioStore
 {
     private const int Limit = 16 * 1024 * 1024;

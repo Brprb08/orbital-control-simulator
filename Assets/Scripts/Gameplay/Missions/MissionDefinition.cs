@@ -124,7 +124,7 @@ public sealed class MissionDefinition
     public readonly double Tolerance;
     public readonly double StartAnomaly;
     public bool Finite => Fuel > 0;
-    public double Budget => Isp * NBody.StandardGravityMetersPerSecondSquared * Math.Log(1 + (double)Fuel / DryMass);
+    public double Budget => Isp * PhysicsConstants.StandardGravityMetersPerSecondSquared * Math.Log(1 + (double)Fuel / DryMass);
 
     public MissionDefinition(Difficulty level, Objective task = Objective.Apogee)
         : this(level, task, task switch

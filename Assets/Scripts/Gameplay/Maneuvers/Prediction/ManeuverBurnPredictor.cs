@@ -5,9 +5,6 @@ using Mode = AttitudeController.PointingMode;
 /// <summary>Integrates a single maneuver with the native flight integrator and reusable buffers.</summary>
 internal sealed class ManeuverBurnPredictor
 {
-    private Vector3 velocityDirectionCache = Vector3.right;
-    private Vector3 angularMomentumCache = Vector3.up;
-
     private readonly double3[] positionBuffer = new double3[1];
     private readonly double3[] velocityBuffer = new double3[1];
     private readonly double[] massBuffer = new double[1];
@@ -22,12 +19,6 @@ internal sealed class ManeuverBurnPredictor
     private readonly double[] fuelMassBuffer = new double[1];
     private readonly double[] specificImpulseBuffer = new double[1];
     private readonly byte[] finiteFuelBuffer = new byte[1];
-
-    internal void ResetDirectionCaches()
-    {
-        velocityDirectionCache = Vector3.right;
-        angularMomentumCache = Vector3.up;
-    }
 
     // Capture Unity state once. The numerical path below can then run on a
     // worker with a private predictor and private maneuver nodes.
@@ -45,7 +36,7 @@ internal sealed class ManeuverBurnPredictor
         {
             Position = b.state.position;
             Velocity = b.state.velocity;
-            Mass = b.state.mass;
+            Mass = b.TotalMassKilograms;
             DryMass = b.DryMassKilograms;
             Fuel = b.FuelMassKilograms;
             Flow = b.FuelFlowKilogramsPerSecond;
@@ -207,8 +198,6 @@ internal sealed class ManeuverBurnPredictor
 
             if (axis.TryCommand(node.burnType, node.usesVectorDirection, node.vectorDirectionWorld,
                     position, velocity, centralPosition, body.Thrust, burnChunkDt,
-                    ref velocityDirectionCache,
-                    ref angularMomentumCache,
                     out Vector3 thrustForce,
                     out sbyte normalSign))
             {

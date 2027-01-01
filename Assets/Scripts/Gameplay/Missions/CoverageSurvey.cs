@@ -77,7 +77,7 @@ internal sealed class CoverageSurvey
             var (c, s) = Rotation(next);
             for (int i = 0; i < Total; i++)
             {
-                var p = BodyPhysicsStepper.Hermite(previous[i], previousVelocity[i], Positions[i], Velocities[i], dt, u);
+                var p = ContactGeometry.Hermite(previous[i], previousVelocity[i], Positions[i], Velocities[i], dt, u);
                 Observe(i, FixedPosition(p, c, s), next);
             }
             next += next >= ContactStart && next < Deadline && Reached != Total ? 1 : AreaStep - next % AreaStep;

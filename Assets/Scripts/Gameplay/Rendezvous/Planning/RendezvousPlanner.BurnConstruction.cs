@@ -2,196 +2,135 @@ using System;
 using Unity.Mathematics;
 using Burn = TrajectoryMatchedPredictor.EncounterBurn;
 
-public static partial class RendezvousPlanner
+public sealed partial class RendezvousPlanner
 {
-    private static bool BuildVectorBurns(
-        double[] x,
-        Propulsion engine,
-        double epoch,
-        Settings settings,
-        out Burn[] burns,
-        out double used,
-        out double totalDv,
-        out double[] deltaVs)
-    {
-        // Vector parameters: 3 components per burn, burn centers, then arrival/route data.
-        int count = (x.Length - 1) / 4;
-        if (count < (settings.Goal.Mode == ArrivalMode.Intercept ? 1 : 2) || count > 4 || x.Length != count * 4 + (settings.Goal.Mode == ArrivalMode.Intercept ? 2 : 1))
-        {
-            burns = Array.Empty<Burn>();
-            deltaVs = Array.Empty<double>();
-            used = totalDv = 0;
-            return false;
-        }
+    private enum SearchKind { Tangential, Vector, Phasing }
 
-        burns = new Burn[count];
-        deltaVs = new double[count];
-        used = 0;
-        totalDv = 0;
+    private sealed class Trial
+    {
+        public Burn[] Burns;
+        public double[] Residual = Array.Empty<double>();
+        public double Cost, Fuel, Dv, End;
+        public double[] DeltaVs;
+        public double[] Parameters;
+    }
+
+    // A tangential seed has one signed impulse per burn. A vector seed has three
+    // components per burn, followed by centers, optional intercept time and a route tag.
+    // Filtering checks the same constraints without allocating a schedule for every seed.
+    private bool TryBuildBurns(double[] x, SearchKind kind, Trial trial = null)
+    {
+        bool vector = kind != SearchKind.Tangential;
+        bool intercept = settings.Goal.Mode == ArrivalMode.Intercept;
+        int count = vector ? (x.Length - 1) / 4 : x.Length / 2;
+        if (count < (intercept ? 1 : 2) || count > 4) return false;
+        if (vector && x.Length != count * 4 + (intercept ? 2 : 1)) return false;
+
+        int centers = vector ? count * 3 : count;
+        if (trial != null)
+        {
+            trial.Burns = new Burn[count];
+            trial.DeltaVs = new double[count];
+        }
+        double used = 0, totalDv = 0, previousEnd = 0;
+        const double g0 = PhysicsConstants.StandardGravityMetersPerSecondSquared;
+        double exhaustSpeed = engine.Isp * g0;
         double mass = engine.DryMass + engine.FuelMass;
         for (int i = 0; i < count; i++)
         {
-            double3 vector = new double3(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]);
-            double requested = math.length(vector);
+            double3 impulse = vector ? new double3(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]) : default;
+            double requested = vector ? math.length(impulse) : Math.Abs(x[i]);
             if (!(requested > 1e-4) || requested > settings.MaxBurnDeltaV)
                 return false;
             // Invert the rocket equation to find propellant for the requested delta-v.
-            double consumed = engine.Finite ? mass * (1 - Math.Exp(-requested / (engine.Isp * 9.80665))) : 0;
+            double consumed = engine.Finite ? mass * (1 - Math.Exp(-requested / exhaustSpeed)) : 0;
             if (consumed > engine.FuelMass - used)
                 return false;
-            double duration = engine.Finite ? consumed * engine.Isp * 9.80665 / engine.Thrust : requested * mass / engine.Thrust;
+            double duration = engine.Finite ? consumed * engine.Isp * g0 / engine.Thrust : requested * mass / engine.Thrust;
             if (!(duration > 0) || duration > settings.MaxBurnDuration)
                 return false;
-            double start = x[count * 3 + i] - duration * .5;
+            double start = x[centers + i] - duration * .5;
             // Use the same double-precision absolute boundaries as live flight.
             double absoluteStart = epoch + start, absoluteEnd = absoluteStart + duration;
             if (!double.IsFinite(absoluteStart) || !double.IsFinite(absoluteEnd))
                 return false;
             if (absoluteEnd <= absoluteStart)
                 return false;
-            start = (double)absoluteStart - epoch;
-            duration = (double)absoluteEnd - absoluteStart;
-            if (start < 10 || (i > 0 && start < burns[i - 1].End + 10))
+            start = absoluteStart - epoch;
+            duration = absoluteEnd - absoluteStart;
+            if (start < 10 || (i > 0 && start < previousEnd + 10))
                 return false;
-            consumed = engine.Finite ? duration * engine.Thrust / (engine.Isp * 9.80665) : 0;
+            consumed = engine.Finite ? duration * engine.Thrust / exhaustSpeed : 0;
             if (consumed > engine.FuelMass - used)
                 return false;
-            deltaVs[i] = engine.Finite ? engine.Isp * 9.80665 * Math.Log(mass / (mass - consumed)) : duration * engine.Thrust / mass;
-            if (!double.IsFinite(deltaVs[i]) || deltaVs[i] > settings.MaxBurnDeltaV || duration > settings.MaxBurnDuration)
+            double deltaV = engine.Finite ? exhaustSpeed * Math.Log(mass / (mass - consumed))
+                : duration * engine.Thrust / mass;
+            if (!double.IsFinite(deltaV) || deltaV > settings.MaxBurnDeltaV || duration > settings.MaxBurnDuration)
                 return false;
-            totalDv += deltaVs[i];
-            burns[i] = new Burn(start, duration, vector, engine.Thrust, engine.DryMass, engine.FuelMass, engine.Isp, engine.Finite);
+
+            if (trial != null)
+            {
+                trial.DeltaVs[i] = deltaV;
+                trial.Burns[i] = vector
+                    ? new Burn(start, duration, impulse, engine.Thrust, engine.DryMass, engine.FuelMass, engine.Isp, engine.Finite)
+                    : new Burn(start, duration, x[i] >= 0 ? BurnType.Prograde : BurnType.Retrograde,
+                        engine.Thrust, engine.DryMass, engine.FuelMass, engine.Isp, engine.Finite);
+            }
+            previousEnd = start + duration;
+            totalDv += deltaV;
             used += consumed;
             mass -= consumed;
         }
 
-        return totalDv <= settings.MaxVectorDeltaV;
+        if (totalDv > settings.MaxVectorDeltaV) return false;
+        if (trial != null)
+        {
+            trial.Parameters = x;
+            trial.Dv = totalDv;
+            trial.Fuel = used;
+            trial.End = intercept ? x[x.Length - 2] : previousEnd;
+        }
+        return true;
     }
 
-    private static bool BuildBurns(
-        double[] x,
-        Propulsion engine,
-        double epoch,
-        Settings settings,
-        out Burn[] burns,
-        out double used,
-        out double dv,
-        out double[] deltaVs,
-        out string failureReason)
+    private Trial Evaluate(double[] x, SearchKind kind, float coastStep = 2f, double[] bias = null)
     {
-        // Scalar parameters: signed prograde delta-v values, then burn-center times.
-        int count = x.Length / 2;
-        burns = new Burn[count];
-        deltaVs = new double[count];
-        used = 0;
-        dv = 0;
-        failureReason = null;
-        double mass = engine.DryMass + engine.FuelMass;
-        for (int i = 0; i < count; i++)
+        cancel.ThrowIfCancellationRequested();
+        progress?.BeginEvaluation();
+        var trial = new Trial();
+        if (!TryBuildBurns(x, kind, trial) || !double.IsFinite(trial.End) || trial.End > planningHorizon ||
+            trial.End < trial.Burns[trial.Burns.Length - 1].End ||
+            (kind == SearchKind.Tangential && trial.End < 60)) return null;
+        if (!TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b, trial.End, cancel,
+            out var state, trial.Burns, coastStep)) return null;
+
+        double[] residual = ArrivalResidual(state, settings.Goal, b.Mu);
+        // Only vector seeds have a route tag. A negative tag constrains intermediate waypoints too.
+        if (kind == SearchKind.Vector && x[x.Length - 1] < 0)
         {
-            int burnNumber = i + 1;
-            if (!double.IsFinite(x[i]))
+            int route = (int)-x[x.Length - 1];
+            int count = trial.Burns.Length;
+            Array.Resize(ref residual, 6 + 3 * (count - 2));
+            for (int stage = 1; stage < count - 1; stage++)
             {
-                failureReason = $"burn {burnNumber} delta-v is not finite.";
-                return false;
+                double time = x[count * 3 + stage];
+                if (!TrajectoryMatchedPredictor.TryPropagatePairToTime(a, b, time, cancel,
+                    out var waypoint, trial.Burns, coastStep)) return null;
+                double3 offset = RouteOffset(route, stage, count, waypoint.B, waypoint.VB);
+                double3 error = (waypoint.A - waypoint.B - offset) * SimulationUnits.MetersPerUnit;
+                int index = 6 + 3 * (stage - 1);
+                residual[index] = error.x;
+                residual[index + 1] = error.y;
+                residual[index + 2] = error.z;
             }
-
-            if (Math.Abs(x[i]) > settings.MaxBurnDeltaV)
-            {
-                failureReason = $"burn {burnNumber} requires " + $"{Math.Abs(x[i]):F1} m/s delta-v " + $"but the limit is {settings.MaxBurnDeltaV:F0} m/s.";
-                return false;
-            }
-
-            double deltaV = Math.Abs(x[i]);
-            if (!(deltaV > 1e-4))
-            {
-                failureReason = $"burn {burnNumber} has negligible delta-v.";
-                return false;
-            }
-
-            double consumed = engine.Finite ? mass * (1 - Math.Exp(-deltaV / (engine.Isp * 9.80665))) : 0;
-            double fuelRemaining = engine.FuelMass - used;
-            if (consumed > fuelRemaining)
-            {
-                failureReason = $"burn {burnNumber} requires " + $"{consumed:F1} kg fuel but only " + $"{fuelRemaining:F1} kg remains.";
-                return false;
-            }
-
-            double duration = engine.Finite ? consumed * engine.Isp * 9.80665 / engine.Thrust : deltaV * mass / engine.Thrust;
-            if (!double.IsFinite(duration))
-            {
-                failureReason = $"burn {burnNumber} produced an invalid duration.";
-                return false;
-            }
-
-            if (duration > settings.MaxBurnDuration)
-            {
-                failureReason = $"burn {burnNumber} requires " + $"{duration:F1}s but the burn-duration " + $"limit is {settings.MaxBurnDuration:F0}s.";
-                return false;
-            }
-
-            if (duration <= 0)
-            {
-                failureReason = $"burn {burnNumber} has a non-positive duration.";
-                return false;
-            }
-
-            double center = x[count + i];
-            double start = center - duration * 0.5;
-            double absoluteStart = epoch + start;
-            double absoluteEnd = absoluteStart + duration;
-            if (!double.IsFinite(absoluteStart) || !double.IsFinite(absoluteEnd))
-            {
-                failureReason = $"burn {burnNumber} has an invalid absolute time.";
-                return false;
-            }
-
-            if (absoluteEnd <= absoluteStart)
-            {
-                return false;
-            }
-
-            start = (double)absoluteStart - epoch;
-            duration = (double)absoluteEnd - absoluteStart;
-            if (start < 10)
-            {
-                failureReason = $"burn {burnNumber} starts too early " + $"at {start:F1}s.";
-                return false;
-            }
-
-            if (i > 0 && start < burns[i - 1].End + 10)
-            {
-                failureReason = $"burn {burnNumber} overlaps or is less than " + $"10s after burn {burnNumber - 1}.";
-                return false;
-            }
-
-            consumed = engine.Finite ? duration * engine.Thrust / (engine.Isp * 9.80665) : 0;
-            fuelRemaining = engine.FuelMass - used;
-            if (consumed > fuelRemaining)
-            {
-                failureReason = $"burn {burnNumber} requires " + $"{consumed:F1} kg after timing quantization, " + $"but only {fuelRemaining:F1} kg remains.";
-                return false;
-            }
-
-            deltaVs[i] = engine.Finite ? engine.Isp * 9.80665 * Math.Log(mass / (mass - consumed)) : duration * engine.Thrust / mass;
-            if (!double.IsFinite(deltaVs[i]) || deltaVs[i] > settings.MaxBurnDeltaV || duration > settings.MaxBurnDuration)
-            {
-                failureReason = $"burn {burnNumber} exceeds flight limits after timing quantization.";
-                return false;
-            }
-
-            dv += deltaVs[i];
-            burns[i] = new Burn(start, duration, x[i] >= 0 ? BurnType.Prograde : BurnType.Retrograde, engine.Thrust, engine.DryMass, engine.FuelMass, engine.Isp, engine.Finite);
-            used += consumed;
-            mass -= consumed;
         }
 
-        if (dv > settings.MaxVectorDeltaV)
+        trial.Residual = residual;
+        for (int i = 0; i < residual.Length; i++)
         {
-            failureReason = $"plan exceeds the {settings.MaxVectorDeltaV:F0} m/s total delta-v limit.";
-            return false;
+            if (bias != null && i < bias.Length) residual[i] += bias[i];
+            trial.Cost += residual[i] * residual[i];
         }
-
-        return true;
+        return trial;
     }
 }

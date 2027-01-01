@@ -4,6 +4,8 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using static FlightControls;
+using Scope = GroundTrackSelection.Scope;
 
 internal sealed partial class GroundTrackMap
 {
@@ -144,21 +146,21 @@ internal sealed partial class GroundTrackMap
         {
             case MapMenu.Scope:
                 pickerHeader.text = "Which satellites appear?";
-                choices.Add(("All satellites", () => { scope = Scope.All; group = null; }));
-                choices.Add(("Selected satellite only", () => { scope = Scope.Single; group = null; }));
+                choices.Add(("All satellites", () => selection.SetScope(Scope.All)));
+                choices.Add(("Selected satellite only", () => selection.SetScope(Scope.Single)));
                 groups.Clear();
                 foreach (var body in fleet)
                 {
-                    var record = GroupOf(body);
+                    var record = ctx.ConstellationRegistry?.GroupOf(body);
                     if (record == null || groups.Contains(record)) continue;
                     groups.Add(record);
-                    choices.Add(("Constellation   /   " + record.Name, () => { scope = Scope.Constellation; group = record; }));
+                    choices.Add(("Constellation   /   " + record.Name, () => selection.SetScope(Scope.Constellation, record)));
                 }
                 break;
             case MapMenu.Satellite:
                 pickerHeader.text = "Jump to a satellite";
-                foreach (var body in scope == Scope.Constellation ? bodies : fleet)
-                    choices.Add((body.name, () => { if (body) selected = body; }));
+                foreach (var body in selection.View == Scope.Constellation ? bodies : fleet)
+                    choices.Add((body.name, () => { if (body) selection.Select(body); }));
                 break;
             case MapMenu.Links:
                 pickerHeader.text = "Draw communication lines";

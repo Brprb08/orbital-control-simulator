@@ -26,17 +26,15 @@ public class CollisionLifecycle_EditModeTests
         int events = 0;
         double3 contact = default;
         runtime.SatellitesCollided += (a, b, position) => { events++; contact = position; };
-        var collision = typeof(BodyRuntimeCoordinator).GetMethod("HandleSatelliteCollision",
-            BindingFlags.Instance | BindingFlags.NonPublic);
         var position = new double3(700, 1, 2);
-        collision.Invoke(runtime, new object[] { rig.Satellites[0], rig.Satellites[1], position });
-        collision.Invoke(runtime, new object[] { rig.Satellites[0], rig.Satellites[1], position });
+        runtime.ResolveCollision(rig.Satellites[0], rig.Satellites[1], position, runtime.SimulationTimeSeconds, 0);
+        runtime.ResolveCollision(rig.Satellites[0], rig.Satellites[1], position, runtime.SimulationTimeSeconds, 0);
 
         Assert.AreEqual(1, events);
         Assert.AreEqual(position, contact);
-        Assert.IsTrue(IsPending(rig.Satellites[0]));
-        Assert.IsTrue(IsPending(rig.Satellites[1]));
-        Assert.IsFalse(IsPending(rig.Earth));
+        Assert.IsTrue(runtime.IsPendingRemoval(rig.Satellites[0]));
+        Assert.IsTrue(runtime.IsPendingRemoval(rig.Satellites[1]));
+        Assert.IsFalse(runtime.IsPendingRemoval(rig.Earth));
     }
 
     [TestCase(false)]
@@ -47,13 +45,11 @@ public class CollisionLifecycle_EditModeTests
         if (satelliteHeavier)
             Assert.IsTrue(satellite.TrySetMassKilograms(rig.Earth.TotalMassKilograms * 2));
         satellite.state.position = new double3(rig.Earth.radius + satellite.radius - 0.01, 0, 0);
-        typeof(BodyRuntimeCoordinator).GetMethod("CheckPostStepRemoval",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(runtime, new object[] { satellite });
+        runtime.CheckSatellitePosition(satellite, rig.Earth);
 
-        Assert.IsTrue(IsPending(satellite));
-        Assert.IsFalse(IsPending(rig.Earth));
-        Assert.IsFalse(IsPending(rig.Satellites[1]));
+        Assert.IsTrue(runtime.IsPendingRemoval(satellite));
+        Assert.IsFalse(runtime.IsPendingRemoval(rig.Earth));
+        Assert.IsFalse(runtime.IsPendingRemoval(rig.Satellites[1]));
     }
 
     [Test]
@@ -61,24 +57,21 @@ public class CollisionLifecycle_EditModeTests
     {
         var satellite = rig.Satellites[0];
         satellite.state.position = new double3(SimulationLimits.MaxBodyDistanceUnits + 1, 0, 0);
-        typeof(BodyRuntimeCoordinator).GetMethod("CheckPostStepRemoval",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(runtime, new object[] { satellite });
+        runtime.CheckSatellitePosition(satellite, rig.Earth);
 
-        Assert.IsTrue(IsPending(satellite));
-        Assert.IsFalse(IsPending(rig.Earth));
+        Assert.IsTrue(runtime.IsPendingRemoval(satellite));
+        Assert.IsFalse(runtime.IsPendingRemoval(rig.Earth));
     }
 
     [Test]
     public void Removal_confirmation_cannot_follow_a_camera_retarget()
     {
         var dialog = rig.Root.AddComponent<ConfirmDialog>();
-        runtime.confirmDialog = dialog;
         dialog.panel = new UnityEngine.GameObject("Confirmation");
         dialog.panel.transform.SetParent(rig.Root.transform);
         dialog.message = dialog.panel.AddComponent<TMPro.TextMeshProUGUI>();
         rig.Controller.TrackBody(rig.Satellites[0]);
-        runtime.RemoveSatellite();
+        dialog.Show(rig.Controller.CurrentBody, runtime, rig.Ctx.ConstellationRegistry, rig.Ctx.TimeController);
         StringAssert.Contains(rig.Satellites[0].name, dialog.message.text);
         rig.Controller.TrackBody(rig.Satellites[1]);
         typeof(ConfirmDialog).GetMethod("Confirm", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -86,8 +79,4 @@ public class CollisionLifecycle_EditModeTests
         Assert.AreEqual(2, rig.BodyService.SatelliteCount);
         Assert.AreSame(rig.Satellites[1], rig.Controller.CurrentBody);
     }
-
-    private bool IsPending(NBody body) => (bool)typeof(BodyRuntimeCoordinator)
-        .GetMethod("IsPendingRemoval", BindingFlags.Instance | BindingFlags.NonPublic)
-        .Invoke(runtime, new object[] { body });
 }

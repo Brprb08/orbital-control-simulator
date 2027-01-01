@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using Unity.Mathematics;
@@ -36,33 +35,33 @@ public class FlightBoundary_EditModeTests
     [Test]
     public void Native_prediction_honors_cancellation_before_entering_integration()
     {
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new double3(700, 0, 0), new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 100000, 0.02f, 5000);
+            100, 0, 0, 398.6004418);
         Assert.Throws<OperationCanceledException>(() =>
-            TrajectoryMatchedPredictor.Predict(work, new CancellationToken(true)));
+            TrajectoryMatchedPredictor.Predict(work, 100000, 0.02f, 5000, new CancellationToken(true)));
     }
 
     [Test, Timeout(5000)]
     public void Native_prediction_stops_when_canceled_during_a_long_request()
     {
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new double3(700, 0, 0), new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 10000000, 0.2f, 10000);
+            100, 0, 0, 398.6004418);
         // Allow the timer to fire even with the faster adaptive coast.
         using var cancellation = new CancellationTokenSource();
         cancellation.CancelAfter(20);
         Assert.Throws<OperationCanceledException>(() =>
-            TrajectoryMatchedPredictor.Predict(work, cancellation.Token));
+            TrajectoryMatchedPredictor.Predict(work, 10000000, 0.2f, 10000, cancellation.Token));
     }
 
     [Test]
     public void Long_prediction_keeps_all_timed_samples_beyond_display_budget()
     {
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new double3(700, 0, 0), new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 10000, 20, 10000);
-        var forecast = TrajectoryMatchedPredictor.Predict(work);
+            100, 0, 0, 398.6004418);
+        var forecast = TrajectoryMatchedPredictor.Predict(work, 10000, 20, 10000);
         Assert.AreEqual(10000, forecast.Points.Length);
         Assert.AreEqual(20, forecast.SampleDeltaTime);
         Assert.AreEqual(forecast.Points[9999], forecast.DisplayPoints[forecast.DisplayPoints.Length - 1]);
@@ -71,10 +70,10 @@ public class FlightBoundary_EditModeTests
     [Test]
     public void Native_prediction_still_returns_expected_sample_count_without_cancellation()
     {
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new double3(700, 0, 0), new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 10, 0.02f, 10);
-        var result = TrajectoryMatchedPredictor.Predict(work);
+            100, 0, 0, 398.6004418);
+        var result = TrajectoryMatchedPredictor.Predict(work, 10, 0.02f, 10);
         Assert.AreEqual(10, result.Points.Length);
         Assert.AreEqual(0.02f, result.SampleDeltaTime, 1e-6f);
         Assert.Greater(result.Points[0].y, 0);
@@ -142,17 +141,14 @@ public class FlightBoundary_EditModeTests
             rig.Ctx.ManeuverNodeManager = manager;
             var node = new ManeuverNode { targetBody = body, burnType = BurnType.Prograde,
                 burnTime = 0.005f, duration = 1f, isFinalized = true };
-            body.ScheduleCommand(node);
+            body.Onboard.Schedule(node);
             manager.AttachSchedule(body);
 
-            object stepper = typeof(BodyService)
-                .GetField("physicsStepper", BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(rig.BodyService);
-            stepper.GetType().GetMethod("Step").Invoke(stepper, new object[] { 1.1f });
+            rig.BodyService.AdvancePhysics(1.1f);
 
             Assert.AreEqual(1.1, runtime.SimulationTimeSeconds, 1e-5);
             Assert.AreEqual(0, body.FuelMassKilograms, 1e-6);
-            Assert.AreEqual(100, body.state.mass, 1e-6);
+            Assert.AreEqual(100, body.TotalMassKilograms, 1e-6);
             Assert.Greater(body.DeliveredDeltaVMetersPerSecond, 0);
             Assert.Less(body.DeliveredDeltaVMetersPerSecond, 11,
                 "Delivery must stop at the finite tank budget even when warp crosses burn end.");
@@ -164,7 +160,7 @@ public class FlightBoundary_EditModeTests
         }
     }
 
-    private static TrajectoryMatchedPredictionWorkItem Work(double3 position) =>
-        new TrajectoryMatchedPredictionWorkItem(position, new double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 50, 0.02f, 50);
+    private static TrajectoryInitialState Work(double3 position) =>
+        new TrajectoryInitialState(position, new double3(0, 0.75, 0),
+            100, 0, 0, 398.6004418);
 }

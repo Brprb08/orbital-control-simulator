@@ -39,7 +39,7 @@ public class TimeController : MonoBehaviour
     public float ActiveTimeScale => isPaused || planningHold ? 0f : previousTimeScale;
     public float SimulationStepSeconds => BaseFixedDeltaTime * previousTimeScale;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         CancelWarp();
         context = ctx;
@@ -122,8 +122,7 @@ public class TimeController : MonoBehaviour
         if (!ValidScale(newTimeScale)) return;
         SetTimeScale(newTimeScale);
 
-        if (tutorialController != null && tutorialController.inTutorialMode)
-            tutorialController.hasChangedTimeScale = true;
+        tutorialController?.Record(RequirementType.ChangedTimeScale);
     }
 
     public void SetTimeScale(float scale)
@@ -202,7 +201,7 @@ public class TimeController : MonoBehaviour
             if (!stop.StillValid(context)) { CancelWarp(); return; }
             if (!CoastStop.Reached(stop.At, bodyRuntimeCoordinator.SimulationTimeSeconds)) return;
         }
-        else if (context.IsMissionReview || stop.Body != context.CameraTracker.CurrentBody)
+        else if (context.IsMissionReview || stop.Body != context.CameraController.CurrentBody)
         {
             CancelWarp();
             return;

@@ -18,7 +18,7 @@ public partial class FlightExecution_EditModeTests
         {
             rig.Ctx.DisableDrag = !drag;
             body.state = initial;
-            for (int i = 0; i < steps; i++) step(50f / steps);
+            for (int i = 0; i < steps; i++) rig.BodyService.AdvancePhysics(50f / steps);
             return math.cross(body.state.position, body.state.velocity).y;
         }
         double loss = Momentum(false, 1) - Momentum(true, 1);

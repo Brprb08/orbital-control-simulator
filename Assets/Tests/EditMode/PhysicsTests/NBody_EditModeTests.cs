@@ -27,21 +27,20 @@ public class NBody_EditModeTests
         Assert.AreEqual(500, body.trueMass);
         Assert.AreEqual(100, body.FuelMassKilograms);
         Assert.AreEqual(600, body.TotalMassKilograms);
-        Assert.AreEqual(600, body.state.mass);
         Assert.AreEqual(10000.0 / 600.0, body.FullThrustAccelerationMetersPerSecondSquared, 1e-10);
         Assert.IsTrue(body.TrySetMassKilograms(900));
         Assert.AreEqual(100, body.FuelMassKilograms);
-        Assert.AreEqual(1000, body.state.mass);
+        Assert.AreEqual(1000, body.TotalMassKilograms);
         Assert.AreEqual(new double3(700, 2, 3), body.state.position);
         Assert.AreEqual(new double3(0, 0, 0.75), body.state.velocity);
         Assert.IsFalse(body.TrySetFuelMassKilograms(-1));
         Assert.IsFalse(body.TrySetFuelMassKilograms(double.NaN));
-        Assert.AreEqual(1000, body.state.mass);
+        Assert.AreEqual(1000, body.TotalMassKilograms);
         body.isThrusting = true;
         Assert.IsFalse(body.TrySetFuelMassKilograms(0));
         body.isThrusting = false;
         Assert.IsTrue(body.TrySetFuelMassKilograms(0));
-        Assert.AreEqual(900, body.state.mass);
+        Assert.AreEqual(900, body.TotalMassKilograms);
     }
 
     [Test]
@@ -53,7 +52,7 @@ public class NBody_EditModeTests
         body.TrySetMassesKilograms(420000, 100);
         InvokeStart(body);
         Assert.AreEqual(420000, body.trueMass);
-        Assert.AreEqual(420100, body.state.mass);
+        Assert.AreEqual(420100, body.TotalMassKilograms);
     }
 
     [Test]
@@ -70,7 +69,7 @@ public class NBody_EditModeTests
         Assert.AreEqual(10000f, b.EffectiveThrustNewtons);
         Assert.IsTrue(a.UnlimitedPropellant);
         a.mass = 1000f;
-        Assert.AreEqual(1000.0, a.state.mass);
+        Assert.AreEqual(1000.0, a.TotalMassKilograms);
         Assert.AreEqual(5.0, a.FullThrustAccelerationMetersPerSecondSquared);
         Assert.AreEqual(new double3(700, 2, 3), a.state.position);
         Assert.AreEqual(new double3(0, 0, 0.75), a.state.velocity);
@@ -144,10 +143,10 @@ public class NBody_EditModeTests
         var dv = new double[1];
         NativePhysics.BatchTwoBodyIntegrateMuExWithDeltaV(
             new[] { new double3(700, 0, 0) }, new[] { new double3(0, 0, 0.75) },
-            new[] { body.state.mass }, new[] { body.state.force }, new float[1], new float[1],
+            new[] { body.TotalMassKilograms }, new[] { body.state.force }, new float[1], new float[1],
             new[] { normal }, new byte[] { 1 }, new sbyte[1], 1, 398.6004418, 1f, 50, dv);
         Assert.AreEqual(10000.0 / kilograms, dv[0] * SimulationUnits.MetersPerUnit, 1e-5);
-        Assert.AreEqual(kilograms, body.state.mass, "Unlimited propellant must not consume mass.");
+        Assert.AreEqual(kilograms, body.TotalMassKilograms, "Unlimited propellant must not consume mass.");
     }
 
     [TestCase(BurnType.Prograde)]
@@ -176,7 +175,7 @@ public class NBody_EditModeTests
         var manager = rig.Root.AddComponent<ManeuverNodeManager>();
         rig.Ctx.ManeuverNodeManager = manager;
         var node = new ManeuverNode { targetBody = body, burnType = type, burnTime = 0.005f, duration = 0.047f, isFinalized = true };
-        body.ScheduleCommand(node);
+        body.Onboard.Schedule(node);
         manager.AttachSchedule(body);
         Assert.IsFalse(body.TryConfigurePropulsion(20000, 300));
         Assert.IsFalse(body.TrySetMassKilograms(1000));
@@ -189,10 +188,9 @@ public class NBody_EditModeTests
             preview.RequestReadoutRefresh(node, immediate: true);
             Assert.AreEqual(0.94, node.predictedPropulsiveDeltaVMetersPerSecond, 1e-5);
             Assert.AreEqual(0.0, body.DeliveredDeltaVMetersPerSecond, "Preview must not mutate live telemetry.");
-            object stepper = typeof(BodyService).GetField("physicsStepper", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(rig.BodyService);
-            stepper.GetType().GetMethod("Step").Invoke(stepper, new object[] { 0.1f });
+            rig.BodyService.AdvancePhysics(0.1f);
             Assert.AreEqual(node.predictedPropulsiveDeltaVMetersPerSecond, body.DeliveredDeltaVMetersPerSecond, 1e-5);
-            Assert.AreEqual(500.0, body.state.mass);
+            Assert.AreEqual(500.0, body.TotalMassKilograms);
             Assert.AreEqual(100.0, body.FuelMassKilograms, "Fuel is not consumed in this phase.");
         }
         finally
@@ -269,9 +267,9 @@ public class NBody_EditModeTests
         Assert.AreEqual(2.0, sat.state.velocity.y, 1e-6);
         Assert.AreEqual(3.0, sat.state.velocity.z, 1e-6);
 
-        Assert.AreEqual(1234.0, sat.state.mass, 1e-6);
-        Assert.AreEqual(9.0, sat.state.radius, 1e-6);
-        Assert.AreEqual(2.5f, sat.state.dragCoefficient);
+        Assert.AreEqual(1234.0, sat.TotalMassKilograms, 1e-6);
+        Assert.AreEqual(9.0, sat.radius, 1e-6);
+        Assert.AreEqual(2.5f, sat.dragCoefficient);
     }
 
     [Test]
@@ -285,15 +283,7 @@ public class NBody_EditModeTests
         var pos = new Vector3(earthR + 100f, 0f, 0f);
 
         sat.transform.position = pos;
-        sat.state = new NBody.OrbitalState(
-            new double3(pos.x, pos.y, pos.z),
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(new double3(pos.x, pos.y, pos.z), double3.zero);
 
         double alt = sat.altitude;
         Assert.AreEqual(100.0, alt, 0.05);
@@ -305,15 +295,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            new double3(600.0, 0.0, 0.0),
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(new double3(600.0, 0.0, 0.0), double3.zero);
 
         Assert.That(sat.altitude, Is.LessThan(0.0));
     }
@@ -324,15 +306,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            new double3(637.8137, 0.0, 0.0),
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(new double3(637.8137, 0.0, 0.0), double3.zero);
 
         Assert.AreEqual(0.0, sat.altitude, 1e-4);
     }
@@ -343,15 +317,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         sat.AddForce(new Vector3(1f, 2f, 3f));
 
@@ -364,15 +330,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         sat.AddForce(new Vector3(1f, 0f, 0f));
         sat.AddForce(new Vector3(0f, 2f, 0f));
@@ -390,12 +348,7 @@ public class NBody_EditModeTests
         sat.state = new NBody.OrbitalState(
             new double3(100.0, 200.0, 300.0),
             double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            new Vector3(9f, 9f, 9f)
-        );
+            new Vector3(9f, 9f, 9f));
 
         sat.SyncAfterBatch();
 
@@ -408,15 +361,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            double3.zero,
-            new double3(7.0, 8.0, 9.0),
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(double3.zero, new double3(7.0, 8.0, 9.0));
 
         sat.SyncAfterBatch();
 
@@ -429,15 +374,7 @@ public class NBody_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        sat.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            new Vector3(5f, 6f, 7f)
-        );
+        sat.state = new NBody.OrbitalState(double3.zero, double3.zero, new Vector3(5f, 6f, 7f));
 
         sat.SyncAfterBatch();
 
@@ -472,62 +409,64 @@ public class NBody_EditModeTests
     }
 
     [Test]
-    public void OrbitalState_constructor_uses_default_central_mass_when_zero_or_negative()
+    public void Flight_and_prediction_capture_mass_and_drag_from_the_same_spacecraft()
     {
-        var stateZero = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            1000.0,
-            5.0,
-            2.2f,
-            Vector3.zero
-        );
+        rig = SimTestBootstrap.CreateBasic(1);
+        var body = rig.Satellites[0];
+        var batch = new FlightBatch();
+        batch.Rebuild(rig.Satellites);
+        Assert.IsTrue(body.TrySetMassesKilograms(500, 100));
+        body.dragCoefficient = 2.75f;
+        body.state = new NBody.OrbitalState(new double3(700, 0, 0), new double3(0, 0, .75));
 
-        var stateNegative = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            -1f,
-            1000.0,
-            5.0,
-            2.2f,
-            Vector3.zero
-        );
+        batch.Capture(rig.Earth, 0, 0, null);
+        Assert.IsTrue(TrajectoryInitialState.TryCapture(body, rig.Earth, out var before));
+        Assert.AreEqual(600, batch.Mass[0]);
+        Assert.AreEqual(batch.Mass[0], before.Mass);
+        Assert.AreEqual(2.75f, batch.Drag[0]);
+        Assert.AreEqual(batch.Drag[0], before.DragCoefficient);
 
-        Assert.AreEqual(5.972e24f, stateZero.centralBodyMass);
-        Assert.AreEqual(5.972e24f, stateNegative.centralBodyMass);
+        Assert.IsTrue(body.TrySetUnlimitedPropellant(false));
+        body.CommitFuelFromPhysics(80);
+        body.dragCoefficient = 1.5f;
+        batch.Capture(rig.Earth, 0, 1, null);
+        Assert.IsTrue(TrajectoryInitialState.TryCapture(body, rig.Earth, out var after));
+        Assert.AreEqual(580, batch.Mass[0]);
+        Assert.AreEqual(batch.Mass[0], after.Mass);
+        Assert.AreEqual(1.5f, batch.Drag[0]);
+        Assert.AreEqual(batch.Drag[0], after.DragCoefficient);
+        Assert.AreEqual(600, before.Mass);
     }
 
     [Test]
-    public void OrbitalState_constructor_keeps_positive_central_mass()
+    public void Flight_and_prediction_take_gravity_from_the_registered_central_body()
     {
-        var state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            42f,
-            1000.0,
-            5.0,
-            2.2f,
-            Vector3.zero
-        );
-
-        Assert.AreEqual(42f, state.centralBodyMass);
+        rig = SimTestBootstrap.CreateBasic(1);
+        var body = rig.Satellites[0];
+        var batch = new FlightBatch();
+        batch.Rebuild(rig.Satellites);
+        foreach (double mass in new[] { 5.972e24, 6.42e23 })
+        {
+            rig.Earth.trueMass = mass;
+            batch.Capture(rig.Earth, 0, 0, null);
+            Assert.IsTrue(TrajectoryInitialState.TryCapture(body, rig.Earth, out var prediction));
+            Assert.AreEqual(PhysicsConstants.GDouble * mass, batch.Mu);
+            Assert.AreEqual(batch.Mu, prediction.Mu);
+        }
     }
 
     [Test]
-    public void CalculatePredictedTrajectoryGPU_Async_completes_once_with_empty_result_when_no_relevant_bodies()
+    public void Prediction_completes_once_with_empty_result_when_no_relevant_bodies()
     {
         rig = SimTestBootstrap.CreateBasic(0);
         var sat = CreateLooseBody(rig.Root.transform, "Sat");
 
-        InvokeStart(sat); // _relevantBodies becomes empty list
+        InvokeStart(sat);
 
         int callbackCount = 0;
         Vector3[] result = null;
 
-        sat.CalculatePredictedTrajectoryGPU_Async(
-            100,
-            1f,
+        TrajectoryPredictionRunner.RequestGpu(sat, new[] { sat }, null, 100, 1f, "TestOrbit",
             points =>
             {
                 callbackCount++;

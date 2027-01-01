@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using NUnit.Framework;
 using Unity.Mathematics;
 using UnityEngine;
@@ -65,11 +64,10 @@ public class PhysicsBatchTests
         sat.trueMass = 100;
         sat.radius = .002f;
         sat.dragCoefficient = 0;
-        sat.state = new NBody.OrbitalState(new double3(rig.Earth.radius + sat.radius + clearanceMetres / 10000.0,0,0),
-            new double3(-.003,0,1), (float)rig.Earth.trueMass, 100, sat.radius, 0, Vector3.zero);
-        var stepper = typeof(BodyService).GetField("physicsStepper", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(rig.BodyService);
-        var step = (Action<float>)Delegate.CreateDelegate(typeof(Action<float>), stepper, "Step");
-        step(seconds);
+        sat.state = new NBody.OrbitalState(
+            new double3(rig.Earth.radius + sat.radius + clearanceMetres / 10000.0, 0, 0),
+            new double3(-.003, 0, 1));
+        rig.BodyService.AdvancePhysics(seconds);
         // Closest approach is about 77 m below the starting radius, near t=5 s.
         Assert.AreEqual(clearanceMetres == 40 ? 0 : 1, rig.BodyService.SatelliteCount);
         Assert.IsTrue(rig.Earth != null);
@@ -136,7 +134,10 @@ public class PhysicsBatchTests
     [TestCase(0.0, 1, true)]
     [TestCase(0.0, 1, true, true)]
     [TestCase(0.005, 0, true, true)]
-    public void FastCrossingResolvesFirstEntryAndRejectsNearMiss(double offset, int expected, bool accelerated, bool scheduled = false)
+    [TestCase(0.0, 1, false, false, .001f)]
+    [TestCase(0.0, 1, false, false, .003f)]
+    public void FastCrossingResolvesFirstEntryAndRejectsNearMiss(double offset, int expected, bool accelerated,
+        bool scheduled = false, float leftRadius = .002f)
     {
         using var rig = SimTestBootstrap.CreateBasic(2);
         var runtime = rig.Root.AddComponent<BodyRuntimeCoordinator>();
@@ -145,11 +146,13 @@ public class PhysicsBatchTests
         rig.Earth.trueMass = 5.972e24;
         int events = 0;
         double3 contact = default;
+        double at = 0;
+        runtime.Impact += (a, b, time, speed) => at = time;
         runtime.SatellitesCollided += (a, b, position) => { events++; contact = position; };
         for (int i = 0; i < 2; i++)
         {
             var body = rig.Satellites[i];
-            body.radius = 0.002f;
+            body.radius = i == 0 ? leftRadius : .004f - leftRadius;
             body.dragCoefficient = 0;
             body.state.position = new double3(800, i * offset, i == 0 ? -0.57 : 0.57);
             body.state.velocity = new double3(0, 0, i == 0 ? 1 : -1);
@@ -160,13 +163,7 @@ public class PhysicsBatchTests
                 body.state.velocity = double3.zero;
                 body.state.force = scheduled && i == 0 ? Vector3.zero : Vector3.forward * (i == 0 ? 100f : -100f);
             }
-            body.state.mass = body.DryMassKilograms;
         }
-        // Stop before end-of-frame destruction, which requires Play Mode.
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var stepper = typeof(BodyService).GetField("physicsStepper", flags).GetValue(rig.BodyService);
-        void Call(string method, params object[] args) => stepper.GetType().GetMethod(method, flags).Invoke(stepper, args);
-        Call("UpdateGravitationalParameter");
         if (scheduled)
         {
             var first = rig.Satellites[0];
@@ -174,14 +171,16 @@ public class PhysicsBatchTests
             var manager = rig.Ctx.ManeuverNodeManager = rig.Root.AddComponent<ManeuverNodeManager>();
             var node = new ManeuverNode { targetBody = first, isFinalized = true, duration = 2,
                 usesVectorDirection = true, vectorDirectionWorld = Vector3.forward };
-            first.ScheduleCommand(node);
+            first.Onboard.Schedule(node);
             manager.AttachSchedule(first);
         }
-        Call("PrepareBodyBuffers", 2);
         // At 1.25 s the second body alone cannot close the gap.
-        Call("IntegrateChunk", 2, scheduled ? 1.25 : 2.0, Vector3.zero);
+        rig.BodyService.AdvancePhysics(scheduled ? 1.25f : 2f);
         Assert.AreEqual(expected, events);
-        if (expected > 0) Assert.AreEqual(0.002, Math.Abs(contact.z), 1e-7);
+        if (expected == 0) return;
+        // At entry the centers are at +/- .002. The flash belongs at the common surface.
+        Assert.AreEqual(accelerated ? Math.Sqrt(2 * .568) : .568, at, 1e-6);
+        Assert.AreEqual(leftRadius - .002, contact.z, 1e-7);
     }
 
     [Explicit("Measures wall time in the editor. Run separately on an idle machine.")]
@@ -205,9 +204,6 @@ public class PhysicsBatchTests
         runtime.Initialize(rig.Ctx);
         rig.Earth.trueMass = 5.972e24;
         double speed = Math.Sqrt(PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms / 700);
-        var stepper = typeof(BodyService).GetField("physicsStepper",
-            BindingFlags.NonPublic | BindingFlags.Instance).GetValue(rig.BodyService);
-        var step = (Action<float>)Delegate.CreateDelegate(typeof(Action<float>), stepper, "Step");
         for (int i = 0; i < count; i++)
         {
             var body = rig.Satellites[i];
@@ -216,15 +212,14 @@ public class PhysicsBatchTests
             // A full ring or a convoy with 2.5 km between satellites.
             double angle = i * (dense ? 0.25 / 700 : 2 * Math.PI / count);
             var radial = new double3(Math.Cos(angle), 0, Math.Sin(angle));
-            body.state = new NBody.OrbitalState(radial * 700, new double3(-radial.z, 0, radial.x) * speed,
-                (float)rig.Earth.trueMass, 100, body.radius, 2.2f, Vector3.zero);
+            body.state = new NBody.OrbitalState(radial * 700, new double3(-radial.z, 0, radial.x) * speed);
         }
         var samples = new double[9];
         var timer = new System.Diagnostics.Stopwatch();
         for (int i = -2; i < samples.Length; i++)
         {
             timer.Restart();
-            step(seconds);
+            rig.BodyService.AdvancePhysics(seconds);
             timer.Stop();
             if (i >= 0) samples[i] = timer.Elapsed.TotalMilliseconds;
         }

@@ -8,18 +8,17 @@ using UnityEngine;
 /// 3) TLE
 /// 4) Constellation layouts
 /// UI field plumbing lives in PlacementFieldsUI, while placement mode/panel
-/// visibility lives in PlacementUIController. PendingSatellitePlacement names
-/// the manual-placement state where a placeholder exists but needs velocity.
+/// visibility lives in PlacementUIController.
 /// </summary>
 public class ObjectPlacementManager : MonoBehaviour
 {
     [Header("References - Core")]
     [SerializeField] private Camera _mainCamera;
     [SerializeField] private SatelliteSpawner _satelliteSpawner;
-    [SerializeField] private PendingVelocityPlacementController _pendingVelocityPlacementController;
     [SerializeField] private TutorialController _tutorialController;
 
-    private ICameraTracker _cameraTracker;
+    private PendingVelocityPlacementController _velocity;
+    private CameraController _cameraTracker;
     private UIRoot _uiRoot;
     private SimContext _ctx;
     private PlacementFieldsUI _fields;
@@ -45,37 +44,20 @@ public class ObjectPlacementManager : MonoBehaviour
     private bool _ghostObjectPlaced;
     private bool _clearingPosition;
 
-    [Header("Placement State")]
-    [SerializeField] private PendingSatellitePlacement _pendingPlacement = new();
-
-    // Public for RandomSatelliteSpawner
+    internal GameObject PendingBody => _velocity ? _velocity.PendingBody : null;
     internal SatelliteSpawner OrbitSpawner => _satelliteSpawner;
     internal int ConstellationLimit => _maxConstellationSatellites;
     private int AvailableConstellationSlots() => Math.Min(ConstellationLimit, _ctx.BodyService.RemainingSatelliteSlots);
     public double Mu => _ctx?.BodyService?.CentralBody is NBody earth && earth
-        ? PhysicsConstants.MuMeters(earth) : _mu;
+        ? PhysicsConstants.MuMeters(earth.TotalMassKilograms) : _mu;
     public double EarthRadiusMeters => _earthRadiusMeters;
     public double MetersPerUnit => _metersPerUnit;
 
-    private PendingSatellitePlacement PendingPlacement
-    {
-        get
-        {
-            if (_pendingPlacement == null)
-                _pendingPlacement = new PendingSatellitePlacement();
-
-            return _pendingPlacement;
-        }
-    }
-
-    /// <summary>
-    /// Injects the simulation context and wires dependencies + UI listeners.
-    /// Also creates and hides the ghost preview if a prefab is provided.
-    /// </summary>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx, PendingVelocityPlacementController velocity)
     {
         _ctx = ctx;
-        _cameraTracker = ctx.CameraTracker;
+        _velocity = velocity;
+        _cameraTracker = ctx.CameraController;
         _uiRoot = ctx.UIRoot;
         _tutorialController = ctx.TutorialController ?? _tutorialController;
         _fields = new PlacementFieldsUI(_uiRoot.References.placement, _uiRoot, _tutorialController, _mainCamera,
@@ -126,23 +108,14 @@ public class ObjectPlacementManager : MonoBehaviour
 
         HideGhost();
 
-        GameObject placeholder = _satelliteSpawner.CreatePlaceholder(
-            placement.Name,
-            placement.Position,
-            placement.RadiusMeters,
-            placement.Mass,
-            _pendingVelocityPlacementController,
-            placement.FuelMassKg
-        );
-
-        PendingPlacement.Set(placeholder);
-        PreviewSilently(placeholder != null ? placeholder.transform : null);
+        var placeholder = _satelliteSpawner.CreatePlaceholder(placement.Name, placement.Position, placement.RadiusMeters);
+        _velocity.ConfigurePendingPlacement(placeholder, placement.Mass, placement.RadiusMeters, placement.FuelMassKg);
+        PreviewSilently(placeholder.transform);
         SwitchManualPlacementToEarthCam();
 
         LockManualPlacementInputs(true);
 
-        if (_tutorialController != null)
-            _tutorialController.hasSatelliteBeenPlaced = true;
+        _tutorialController?.Record(RequirementType.PlaceSatellite);
 
         SetFeedback(string.Empty);
         UIHelpers.ClearSelection();
@@ -176,12 +149,9 @@ public class ObjectPlacementManager : MonoBehaviour
             return;
         }
 
-        if (_pendingVelocityPlacementController?.trajectoryRenderer?.preManeuverLine != null)
-            _pendingVelocityPlacementController.trajectoryRenderer.preManeuverLine.Clear();
-
         NBody first = null;
         int stale = 0;
-        _satelliteSpawner.BeginBulkSpawn();
+        _ctx.BodyService.BeginBulkRegistration();
         try
         {
             foreach (var item in imports)
@@ -191,7 +161,7 @@ public class ObjectPlacementManager : MonoBehaviour
                 if (Math.Abs((item.WhenUtc - item.EpochUtc).TotalDays) > 14) stale++;
             }
         }
-        finally { _satelliteSpawner.EndBulkSpawn(); }
+        finally { _ctx.BodyService.EndBulkRegistration(); }
         _satelliteSpawner.TrackBody(first);
         string subject = imports.Count == 1 ? $"'{first.name}'" : $"{imports.Count} satellites";
         string warning = stale == 0 ? "" : $" {stale} element set(s) over 14 days from epoch.";
@@ -272,7 +242,6 @@ public class ObjectPlacementManager : MonoBehaviour
     {
         ClearAllFields();
         SetFeedback(feedback);
-        PendingPlacement.Clear();
         UpdateTrackCamButtonState(false);
     }
 
@@ -291,24 +260,21 @@ public class ObjectPlacementManager : MonoBehaviour
     /// </summary>
     public void CancelPlacement()
     {
-        if (!PendingPlacement.HasSatellite) return;
-        _pendingVelocityPlacementController?.ResetVelocityManager();
+        var placeholder = PendingBody;
+        if (!placeholder) return;
+        _velocity.ResetVelocityManager();
         _cameraTracker?.BreakToFreeCam();
-        PendingPlacement.DestroyAndClear();
-        LockManualPlacementInputs(false);
-        SetFeedback(string.Empty);
+        if (Application.isPlaying) Destroy(placeholder);
+        else DestroyImmediate(placeholder);
+        FinishManualPlacement();
         OnPositionInputChanged(_fields?.PositionInput?.text);
         _uiRoot?.RefreshAllUi();
         UIHelpers.ClearSelection();
     }
 
-    /// <summary>
-    /// Clears any "pending placement" state so another manual placement can start.
-    /// </summary>
-    public void ClearPendingPlacement()
+    internal void FinishManualPlacement()
     {
         SetFeedback(string.Empty);
-        PendingPlacement.Clear();
         LockManualPlacementInputs(false);
     }
 
@@ -349,8 +315,7 @@ public class ObjectPlacementManager : MonoBehaviour
                 return;
             }
 
-            if (_tutorialController != null)
-                _tutorialController.hasPositionBeenEnteredForSatellite = true;
+            _tutorialController?.Record(RequirementType.EnterPosition);
 
             ShowGhostAt(targetPosition);
             SetFeedback(string.Empty);
@@ -376,18 +341,8 @@ public class ObjectPlacementManager : MonoBehaviour
 
     private void SwitchManualPlacementToEarthCam()
     {
-        if (_ctx?.CameraButtonProxy != null)
-        {
-            _ctx.CameraButtonProxy.EarthCam(_manualPlacementEarthCamDistance);
-            return;
-        }
-
-        if (_ctx?.CameraController != null)
-            _ctx.CameraController.SwitchToEarthCam(_manualPlacementEarthCamDistance);
-        else
-            _cameraTracker?.SwitchToEarthCam();
-
-        _ctx?.UIRoot?.RefreshAllUi();
+        _cameraTracker?.SwitchToEarthCam(_manualPlacementEarthCamDistance);
+        if (_cameraTracker?.Mode == CameraMode.Free) _ctx?.UIRoot?.RefreshAllUi();
     }
 
     private void LockManualPlacementInputs(bool locked)
@@ -407,7 +362,7 @@ public class ObjectPlacementManager : MonoBehaviour
 
     internal void ShowPositionPreview(bool visible)
     {
-        if (PendingPlacement.HasSatellite || _cameraTracker?.Mode != CameraMode.Free) return;
+        if (PendingBody != null || _cameraTracker?.Mode != CameraMode.Free) return;
         if (visible) OnPositionInputChanged(_fields?.PositionInput?.text);
         else if (_ghostObjectPlaced)
         {
@@ -443,7 +398,7 @@ public class ObjectPlacementManager : MonoBehaviour
     /// Checks whether a new placement can start (no pending velocity-set,
     /// and camera in Free mode).
     /// </summary>
-    private bool CanStartPlacement(out string error)
+    internal bool CanStartPlacement(out string error)
     {
         if (_ctx?.CanPlace == false)
         {
@@ -456,9 +411,9 @@ public class ObjectPlacementManager : MonoBehaviour
             return false;
         }
 
-        if (PendingPlacement.HasSatellite)
+        if (PendingBody != null)
         {
-            error = $"Finish setting velocity for '{PendingPlacement.SatelliteName}' first.";
+            error = $"Finish setting velocity for '{PendingBody.name}' first.";
             return false;
         }
 

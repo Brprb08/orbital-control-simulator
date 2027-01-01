@@ -41,11 +41,11 @@ public class NBodyVectorOverlayController : MonoBehaviour
 
     private UIRoot uiRoot;
 
-    public void Initialize(SimContext ctx)
+    public void Initialize(UIRoot ui, CameraController cameraController, BodyService bodies)
     {
-        uiRoot = ctx.UIRoot;
-        _cameraController = ctx.CameraController;
-        _bodyService = ctx.BodyService;
+        uiRoot = ui;
+        _cameraController = cameraController;
+        _bodyService = bodies;
         _mainCamera = Camera.main;
         ClearAll();
     }

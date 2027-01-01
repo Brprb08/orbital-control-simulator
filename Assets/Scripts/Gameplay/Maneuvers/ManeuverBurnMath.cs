@@ -81,10 +81,20 @@ public static class ManeuverBurnMath
         if (!float.IsFinite(scaledMagnitude) || !(scaledMagnitude > 0f))
             return false;
 
-        Vector3 burnDir = usesVectorDirection
-            ? vectorDirectionWorld
-            : AttitudeMath.ComputeBurnDirection(burnType, worldPos, worldVel, center,
-                ref vCache, ref hCache);
+        Vector3 burnDir = vectorDirectionWorld;
+        if (!usesVectorDirection)
+        {
+            var frame = new OrbitalFrame(worldPos - center, worldVel, ref vCache, ref hCache);
+            burnDir = burnType switch
+            {
+                BurnType.Retrograde => -frame.Prograde,
+                BurnType.RadialIn => -frame.RadialOut,
+                BurnType.RadialOut => frame.RadialOut,
+                BurnType.Normal => frame.Normal,
+                BurnType.AntiNormal => -frame.Normal,
+                _ => frame.Prograde
+            };
+        }
 
         if (!float.IsFinite(burnDir.x) || !float.IsFinite(burnDir.y) || !float.IsFinite(burnDir.z) ||
             !float.IsFinite(burnDir.sqrMagnitude))

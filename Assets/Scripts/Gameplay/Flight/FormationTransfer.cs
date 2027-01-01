@@ -22,12 +22,12 @@ internal sealed class FormationTransfer
         }
     }
 
-    internal static bool Shared(SimContext ctx,NBody leader,NBody craft,out ConstellationRecord layout)
+    internal static bool Shared(ConstellationRegistry registry,NBody leader,NBody craft,out ConstellationRecord layout)
     {
         layout=null;
-        return leader && craft && ctx.ConstellationRegistry &&
-            ctx.ConstellationRegistry.TryGetPlaneForBody(leader,out layout,out _) &&
-            ctx.ConstellationRegistry.TryGetPlaneForBody(craft,out var other,out _) && layout==other;
+        return leader && craft && registry &&
+            registry.TryGetPlaneForBody(leader,out layout,out _) &&
+            registry.TryGetPlaneForBody(craft,out var other,out _) && layout==other;
     }
 
     internal FormationTransfer(NBody leader,NBody craft,NBody earth,double epoch,ConstellationDefinition layout,
@@ -96,7 +96,7 @@ internal sealed class FormationTransfer
         if (!double.IsFinite(span) || span<=0) yield break;
         double acceleration=vehicle.Thrust/mass/SimulationUnits.MetersPerUnit;
         double budget=vehicle.Unlimited ? double.PositiveInfinity :
-            vehicle.Isp*NBody.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-fuel));
+            vehicle.Isp*PhysicsConstants.StandardGravityMetersPerSecondSquared*Math.Log(mass/(mass-fuel));
         void Sample(double depart,double flight,int laps)
         {
             if (depart<=earliest || depart+flight>epoch+Limit || flight<=0) return;

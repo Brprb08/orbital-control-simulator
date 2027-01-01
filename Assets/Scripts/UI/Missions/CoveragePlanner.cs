@@ -1,6 +1,4 @@
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -25,8 +23,7 @@ internal sealed class CoveragePlanner
     private readonly Button[] down = new Button[5], up = new Button[5], hours = new Button[CoverageSurvey.Hours];
     private readonly Button run, back, worst, missing, previous, next;
     private readonly int[] inputs = new int[5];
-    private CancellationTokenSource cancellation;
-    private Task<CoverageSurvey> forecast;
+    private readonly ForecastJob<CoverageSurvey> forecast = new();
     private CoverageSurvey score;
     private MissionDefinition mission;
     private Action returnTo, redesign;
@@ -221,10 +218,7 @@ internal sealed class CoveragePlanner
 
     internal void CancelForecast()
     {
-        cancellation?.Cancel();
-        cancellation?.Dispose();
-        cancellation = null;
-        forecast = null;
+        forecast.Cancel();
         due = -1;
     }
 
@@ -282,16 +276,13 @@ internal sealed class CoveragePlanner
                 Rules.InitializeNetwork(network);
                 var survey = new CoverageSurvey(Rules, network, radius);
                 var paths = FillTheGaps.PreviewPaths(Rules, mu * Math.Pow(SimulationUnits.MetersPerUnit, 3));
-                cancellation = new CancellationTokenSource();
-                var token = cancellation.Token;
-                forecast = Task.Run(() => FillTheGaps.Forecast(survey, paths, mu, token), token);
+                forecast.Start(token => FillTheGaps.Forecast(survey, paths, mu, token));
             }
             catch (ArgumentException e) { Invalid(e.Message); }
         }
-        if (forecast == null || !forecast.IsCompleted) return;
-        if (forecast.IsFaulted) Invalid(forecast.Exception.GetBaseException().Message);
-        else if (!forecast.IsCanceled) Present(forecast.Result);
-        CancelForecast();
+        if (!forecast.TryTake(out var result, out var error)) return;
+        if (error != null) Invalid(error.Message);
+        else Present(result);
     }
 
     private void Invalid(string message)

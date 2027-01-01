@@ -12,13 +12,9 @@ public class PendingVelocityPlacementController : MonoBehaviour
     [SerializeField] public TrajectoryRenderer trajectoryRenderer;
     [SerializeField] private TutorialController _tutorialController;
 
-    private ICameraTracker _cameraTracker;
-    private BodyService _bodyService;
-    private ObjectPlacementManager _objectPlacementManager;
     private SimContext _ctx;
 
-    [Header("Planet to Apply Velocity To")]
-    [SerializeField] public GameObject planet;
+    internal GameObject PendingBody { get; private set; }
 
     [Header("Mass Handling")]
     [SerializeField] public float placeholderMass;
@@ -34,8 +30,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
     [SerializeField, Range(0f, 90f)] private float maxTiltDegrees = 90f;
     [SerializeField, Range(0f, 2f)] private float defaultIntentSpeedScale = 1f;
 
-    private bool _isVelocitySet;
-    private bool _manualVelocityPlacementUiActive;
     private bool _usingOrbitIntentControls;
     private bool _suppressTutorialVelocityCredit;
     private Vector3 _currentVelocity;
@@ -56,8 +50,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
     [SerializeField] private float _arrowHeadRadiusVisualMultiplier = 0.6f;
     [SerializeField] private Color _arrowColor = new Color(0.3f, 1f, 1f, 1f);
 
-    public bool HasAppliedVelocity => _isVelocitySet;
-    public bool IsManualVelocityPlacementActive => _manualVelocityPlacementUiActive;
+    internal bool IsManualVelocityPlacementActive => PendingBody != null;
 
     [Header("Performance Tuning")]
     [Tooltip("Minimum time (seconds) between quick preview recomputes while editing velocity.")]
@@ -70,29 +63,22 @@ public class PendingVelocityPlacementController : MonoBehaviour
     private Vector3 _lastArrowStart, _lastArrowEnd;
     private ManualVelocityPlacementUIController _manualVelocityUi;
     private ManualVelocityPreviewController _previewController;
-    private ManualVelocityLaunchService _launchService;
 
     private const float DefaultPlaceholderMass = 400000f;
     private const float MinVelocityToApplySqr = SimulationLimits.MinPlacementSpeedSquared;
     private const float DefaultVelocityScale = 1f;
 
-    private bool HasPendingPlacement() => _manualVelocityPlacementUiActive && planet != null;
-
     /// <summary>
     /// Binds references from the sim context, wires up UI and input handlers,
     /// and sets up the runtime arrow.
     /// </summary>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx, ManualVelocityPlacementUIController velocityUI)
     {
         _ctx = ctx;
         trajectoryRenderer = ctx.TrajectoryRenderer ?? trajectoryRenderer;
-        _objectPlacementManager = ctx.ObjectPlacementManager;
-        _cameraTracker = ctx.CameraTracker;
         _tutorialController = ctx.TutorialController ?? _tutorialController;
-        _bodyService = ctx.BodyService;
-        _manualVelocityUi = ctx.ManualVelocityPlacementUIController;
+        _manualVelocityUi = velocityUI;
         SubscribeManualVelocityUi();
-        _launchService = new ManualVelocityLaunchService(_ctx, _bodyService, _cameraTracker);
 
         EnsureDirectionArrow();
         _directionArrow.Hide();
@@ -101,14 +87,13 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
         _previewController = new ManualVelocityPreviewController(
             this,
-            () => trajectoryRenderer,
-            () => _ctx?.BodyService,
+            trajectoryRenderer,
+            ctx.BodyService,
             _minPreviewInterval,
             _directionAngleThresholdDeg,
             _speedThreshold,
             _longPreviewDelay
         );
-        _manualVelocityPlacementUiActive = false;
         _orbitIntent.Reset(defaultIntentSpeedScale);
 
         _manualVelocityUi?.ClearManualOrbitReadout();
@@ -120,21 +105,20 @@ public class PendingVelocityPlacementController : MonoBehaviour
         UnsubscribeManualVelocityUi();
     }
 
-    public void ConfigurePendingPlacement(GameObject pendingPlanet, float mass, Vector3 radiusMeters,
+    public void ConfigurePendingPlacement(GameObject placeholder, float mass, Vector3 radiusMeters,
         double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
     {
         ResetVelocityManager();
-        planet = pendingPlanet;
+        PendingBody = placeholder;
         placeholderMass = mass;
         placeholderFuelMassKg = fuelMassKg;
         placeholderRadiusMeters = radiusMeters;
-        _manualVelocityPlacementUiActive = pendingPlanet != null;
         ResetOrbitIntentState();
 
-        if (pendingPlanet != null && !pendingPlanet.TryGetComponent(out PendingVelocityPlacementMarker _))
-            pendingPlanet.AddComponent<PendingVelocityPlacementMarker>();
+        if (placeholder != null && !placeholder.TryGetComponent(out PendingVelocityPlacementMarker _))
+            placeholder.AddComponent<PendingVelocityPlacementMarker>();
 
-        _manualVelocityUi?.SetPendingInteractable(pendingPlanet != null);
+        _manualVelocityUi?.SetPendingInteractable(placeholder != null);
 
         _suppressTutorialVelocityCredit = true;
         try
@@ -235,13 +219,13 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
     private void RestageOrbitIntent(bool syncSpeedSlider = true)
     {
-        if (!HasPendingPlacement())
+        if (!IsManualVelocityPlacementActive)
             return;
 
         NBody central = GetCentralBody();
         if (!ManualVelocityIntentResolver.TryResolve(
                 _orbitIntent,
-                planet != null ? planet.transform : null,
+                PendingBody.transform,
                 central,
                 maxTiltDegrees,
                 out ManualVelocityIntentResult resolved,
@@ -262,7 +246,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
     private void RefreshBaseDirectionButtonState()
     {
-        _manualVelocityUi?.RefreshBaseDirection(HasPendingPlacement(), _orbitIntent.BaseDirection);
+        _manualVelocityUi?.RefreshBaseDirection(IsManualVelocityPlacementActive, _orbitIntent.BaseDirection);
     }
 
     private void RefreshOrbitIntentButtonStates()
@@ -288,12 +272,8 @@ public class PendingVelocityPlacementController : MonoBehaviour
         if (_currentVelocity.sqrMagnitude > MinVelocityToApplySqr)
             _stagedDirection = _currentVelocity.normalized;
 
-        if (!_suppressTutorialVelocityCredit &&
-            _tutorialController != null &&
-            _tutorialController.inTutorialMode)
-        {
-            _tutorialController.hasAddVelocity = true;
-        }
+        if (!_suppressTutorialVelocityCredit)
+            _tutorialController?.Record(RequirementType.AddVelocity);
 
         _manualVelocityUi?.SyncVelocityInput(_currentVelocity);
         if (syncSpeedSlider)
@@ -313,13 +293,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
         RefreshOrbitIntentButtonStates();
     }
 
-    private NBody GetCentralBody()
-    {
-        if (_bodyService != null && _bodyService.CentralBody != null)
-            return _bodyService.CentralBody;
-
-        return _ctx?.BodyService != null ? _ctx.BodyService.CentralBody : null;
-    }
+    private NBody GetCentralBody() => _ctx?.BodyService?.CentralBody;
 
     /// <summary>
     /// Makes sure there is a RuntimeArrow instance and applies basic styling.
@@ -342,7 +316,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
     /// </summary>
     public void OnSpeedSliderChanged(float value)
     {
-        if (!HasPendingPlacement())
+        if (!IsManualVelocityPlacementActive)
             return;
 
         if (_usingOrbitIntentControls)
@@ -362,8 +336,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
                 return;
             }
 
-            if (_tutorialController != null && _tutorialController.inTutorialMode)
-                _tutorialController.hasAddVelocity = true;
+            _tutorialController?.Record(RequirementType.AddVelocity);
 
             _manualVelocityUi?.SyncVelocityInputFromSlider(_currentVelocity);
 
@@ -379,7 +352,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
     /// </summary>
     private void OnVelocityInputChanged(string inputText)
     {
-        if (!HasPendingPlacement())
+        if (!IsManualVelocityPlacementActive)
             return;
 
         _usingOrbitIntentControls = false;
@@ -391,8 +364,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
             _currentVelocity = newVelocity;
             if (_currentVelocity.sqrMagnitude > MinVelocityToApplySqr)
                 _stagedDirection = _currentVelocity.normalized;
-            if (_tutorialController != null && _tutorialController.inTutorialMode)
-                _tutorialController.hasAddVelocity = true;
+            _tutorialController?.Record(RequirementType.AddVelocity);
             _sliderSpeed = _currentVelocity.magnitude;
             _manualVelocityUi?.SyncSpeedSlider(_usingOrbitIntentControls, _orbitIntent.SpeedTrimScale, _sliderSpeed);
             RefreshSetVelocityButtonState();
@@ -414,7 +386,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
     }
 
     /// <summary>
-    /// Button callback: applies the currently staged velocity to the planet.
+    /// Button callback: applies the currently staged velocity to the satellite.
     /// </summary>
     private void ApplyStagedVelocity()
     {
@@ -432,12 +404,12 @@ public class PendingVelocityPlacementController : MonoBehaviour
     }
 
     /// <summary>
-    /// Makes sure the planet has an NBody (and attitude) and then
+    /// Makes sure the satellite has an NBody (and attitude) and then
     /// actually applies the velocity, registers it, and hands it off to tracking.
     /// </summary>
     public void ApplyVelocityToPlanet(Vector3 velocityToApply)
     {
-        if (!HasPendingPlacement()) return;
+        if (!IsManualVelocityPlacementActive) return;
         if (velocityToApply.sqrMagnitude <= MinVelocityToApplySqr)
         {
             RefreshSetVelocityButtonState();
@@ -445,8 +417,10 @@ public class PendingVelocityPlacementController : MonoBehaviour
             return;
         }
 
-        ManualVelocityLaunchResult result = _launchService.TryLaunch(
-            planet,
+        var result = ManualVelocityLaunch.TryLaunch(
+            _ctx.BodyService,
+            _ctx.CanPlace,
+            PendingBody,
             velocityToApply,
             placeholderMass,
             placeholderRadiusMeters,
@@ -461,23 +435,21 @@ public class PendingVelocityPlacementController : MonoBehaviour
             return;
         }
 
+        PendingBody = null;
+        _ctx.CameraController?.TrackBody(result.Body);
+        _ctx.CameraController?.ReturnToTracking();
         _previewController?.CancelLongPreview();
 
-        if (_tutorialController != null && _tutorialController.inTutorialMode)
-            _tutorialController.hasSetVelocity = true;
+        _tutorialController?.Record(RequirementType.SetVelocity);
 
-        trajectoryRenderer?.RequestFullOrbitPass();
-        planet = null;
         placeholderRadiusMeters = default;
-        _isVelocitySet = true;
-        _manualVelocityPlacementUiActive = false;
         _orbitIntent.SelectSpeedIntent(ManualOrbitSpeedIntentSelection.None);
         RefreshSpeedIntentButtonStates();
         RefreshBaseDirectionButtonState();
 
         _directionArrow.Hide();
         _manualVelocityUi?.ClearManualOrbitReadout();
-        _objectPlacementManager?.ClearPendingPlacement();
+        _ctx.ObjectPlacementManager?.FinishManualPlacement();
         SetVelocityFeedback("Satellite launched and tracked. Open maneuver controls to plan a burn.");
         EventSystem.current?.SetSelectedGameObject(null);
 
@@ -487,13 +459,13 @@ public class PendingVelocityPlacementController : MonoBehaviour
     }
 
     /// <summary>
-    /// Rebuilds the arrow from the current staged direction and planet position.
+    /// Rebuilds the arrow from the current staged direction and satellite position.
     /// </summary>
     private void UpdateArrowFromCurrent()
     {
-        if (planet == null || _directionArrow == null) return;
+        if (PendingBody == null || _directionArrow == null) return;
 
-        Vector3 startPos = planet.transform.position;
+        Vector3 startPos = PendingBody.transform.position;
         Vector3 dir = (_stagedDirection.sqrMagnitude > MinVelocityToApplySqr) ? _stagedDirection : Vector3.forward;
         Vector3 end = startPos + dir * GetArrowLength();
         ShowArrowCached(startPos, end);
@@ -504,8 +476,8 @@ public class PendingVelocityPlacementController : MonoBehaviour
         if (placeholderRadiusMeters != Vector3.zero)
             return SatelliteSizing.ResolveVisualScaleUnits(placeholderRadiusMeters);
 
-        return planet != null
-            ? Mathf.Max(planet.transform.localScale.x, SatelliteSizing.MinVisualScale)
+        return PendingBody != null
+            ? Mathf.Max(PendingBody.transform.localScale.x, SatelliteSizing.MinVisualScale)
             : SatelliteSizing.MinVisualScale;
     }
 
@@ -531,7 +503,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
     private bool CanApplyCurrentVelocity()
     {
-        return HasPendingPlacement() && PlacementSafety.TryValidateVelocity(_currentVelocity, out _);
+        return IsManualVelocityPlacementActive && PlacementSafety.TryValidateVelocity(_currentVelocity, out _);
     }
 
     private void RefreshSetVelocityButtonState()
@@ -558,45 +530,18 @@ public class PendingVelocityPlacementController : MonoBehaviour
     {
         float massForPreview = (float)(((placeholderMass > 0f) ? placeholderMass : DefaultPlaceholderMass) + placeholderFuelMassKg);
         _previewController?.RequestPreview(
-            HasPendingPlacement(),
-            planet,
+            IsManualVelocityPlacementActive,
+            PendingBody,
             _currentVelocity,
             _stagedDirection,
             massForPreview
         );
     }
 
-    /// <summary>
-    /// Clears manual velocity state, hides visuals, and throws away any ghost previews.
-    /// </summary>
-    public void ClearManualArtifacts()
+    internal void ResetVelocityManager()
     {
         _previewController?.CancelLongPreview();
-        _isVelocitySet = false;
-        _manualVelocityPlacementUiActive = false;
-        _orbitIntent.SelectSpeedIntent(ManualOrbitSpeedIntentSelection.None);
-        RefreshOrbitIntentButtonStates();
-        _directionArrow.Hide();
-        _manualVelocityUi?.ClearManualOrbitReadout();
-        SetVelocityFeedback(string.Empty);
-
-        ResetVelocityControls();
-        planet = null;
-        placeholderRadiusMeters = default;
-
-        trajectoryRenderer?.ClearPreview();
-        trajectoryRenderer?.ClearPreManeuverOrbit();
-        RefreshPlacementUi();
-    }
-
-    /// <summary>
-    /// Resets high-level state so the velocity flow can run again for a new body.
-    /// </summary>
-    public void ResetVelocityManager()
-    {
-        _previewController?.CancelLongPreview();
-        _isVelocitySet = false;
-        _manualVelocityPlacementUiActive = false;
+        PendingBody = null;
         _currentVelocity = Vector3.zero;
         _stagedDirection = Vector3.zero;
         _sliderSpeed = 0f;
@@ -604,7 +549,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         placeholderMass = 0f;
         placeholderFuelMassKg = 0.0;
         placeholderRadiusMeters = default;
-        planet = null;
 
         ResetVelocityControls();
         if (_directionArrow != null)
@@ -625,8 +569,8 @@ public class PendingVelocityPlacementController : MonoBehaviour
 
     private float GetKilometersPerUnit()
     {
-        if (_objectPlacementManager != null)
-            return (float)(_objectPlacementManager.MetersPerUnit / (double)SimulationUnits.MetersPerKilometer);
+        if (_ctx?.ObjectPlacementManager is ObjectPlacementManager placement && placement)
+            return (float)(placement.MetersPerUnit / (double)SimulationUnits.MetersPerKilometer);
 
         return SimulationUnits.KilometersPerUnit;
     }
@@ -634,7 +578,7 @@ public class PendingVelocityPlacementController : MonoBehaviour
     private void RefreshManualOrbitReadout()
     {
         _manualVelocityUi?.RefreshManualOrbitReadout(
-            planet,
+            PendingBody,
             _currentVelocity,
             GetCentralBody(),
             GetKilometersPerUnit(),
@@ -667,8 +611,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _manualVelocityUi.ClearTiltRequested += ClearTiltModifier;
         _manualVelocityUi.ClearOrbitShapeRequested += ClearOrbitShapeModifiers;
         _manualVelocityUi.ApplyVelocityRequested += ApplyStagedVelocity;
-        _manualVelocityUi.ClearManualArtifactsRequested += ClearManualArtifacts;
-        _manualVelocityUi.ResetVelocityRequested += ResetVelocityManager;
         _manualVelocityUi.SpeedSliderChanged += OnSpeedSliderChanged;
         _manualVelocityUi.VelocityTextChanged += OnVelocityInputChanged;
     }
@@ -692,8 +634,6 @@ public class PendingVelocityPlacementController : MonoBehaviour
         _manualVelocityUi.ClearTiltRequested -= ClearTiltModifier;
         _manualVelocityUi.ClearOrbitShapeRequested -= ClearOrbitShapeModifiers;
         _manualVelocityUi.ApplyVelocityRequested -= ApplyStagedVelocity;
-        _manualVelocityUi.ClearManualArtifactsRequested -= ClearManualArtifacts;
-        _manualVelocityUi.ResetVelocityRequested -= ResetVelocityManager;
         _manualVelocityUi.SpeedSliderChanged -= OnSpeedSliderChanged;
         _manualVelocityUi.VelocityTextChanged -= OnVelocityInputChanged;
     }

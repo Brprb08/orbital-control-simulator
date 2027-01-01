@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Unity.Mathematics;
 using UnityEngine;
@@ -42,8 +43,35 @@ internal static class ScenarioSnapshot
     }
 
     // Version 2 stores the displayed plan separately. Emit each queue exactly once.
-    internal static ScenarioPlan.Command[] CaptureOrders(NBody body, ScenarioPlan plan) =>
-        plan != null && body.ScenarioId == plan.body ? null : body.CaptureOnboard();
+    internal static ScenarioPlan.Command[] CaptureOrders(NBody body, ScenarioPlan plan = null) =>
+        body.Onboard.Count == 0 || body.ScenarioId == plan?.body ? null :
+            body.Onboard.Select(ScenarioPlan.Command.FromOnboard).ToArray();
+
+    internal static void RestoreOrders(NBody body, ScenarioPlan.Command[] orders)
+    {
+        if (orders == null) return;
+        foreach (var command in orders)
+            body.Onboard.Schedule(ScenarioPlan.ManualNode(body, command));
+    }
+
+    internal static void RestorePlan(ScenarioPlan plan, SimContext ctx, Dictionary<string, NBody> bodies)
+    {
+        var body = bodies[plan.body];
+        if (ctx.CameraController.CurrentBody != body) ctx.CameraController.TrackBody(body);
+        var manager = ctx.ManeuverNodeManager;
+        if (plan.target == null)
+        {
+            RestoreOrders(body, plan.burns);
+            manager.AttachSchedule(body);
+            return;
+        }
+
+        var target = bodies[plan.target];
+        double now = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
+        var result = plan.RebuildEncounter(body, target, ctx.BodyService, now);
+        if (!manager.InstallSchedule(body, target, result, now, ManeuverNodeManager.ScheduleSource.Restore))
+            throw new InvalidDataException("Could not restore the scheduled rendezvous burns.");
+    }
 
     internal static ScenarioData Capture(SimContext ctx, string name, string created)
     {
@@ -51,11 +79,11 @@ internal static class ScenarioSnapshot
         var cam = ctx.CameraMovement;
         var earth = ctx.BodyService.CentralBody;
         var now = DateTime.UtcNow.ToString("O");
-        var plan = ctx.ManeuverNodeManager.CapturePlan();
+        var plan = ScenarioPlan.Capture(ctx.ManeuverNodeManager);
         var craft = new List<ScenarioData.Craft>(ctx.BodyService.SatelliteCount);
-        foreach (var b in ctx.BodyService.Bodies)
+        foreach (var b in ctx.BodyService.Satellites)
         {
-            if (!b || b.isReferenceOrbit || !b.CompareTag("Satellite")) continue;
+            if (!b || b.isReferenceOrbit) continue;
             if (b.isThrusting || clock.IsPendingRemoval(b))
                 throw new InvalidOperationException("Finish the burn or wait for impact cleanup first.");
             var att = b.GetComponent<AttitudeController>();
@@ -65,7 +93,7 @@ internal static class ScenarioSnapshot
                 id=b.ScenarioId, name=b.name,
                 positionM=SI(b.state.position-earth.state.position), velocityMps=SI(b.state.velocity-earth.state.velocity),
                 radiusM=b.radius*(float)Unit, dryKg=b.DryMassKilograms, fuelKg=b.FuelMassKilograms,
-                fuelReferenceKg=b.FuelReferenceKg, orders=CaptureOrders(b,plan), history=b.CommandHistory.ToArray(),
+                fuelReferenceKg=b.FuelReferenceKg, orders=CaptureOrders(b,plan), history=b.Onboard.History.ToArray(),
                 throttle=b.ThrustScale, thrustN=b.EngineThrustNewtons, ispS=b.SpecificImpulseSeconds,
                 unlimited=b.UnlimitedPropellant, deltaVMps=b.DeliveredDeltaVMetersPerSecond,
                 density=b.atmosphericDensity0, dragAreaM2=b.ConfiguredArea, dragCoefficient=b.dragCoefficient,
@@ -86,7 +114,7 @@ internal static class ScenarioSnapshot
         }
         var communications = CommunicationsSnapshot.Capture(ctx);
         ctx.UIRoot.CaptureCommunicationsView(communications);
-        var tracked = ctx.CameraTracker.CurrentBody;
+        var tracked = ctx.CameraController.CurrentBody;
         return new ScenarioData
         {
             enableJ2=ctx.EnableJ2, disableDrag=ctx.DisableDrag,
@@ -94,7 +122,7 @@ internal static class ScenarioSnapshot
             saveVersion=2, workspace=ctx.UIRoot.CaptureWorkspace(), plan=plan, name=name, gameVersion=Application.version, createdUtc=created ?? now, modifiedUtc=now,
             simulationSeconds=clock.SimulationTimeSeconds, step=clock.simulationStep, earthRotation=Rot(earth.transform.rotation),
             paused=ctx.TimeController.Paused, warp=ctx.TimeController.SavedScale,
-            cameraMode=(int)ctx.CameraTracker.Mode, selectedId=tracked && !tracked.isCentralBody ? tracked.ScenarioId : null,
+            cameraMode=(int)ctx.CameraController.Mode, selectedId=tracked && !tracked.isCentralBody ? tracked.ScenarioId : null,
             formation = ctx.Approaches?.CaptureFormation(clock.SimulationTimeSeconds),
             distance=cam.distance, pivotRotation=Rot(cam.cameraPivotTransform.rotation),
             cameraRotation=Rot(cam.cameraTransform.rotation), cameraPosition=Vec(cam.cameraTransform.position),
@@ -114,7 +142,7 @@ internal static class ScenarioSnapshot
             data.utcTicks != 0 && data.sidereal, data.utcTicks != 0 && data.dynamicSun);
         var byId = new Dictionary<string,NBody>();
         var designs = data.constellations.ToDictionary(d => d.id);
-        spawner.BeginBulkSpawn();
+        ctx.BodyService.BeginBulkRegistration();
         try
         {
             foreach (var c in data.satellites)
@@ -132,12 +160,10 @@ internal static class ScenarioSnapshot
                 b.dragCoefficient = c.dragCoefficient;
                 b.atmosphericDensity0 = c.density;
                 b.cumulativeDeltaVUsed = c.deltaVMps/1000;
-                b.state.position = pos;
-                b.state.velocity = vel;
-                b.state.radius = b.radius;
-                b.state.dragCoefficient = b.dragCoefficient;
+                b.state = new NBody.OrbitalState(pos, vel);
                 b.SyncAfterBatch();
-                b.LoadOnboard(c);
+                b.Onboard.RestoreHistory(c.history);
+                RestoreOrders(b, c.orders);
                 SatelliteSizing.ApplyVisualScale(b);
                 b.transform.rotation = Rot(c.rotation);
                 var att = b.GetComponent<AttitudeController>();
@@ -157,16 +183,13 @@ internal static class ScenarioSnapshot
                 ctx.ConstellationRegistry.RegisterConstellation(group.Key,designs[group.Key].Definition(),
                     group.OrderBy(c => c.plane).ThenBy(c => c.slot).Select(c => byId[c.id]).ToArray());
         }
-        finally { spawner.EndBulkSpawn(); }
-        ctx.BodyDropdownManager.RebuildOptionsAndSelection();
+        finally { ctx.BodyService.EndBulkRegistration(); }
         CommunicationsSnapshot.Restore(ctx, data.communications, byId);
         ctx.UIRoot.RestoreCommunicationsView(data.communications, byId);
         var cam=ctx.CameraMovement;
         if (data.cameraMode == (int)CameraMode.Free || byId.Count == 0)
         {
-            ctx.CameraController.BreakToFreeCam();
-            cam.cameraTransform.SetPositionAndRotation(Vec(data.cameraPosition),Rot(data.cameraRotation));
-            ctx.FreeCamera.TogglePlacementMode(true);
+            ctx.CameraController.RestoreFreeView(Vec(data.cameraPosition), Rot(data.cameraRotation));
         }
         else
         {
@@ -178,11 +201,11 @@ internal static class ScenarioSnapshot
         ctx.TimeController.SetTimeScale(data.warp);
         if (!ctx.TimeController.Paused) ctx.TimeController.TogglePause();
         ctx.UIRoot.RefreshAllUi();
-        if (data.plan != null) ctx.ManeuverNodeManager.RestorePlan(data.plan,byId);
+        if (data.plan != null) RestorePlan(data.plan, ctx, byId);
         RestoreSpacing(data,ctx,byId);
         ctx.Approaches?.RestoreFormation(data.formation, byId);
         NBody observed = null;
-        if (data.workspace?.rendezvousTarget != null && ctx.CameraTracker.CurrentBody?.ScenarioId == data.selectedId)
+        if (data.workspace?.rendezvousTarget != null && ctx.CameraController.CurrentBody?.ScenarioId == data.selectedId)
             byId.TryGetValue(data.workspace.rendezvousTarget, out observed);
         ctx.UIRoot.RestoreWorkspace(data.workspace, observed);
     }

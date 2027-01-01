@@ -21,7 +21,7 @@ public sealed partial class ConstellationRegistry : MonoBehaviour
     public IReadOnlyList<ConstellationRecord> Constellations => constellations;
     internal int MemberCount => planeByBody.Count;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         Unsubscribe();
         context = ctx;
@@ -152,6 +152,9 @@ public sealed partial class ConstellationRegistry : MonoBehaviour
 
         return TryGetConstellation(plane.ConstellationId, out constellation);
     }
+
+    internal ConstellationRecord GroupOf(NBody body) =>
+        body && TryGetPlaneForBody(body, out var group, out _) ? group : null;
 
     public bool IsConstellationMember(NBody body)
     {

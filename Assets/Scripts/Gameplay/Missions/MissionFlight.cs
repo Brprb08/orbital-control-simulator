@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Objective = MissionDefinition.Objective;
 using Unity.Mathematics;
 using UnityEngine;
@@ -44,7 +45,7 @@ internal sealed class MissionFlight
         : Coverage != null ? Math.Max(0, Mission.Target - Coverage.Percent(Coverage.WorstHour))
         : Hold?.RangeKm ?? Mission.Error(Apogee, Perigee, current);
 
-    public MissionFlight(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
+    internal MissionFlight(SimContext context, SatelliteSpawner spawner, MissionDefinition mission)
         : this(context, mission, Spawn(context, spawner, mission))
     {
         // Earth view keeps the entire objective in sight without changing which
@@ -69,13 +70,13 @@ internal sealed class MissionFlight
         var earth = context.BodyService.CentralBody;
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
         if (mission.Rules.UsesWorkspace)
-            context.Sky = new SimulationSky(context, SimulationSky.FindSun(), mission.Rules.StartUtc);
+            context.Sky = new SimulationSky(context.BodyRuntimeCoordinator, SimulationSky.FindSun(), mission.Rules.StartUtc);
 
         // A seeded fleet already has a lead spacecraft. Keep its exact state and propulsion.
         NBody ship;
         if (mission.Rules.Constellation is { } design)
         {
-            var members = ConstellationGenerator.Generate(design, PhysicsConstants.MuMeters(earth),
+            var members = ConstellationGenerator.Generate(design, PhysicsConstants.MuMeters(earth.TotalMassKilograms),
                 SimulationUnits.MetersPerUnit, spawner.RemainingSatelliteSlots);
             ship = spawner.SpawnConstellation(new PlacementSpawnBuilder.ConstellationSpawnData(design, members), out var error);
             if (!ship) throw new InvalidOperationException(error);
@@ -92,7 +93,7 @@ internal sealed class MissionFlight
         }
         if (mission.IsEncounter)
         {
-            foreach (var member in context.BodyService.GetSatellites())
+            foreach (var member in context.BodyService.Satellites)
                 if (!member.TrySetUnlimitedPropellant(false) || !member.TryConfigurePropulsion(1000, MissionDefinition.Isp))
                     throw new InvalidOperationException("Could not configure the encounter fleet.");
             return (ship, EncounterFlight.SpawnTraffic(context, spawner, ship, mu));
@@ -125,7 +126,8 @@ internal sealed class MissionFlight
         Partner = crew.relay;
         if (mission.IsCoverage)
         {
-            fleet = ctx.BodyService.GetSatellites();
+            // Coverage is scored against the original fleet, including lost spacecraft.
+            fleet = ctx.BodyService.Satellites.ToArray();
             Coverage = new CoverageSurvey(mission.Rules, ctx.Uplinks.Stations, (float)radius);
             if (fleet.Count != Coverage.Total) throw new InvalidOperationException("Starting fleet is incomplete.");
             // The challenge is to design the orbits before launch. Fly passive payloads.
@@ -220,7 +222,7 @@ internal sealed class MissionFlight
         UnlimitedFuel = Ship.UnlimitedPropellant;
         ThrustNewtons = Ship.EffectiveThrustNewtons;
         IspSeconds = Ship.SpecificImpulseSeconds;
-        var orbit = OrbitalCalculations.TryParams(Ship, ctx.BodyService);
+        var orbit = BodyOrbit.Parameters(Ship, ctx.BodyService);
         double delivered = Ship.DeliveredDeltaVMetersPerSecond;
         double increment = delivered - DeltaV;
         current = orbit;

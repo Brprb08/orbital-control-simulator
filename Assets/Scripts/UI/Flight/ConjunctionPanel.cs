@@ -186,7 +186,7 @@ internal sealed class ConjunctionPanel
         open();
         Hide();
         panel.gameObject.SetActive(true);
-        flipped = !alert.A.HasUsableThrust || (alert.B.HasUsableThrust && ctx.CameraTracker.CurrentBody == alert.B);
+        flipped = !alert.A.HasUsableThrust || (alert.B.HasUsableThrust && ctx.CameraController.CurrentBody == alert.B);
         direction = 0;
         delay = 2;
         amount = 3;
@@ -249,7 +249,7 @@ internal sealed class ConjunctionPanel
         otherOrder = null;
         if (ctx.GroundControl && review.Error == null)
         {
-            var route = new GroundUplinks.Coordination(ctx.Uplinks, new[] { Ship }, command.Delay, Ship);
+            var route = new UplinkForecast(ctx.Uplinks, new[] { Ship }, command.Delay, Ship);
             while (route.Step()) { }
             otherOrder = ctx.Uplinks.CanDefer(route.Competing) ? route.Competing : null;
             if (otherOrder != previousOrder) yielding = false;
@@ -257,7 +257,7 @@ internal sealed class ConjunctionPanel
                 (route.ContactEnd < 0 ? "" : $" to +{route.ContactEnd:0.#} s");
             if (otherOrder != null && yielding)
             {
-                route = new GroundUplinks.Coordination(ctx.Uplinks, new[] { Ship }, command.Delay, Ship, otherOrder, command.Delay);
+                route = new UplinkForecast(ctx.Uplinks, new[] { Ship }, command.Delay, Ship, otherOrder, command.Delay);
                 while (route.Step()) { }
             }
             bool received = route.Receipts.TryGetValue(Ship, out double eta);

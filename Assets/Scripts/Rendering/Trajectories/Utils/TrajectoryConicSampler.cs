@@ -19,8 +19,8 @@ public static class TrajectoryConicSampler
         int sampleCount,
         out Vector3[] points)
     {
-        return TrySampleBoundOrbit(ToDouble3(startPosition), ToDouble3(startVelocity),
-            ToDouble3(centralPosition), centralMass, sampleCount, out points);
+        return TrySampleBoundOrbit(startPosition.ToDouble3(), startVelocity.ToDouble3(),
+            centralPosition.ToDouble3(), centralMass, sampleCount, out points);
     }
 
     public static bool TrySampleBoundOrbit(double3 startPosition, double3 startVelocity,
@@ -116,10 +116,5 @@ public static class TrajectoryConicSampler
         points[0] = new Vector3((float)startPosition.x, (float)startPosition.y, (float)startPosition.z);
         points[^1] = points[0];
         return true;
-    }
-
-    private static double3 ToDouble3(Vector3 value)
-    {
-        return new double3(value.x, value.y, value.z);
     }
 }

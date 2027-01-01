@@ -2,6 +2,7 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using static FlightControls;
 
 internal sealed partial class GroundTrackMap
 {
@@ -10,14 +11,13 @@ internal sealed partial class GroundTrackMap
     // A footprint illustrates the focused site's elevation rule. Other sites
     // still use their own rules for contact, forecasts and uploads.
     private int FootprintStation => stations.Count == 0 ? -1 : Math.Max(0, FocusStation);
-    internal CoverageMask FootprintMask => FootprintStation < 0 ? Mask : StationRuleAt(FootprintStation).Mask;
+    internal CoverageMask FootprintMask => ctx.Uplinks.FootprintMask(FocusStation);
     private bool HasLocalMinimum(int index) => index >= 0 &&
         stations.HasLocalMask(index);
     private enum ConeMode { Off, Single, Constellation }
     private ConeMode cones;
     internal bool ConeEnabled => cones != ConeMode.Off;
     internal bool ConstellationCones => cones == ConeMode.Constellation;
-    internal NBody Selected => selected;
     private RectTransform panel;
     private Slider beam, minimum;
     private TMP_Text editMinimum;
@@ -44,7 +44,7 @@ internal sealed partial class GroundTrackMap
         slider.interactable = stations.Editable;
         slider.onValueChanged.AddListener(_ =>
         {
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
             stations.SetMask(beam.value, minimum.value);
         });
         return slider;
@@ -52,7 +52,7 @@ internal sealed partial class GroundTrackMap
 
     internal void CycleCones()
     {
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         cones = cones switch
         {
             ConeMode.Off => ConeMode.Single,
@@ -90,7 +90,7 @@ internal sealed partial class GroundTrackMap
     internal void TickFlightCommunications(bool available)
     {
         if (!FlightCommunications) return;
-        var body=ctx.CameraTracker.CurrentBody;
+        var body=ctx.CameraController.CurrentBody;
         var earth=ctx.BodyService.CentralBody;
         if (!available || !body || !earth || body==earth)
         {
@@ -108,7 +108,7 @@ internal sealed partial class GroundTrackMap
         Button("Communications", 275, 531, 178, () =>
         {
             CloseSurvey();
-            CloseAnalysis();
+            analysis.Close();
             panel.gameObject.SetActive(!panel.gameObject.activeSelf);
             if (panel.gameObject.activeSelf && plot.Selected >= 0 && plot.Selected < plot.Positions.Count)
             {
@@ -139,7 +139,7 @@ internal sealed partial class GroundTrackMap
         GlobeDisplayLabel=Button("Globe display",0,-234,400,()=>GlobeDisplayChanged?.Invoke(),panel);
         Button("Reset", -105, -300, 190, () =>
         {
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
             if (stations.Editable)
             {
                 beam.value = 180;

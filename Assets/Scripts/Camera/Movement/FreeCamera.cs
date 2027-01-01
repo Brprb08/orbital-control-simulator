@@ -20,13 +20,9 @@ public class FreeCamera : MonoBehaviour
     private float yaw = 0f;
     private float pitch = 0f;
 
-    private SimContext ctx;
+    private UIRoot ui;
 
-    /// <summary>Injects references from the simulation context.</summary>
-    public void Initialize(SimContext ctx)
-    {
-        this.ctx = ctx;
-    }
+    public void Initialize(UIRoot ui) => this.ui = ui;
 
     private void OnDisable()
     {
@@ -36,7 +32,7 @@ public class FreeCamera : MonoBehaviour
     void Update()
     {
         MovedHorizontally = RotatedThisFrame = false;
-        if (!isFreeMode || UIHelpers.EditingField || ctx?.UIRoot?.FlightViewCovered == true)
+        if (!isFreeMode || UIHelpers.EditingField || ui?.FlightViewCovered == true)
         {
             rotating = false;
             return;

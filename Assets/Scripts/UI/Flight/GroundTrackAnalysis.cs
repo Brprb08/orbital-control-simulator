@@ -1,31 +1,52 @@
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 using TMPro;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
+using static FlightControls;
+using Scope = GroundTrackSelection.Scope;
 
-internal sealed partial class GroundTrackMap
+internal sealed partial class GroundTrackAnalysis
 {
+    private readonly SimContext ctx;
+    private readonly GroundTrackSelection selection;
+    private readonly RawImage earth;
+    private readonly UnityEngine.Events.UnityAction nextSite;
+    private readonly Action<bool> showMapLabels;
+    private GroundStations stations => ctx.Uplinks.Stations;
+    private GroundTrackPlot plot;
+    private bool preview;
     private RectTransform analysis;
+
+    internal GroundTrackAnalysis(SimContext context, GroundTrackSelection selection, RawImage earth,
+        UnityEngine.Events.UnityAction nextSite, Action<bool> showMapLabels)
+    {
+        ctx = context;
+        this.selection = selection;
+        this.earth = earth;
+        this.nextSite = nextSite;
+        this.showMapLabels = showMapLabels;
+    }
+
+    internal static string ModelLabel(SimContext context) =>
+        (context.EnableJ2 ? "J2 gravity" : "Point gravity") + (context.DisableDrag ? "" : " + drag");
+
     private TMP_Text analysisScope, liveArea, liveSites, prediction, stationStats, timelineLabel, forecastAge, method;
     private Button nextStation;
     private readonly Image[] periods = new Image[3];
     private readonly int[] durations = { 1, 6, 24 };
     private int hours = 6;
     private CoverageAnalysis.Grid areaGrid;
-    private CancellationTokenSource cancelForecast;
-    private Task<CoverageAnalysis.Report> job;
+    private readonly ForecastJob<CoverageAnalysis.Report> job = new();
     private CoverageAnalysis.Report forecast;
     private float startAfter, nextAreaUpdate;
     private double epoch;
     private int displayedAge;
     private int lastCount, lastSites, lastFocus;
     private bool pendingAnalysis;
-    private bool Analyzing => analysis && analysis.gameObject.activeSelf;
+    internal bool Visible => analysis && analysis.gameObject.activeSelf;
 
-    private void BuildAnalysis()
+    private void BuildAnalysis(RectTransform frame)
     {
         analysis = Box(frame, "Coverage analysis", 470, 0, 574, 748);
         analysis.gameObject.AddComponent<Image>().color = new Color32(4, 20, 35, 253);
@@ -36,29 +57,23 @@ internal sealed partial class GroundTrackMap
             return row;
         }
         Text(analysis, Cyan + "COVERAGE ANALYSIS</color>", -120, 331, 290, 25, TextAlignmentOptions.MidlineLeft);
-        Button("Move", 103, 330, 100, () => { analysis.anchoredPosition *= -1; PlaceBanner(); }, analysis);
-        Button("Done", 213, 330, 100, CloseAnalysis, analysis);
+        MakeButton("Move", 103, 330, 100, () => { analysis.anchoredPosition *= -1; PlaceBanner(); }, analysis);
+        MakeButton("Done", 213, 330, 100, Close, analysis);
         analysisScope = Row(278, 20, 36);
         analysisScope.richText = false;
         liveArea = Row(215, 20, 84);
         liveSites = Text(analysis, "", -78, 152, 370, 18, TextAlignmentOptions.MidlineLeft);
-        nextStation = Button("Next station", 192, 151, 142, () =>
-        {
-            if (plot.Sites.Count == 0) return;
-            SelectStation((plot.ActiveSite + 1) % plot.Sites.Count, false);
-            if (Editing) UpdateMapPreview();
-            InvalidateAnalysis();
-        }, analysis).GetComponentInParent<Button>();
+        nextStation = MakeButton("Next station", 192, 151, 142, nextSite, analysis).GetComponentInParent<Button>();
         for (int i = 0; i < durations.Length; i++)
         {
             int h = durations[i];
-            periods[i] = Button(h + " h", -214 + i * 107, 87, 98, () =>
+            periods[i] = MakeButton(h + " h", -214 + i * 107, 87, 98, () =>
             {
                 hours = h;
-                InvalidateAnalysis();
+                Invalidate();
             }, analysis).GetComponentInParent<Button>().image;
         }
-        Button("Refresh forecast", 161, 87, 204, InvalidateAnalysis, analysis);
+        MakeButton("Refresh forecast", 161, 87, 204, Invalidate, analysis);
         forecastAge = Row(34, 19, 30);
         prediction = Row(-24, 19, 92);
         stationStats = Row(-133, 20, 108);
@@ -75,25 +90,18 @@ internal sealed partial class GroundTrackMap
         analysis.gameObject.SetActive(false);
     }
 
-    private void ToggleAnalysis()
+    internal void Show(RectTransform parent, GroundTrackPlot source, bool preview)
     {
-        CloseSurvey();
-        if (Analyzing) { CloseAnalysis(); return; }
-        if (!analysis) BuildAnalysis();
-        panel.gameObject.SetActive(false);
+        if (!analysis) BuildAnalysis(parent);
+        this.preview = preview;
+        plot = source;
         analysis.gameObject.SetActive(true);
-        PlaceAnalysis();
-    }
-
-    private void PlaceAnalysis()
-    {
-        if (!Analyzing) return;
-        analysis.SetParent(Editing ? previewFrame : frame, false);
+        analysis.SetParent(parent, false);
         analysis.SetAsLastSibling();
-        var p = Editing ? previewPlot : plot;
+        var p = source;
         float x = p.Selected >= 0 && p.Selected < p.Positions.Count ? GroundTrackPlot.Project(p.Positions[p.Selected]).x : 0;
         analysis.anchoredPosition = new Vector2(x < 0 ? 470 : -470, 0);
-        InvalidateAnalysis();
+        Invalidate();
     }
 
     private void StopForecast()
@@ -105,27 +113,23 @@ internal sealed partial class GroundTrackMap
             strip.gameObject.SetActive(false);
             pathNames = null;
         }
-        cancelForecast?.Cancel();
-        cancelForecast?.Dispose();
-        cancelForecast = null;
-        job = null;
+        job.Cancel();
         forecast = null;
     }
 
-    private void CloseAnalysis()
+    internal void Close()
     {
-        if (!analysis) return;
         StopForecast();
-        analysis.gameObject.SetActive(false);
-        analysis.SetParent(frame, false);
+        if (analysis) analysis.gameObject.SetActive(false);
+        plot = null;
     }
 
-    internal void InvalidateAnalysis()
+    internal void Invalidate()
     {
-        if (!Analyzing) return;
+        if (!Visible) return;
         StopForecast();
         pendingAnalysis = true;
-        startAfter = Time.unscaledTime + (Editing ? .3f : 0);
+        startAfter = Time.unscaledTime + (preview ? .3f : 0);
         nextAreaUpdate = 0;
         for (int i = 0; i < periods.Length; i++)
             periods[i].color = hours == durations[i] ? FlightTheme.Primary : FlightTheme.Control;
@@ -141,7 +145,7 @@ internal sealed partial class GroundTrackMap
         return $"{fraction * 100:F1}%";
     }
 
-    private void Snapshot(GroundTrackPlot p)
+    private void Snapshot(GroundTrackPlot p, OrbitEdit edit, bool changed)
     {
         areaGrid.Clear();
         int active = 0, focusLinks = 0;
@@ -157,8 +161,8 @@ internal sealed partial class GroundTrackMap
         if (p.ActiveSite >= 0) focusLinks = p.LinkCount(p.ActiveSite);
         var area = areaGrid.Measure();
         double covered = p.Positions.Count == 1 ? mean : area.One;
-        string title = Editing ? (changed ? "Proposed" : edit.Group != null ? "Saved design" : "Current") :
-            scope == Scope.Constellation ? group.Name : scope == Scope.Single ? selected.name : "All satellites";
+        string title = preview ? (changed ? "Proposed" : edit.Group != null ? "Saved design" : "Current") :
+            selection.View == Scope.Single ? selection.Selected.name : selection.Title;
         analysisScope.text = $"{title}    /    {p.Positions.Count} in scope";
         liveArea.text = $"{Cyan}EARTH NOW</color><pos=52%>Mean links<pos=80%>{mean:F2}\n" +
             $"Covered<pos=28%>{Percent(covered)}<pos=52%>Uncovered<pos=80%>{Percent(1 - covered)}\n" +
@@ -172,22 +176,23 @@ internal sealed partial class GroundTrackMap
             : p.Sites.Count > 0 ? "Select a station for contact and outage times." : "No stations in this mission.";
     }
 
-    private void LaunchForecast(GroundTrackPlot p, double now)
+    private void LaunchForecast(GroundTrackPlot p, double now, OrbitEdit edit)
     {
+        var bodies = selection.Visible;
         pendingAnalysis = false;
         epoch = now;
         displayedAge = -1;
         var earthBody = ctx.BodyService.CentralBody;
         var local = Quaternion.Inverse(earthBody.transform.rotation);
         var paths = new CoastPath[p.Positions.Count];
-        var assigned = Editing ? edit.AssignSlots(out _) : null;
+        var assigned = preview ? edit.AssignSlots(out _) : null;
         pathNames = new string[paths.Length];
         for (int i = 0; i < paths.Length; i++)
         {
-            pathNames[i] = Editing ? (edit.Group == null ? edit.Target.name : edit.Draft[i].Spawn.Name) : bodies[i].name;
-            var velocity = Editing ? edit.Draft[i].Spawn.Velocity :
+            pathNames[i] = preview ? (edit.Group == null ? edit.Target.name : edit.Draft[i].Spawn.Name) : bodies[i].name;
+            var velocity = preview ? edit.Draft[i].Spawn.Velocity :
                 (bodies[i].state.velocity - earthBody.state.velocity).ToVector3();
-            var craft = Editing ? assigned[i] : bodies[i];
+            var craft = preview ? assigned[i] : bodies[i];
             var r = p.Positions[i].ToDouble3();
             var v = (local * velocity).ToDouble3();
             paths[i] = craft ? new CoastPath(r, v, craft) :
@@ -199,44 +204,42 @@ internal sealed partial class GroundTrackMap
         var mask = p.Mask;
         float radius = p.Radius;
         double mu = PhysicsConstants.GDouble * earthBody.TotalMassKilograms;
-        cancelForecast = new CancellationTokenSource();
-        var token = cancelForecast.Token;
-        var rules=StationRules();
-        job = Task.Run(() => CoverageAnalysis.Forecast(paths, sites, focus, mask, radius, mu, window, token,rules), token);
+        var rules = new StationRule[stations.Count];
+        for (int i = 0; i < rules.Length; i++) rules[i] = ctx.Uplinks.Rule(i);
+        job.Start(token => CoverageAnalysis.Forecast(paths, sites, focus, mask, radius, mu, window, token, rules));
         forecastAge.text = $"Calculating {hours} h forecast...";
     }
 
-    private void TickAnalysis()
+    internal void Tick(OrbitEdit edit = null, bool changed = false)
     {
-        if (!Analyzing) return;
-        if (Editing && !ready)
+        if (!Visible) return;
+        if (preview && edit == null)
         {
             liveArea.text = liveSites.text = analysisScope.text = method.text = "";
             forecastAge.text = "Fix the orbit fields to preview coverage.";
             return;
         }
-        var p = Editing ? previewPlot : plot;
+        var p = plot;
         if (!pendingAnalysis && (lastCount != p.Positions.Count || lastSites != p.Sites.Count || lastFocus != p.ActiveSite))
-            InvalidateAnalysis();
+            Invalidate();
         double now = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
         if (Time.unscaledTime >= nextAreaUpdate)
         {
-            Snapshot(p);
-            nextAreaUpdate = Editing ? float.PositiveInfinity : Time.unscaledTime + .6f;
+            Snapshot(p, edit, changed);
+            nextAreaUpdate = preview ? float.PositiveInfinity : Time.unscaledTime + .6f;
         }
         if (pendingAnalysis && Time.unscaledTime >= startAfter)
         {
             lastCount = p.Positions.Count;
             lastSites = p.Sites.Count;
             lastFocus = p.ActiveSite;
-            method.text = $"{ForecastModel}. No burns. Earth sampled every {CoverageAnalysis.AreaStep(hours) / 60} min.\n" +
+            method.text = $"{ModelLabel(ctx)}. No burns. Earth sampled every {CoverageAnalysis.AreaStep(hours) / 60} min.\n" +
                 "Stations sampled every 30 s. Short gaps or passes may be missed.\nContinuous means covered at every sample.";
-            LaunchForecast(p, now);
+            LaunchForecast(p, now, edit);
         }
-        if (job != null && job.IsCompleted)
+        if (job.TryTake(out var report, out var error))
         {
-            forecast = job.IsFaulted ? new CoverageAnalysis.Report { Error = job.Exception.GetBaseException().Message } : job.Result;
-            job = null;
+            forecast = error == null ? report : new CoverageAnalysis.Report { Error = error.Message };
             ShowForecast(p);
         }
         if (forecast == null) return;

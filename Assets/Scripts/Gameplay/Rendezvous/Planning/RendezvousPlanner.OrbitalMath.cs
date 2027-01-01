@@ -2,12 +2,12 @@ using System;
 using Unity.Mathematics;
 using Timeline = TrajectoryMatchedPredictor.EncounterTimeline;
 
-public static partial class RendezvousPlanner
+public sealed partial class RendezvousPlanner
 {
     // Locate minima of squared separation using the sign of its derivative.
     // This inexpensive two-body scan only suggests times, never validates a pass.
     private static System.Collections.Generic.IEnumerable<double> NaturalPassTimes(
-        TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
+        TrajectoryInitialState a, TrajectoryInitialState b,
         double period, double horizon, System.Threading.CancellationToken cancel)
     {
         double Sample(double time, out double separation)
@@ -267,7 +267,7 @@ public static partial class RendezvousPlanner
     }
 
     private static bool Orbit(
-        TrajectoryMatchedPredictionWorkItem body,
+        TrajectoryInitialState body,
         out double axis,
         out double period,
         out double eccentricity)

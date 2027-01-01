@@ -4,7 +4,7 @@ using Unity.Mathematics;
 using Burn = TrajectoryMatchedPredictor.EncounterBurn;
 using Timeline = TrajectoryMatchedPredictor.EncounterTimeline;
 
-public static partial class RendezvousPlanner
+public sealed partial class RendezvousPlanner
 {
     public enum TimingPreference
     {
@@ -60,7 +60,8 @@ public static partial class RendezvousPlanner
         public double PositionTolerance(double configured) => Mode switch
         {
             ArrivalMode.Intercept => Math.Min(configured, ContactDistanceMeters),
-            ArrivalMode.Safe or ArrivalMode.Waypoint => Math.Min(configured, Math.Max(.1, Math.Min(50, Math.Min(DistanceMeters * .1, (DistanceMeters - ClearanceMeters) * .5)))),
+            ArrivalMode.Safe or ArrivalMode.Waypoint => Math.Min(configured,
+                Math.Clamp(Math.Min(DistanceMeters * .1, (DistanceMeters - ClearanceMeters) * .5), .1, 50)),
             _ => configured
         };
         public double3 Offset(double3 targetPosition, double3 targetVelocity)
@@ -80,7 +81,7 @@ public static partial class RendezvousPlanner
                 WaypointDirection.AntiNormal => normal,
                 _ => prograde
             };
-            return direction * (DistanceMeters / 10000.0);
+            return direction * (DistanceMeters / SimulationUnits.MetersPerUnit);
         }
 
         public double3 OffsetVelocity(double3 position, double3 velocity, double mu)
@@ -102,10 +103,15 @@ public static partial class RendezvousPlanner
                 WaypointDirection.Prograde => progradeRate,
                 WaypointDirection.Retrograde => -progradeRate,
                 _ => double3.zero
-            }) * (DistanceMeters / 10000.0);
+            }) * (DistanceMeters / SimulationUnits.MetersPerUnit);
         }
 
-        public bool IsSatisfied(double3 a, double3 va, double3 b, double3 vb, double mu, double distanceTolerance, double speedTolerance) => Mode != ArrivalMode.Intercept && math.distance(a, b) * 10000 > ContactDistanceMeters && math.length(a - b - Offset(b, vb)) * 10000 <= PositionTolerance(distanceTolerance) && math.length(va - vb - OffsetVelocity(b, vb, mu)) * 10000 <= speedTolerance;
+        public bool IsSatisfied(double3 a, double3 va, double3 b, double3 vb, double mu,
+            double distanceTolerance, double speedTolerance) =>
+            Mode != ArrivalMode.Intercept &&
+            math.distance(a, b) * SimulationUnits.MetersPerUnit > ContactDistanceMeters &&
+            math.length(a - b - Offset(b, vb)) * SimulationUnits.MetersPerUnit <= PositionTolerance(distanceTolerance) &&
+            math.length(va - vb - OffsetVelocity(b, vb, mu)) * SimulationUnits.MetersPerUnit <= speedTolerance;
     }
 
     /// <summary>Small thread-safe progress snapshot; never invokes UI from the worker.</summary>
@@ -143,7 +149,12 @@ public static partial class RendezvousPlanner
         public ArrivalGoal Goal;
         public double Mu, ArrivalDistanceTolerance, ArrivalSpeedTolerance;
         public double FlightPositionTolerance, FlightSpeedTolerance;
-        public bool MatchesFlight(TrajectoryMatchedPredictor.EncounterSample expected, double3 a, double3 va, double3 b, double3 vb) => math.distance(expected.A, a) * 10000 <= FlightPositionTolerance && math.distance(expected.B, b) * 10000 <= FlightPositionTolerance && math.distance(expected.VA, va) * 10000 <= FlightSpeedTolerance && math.distance(expected.VB, vb) * 10000 <= FlightSpeedTolerance;
+        public bool MatchesFlight(TrajectoryMatchedPredictor.EncounterSample expected,
+            double3 a, double3 va, double3 b, double3 vb) =>
+            math.distance(expected.A, a) * SimulationUnits.MetersPerUnit <= FlightPositionTolerance &&
+            math.distance(expected.B, b) * SimulationUnits.MetersPerUnit <= FlightPositionTolerance &&
+            math.distance(expected.VA, va) * SimulationUnits.MetersPerUnit <= FlightSpeedTolerance &&
+            math.distance(expected.VB, vb) * SimulationUnits.MetersPerUnit <= FlightSpeedTolerance;
         // Ideal impulsive orbit-change reference, not a timed rendezvous solution.
         public double HohmannOrbitChangeDeltaV = double.NaN;
         public bool Success => Burns != null;
@@ -164,12 +175,57 @@ public static partial class RendezvousPlanner
         }
     }
 
-    private sealed class Trial
+    /// <summary>Immutable worker snapshot; never reads a Unity object off-thread.</summary>
+    public sealed class Settings
     {
-        public Burn[] Burns;
-        public double[] Residual;
-        public double Cost, Fuel, Dv, End;
-        public double[] DeltaVs;
-        public double[] Parameters;
+        public readonly double MinHorizon, MaxHorizon;
+        public readonly int ScalarCandidates, VectorCandidates, ExplicitVectorCandidates;
+        public readonly int ScalarIterations, VectorIterations, FuelIterations;
+        public readonly double BalancedWaitCost, StartSoonerWaitCost;
+        public readonly double MaxBurnDeltaV, MaxVectorDeltaV, MaxBurnDuration;
+        public readonly double OptimizerDistance, OptimizerSpeed, ValidationDistance, ValidationSpeed;
+        public readonly ArrivalGoal Goal;
+        public static Settings Default { get; } = new Settings(
+            86400, 172800, 3, 4, 8, 14, 10, 1, 25, 100, 5000, 6000, 1800, 100, .1, 200, .2);
+
+        public Settings(double minHorizon, double maxHorizon,
+            int scalarCandidates, int vectorCandidates, int explicitVectorCandidates,
+            int scalarIterations, int vectorIterations, int fuelIterations,
+            double balancedWaitCost, double startSoonerWaitCost,
+            double maxBurnDeltaV, double maxVectorDeltaV, double maxBurnDuration,
+            double optimizerDistance, double optimizerSpeed, double validationDistance, double validationSpeed,
+            ArrivalGoal goal = default)
+        {
+            double horizonLimit = TrajectoryMatchedPredictor.MaxEncounterHorizonSeconds - 60;
+            MinHorizon = Math.Clamp(double.IsFinite(minHorizon) ? minHorizon : 86400, 3600, horizonLimit);
+            MaxHorizon = Math.Clamp(double.IsFinite(maxHorizon) ? maxHorizon : horizonLimit, MinHorizon, horizonLimit);
+            ScalarCandidates = Math.Clamp(scalarCandidates, 1, 16);
+            VectorCandidates = Math.Clamp(vectorCandidates, 1, 16);
+            ExplicitVectorCandidates = Math.Clamp(explicitVectorCandidates, 1, 24);
+            ScalarIterations = Math.Clamp(scalarIterations, 1, 32);
+            VectorIterations = Math.Clamp(vectorIterations, 1, 32);
+            FuelIterations = Math.Clamp(fuelIterations, 0, 8);
+            BalancedWaitCost = Math.Max(0, double.IsFinite(balancedWaitCost) ? balancedWaitCost : 25);
+            StartSoonerWaitCost = Math.Max(0, double.IsFinite(startSoonerWaitCost) ? startSoonerWaitCost : 100);
+            MaxBurnDeltaV = Math.Max(1, double.IsFinite(maxBurnDeltaV) ? maxBurnDeltaV : 5000);
+            MaxVectorDeltaV = Math.Max(1, double.IsFinite(maxVectorDeltaV) ? maxVectorDeltaV : 6000);
+            MaxBurnDuration = Math.Max(.02, double.IsFinite(maxBurnDuration) ? maxBurnDuration : 1800);
+            OptimizerDistance = Math.Max(.01, double.IsFinite(optimizerDistance) ? optimizerDistance : 100);
+            OptimizerSpeed = Math.Max(.001, double.IsFinite(optimizerSpeed) ? optimizerSpeed : .1);
+            ValidationDistance = Math.Max(OptimizerDistance, double.IsFinite(validationDistance) ? validationDistance : 200);
+            ValidationSpeed = Math.Max(OptimizerSpeed, double.IsFinite(validationSpeed) ? validationSpeed : .2);
+            Goal = goal;
+        }
+
+        // Burn duration and thrust still bound the deliverable impulse.
+        public Settings WithoutFuelBudget() => new Settings(MinHorizon, MaxHorizon, ScalarCandidates,
+            VectorCandidates, ExplicitVectorCandidates, ScalarIterations, VectorIterations, FuelIterations,
+            BalancedWaitCost, StartSoonerWaitCost, double.MaxValue, double.MaxValue, MaxBurnDuration,
+            OptimizerDistance, OptimizerSpeed, ValidationDistance, ValidationSpeed, Goal);
+
+        public Settings WithGoal(ArrivalGoal goal) => new Settings(MinHorizon, MaxHorizon, ScalarCandidates,
+            VectorCandidates, ExplicitVectorCandidates, ScalarIterations, VectorIterations, FuelIterations,
+            BalancedWaitCost, StartSoonerWaitCost, MaxBurnDeltaV, MaxVectorDeltaV, MaxBurnDuration,
+            OptimizerDistance, OptimizerSpeed, ValidationDistance, ValidationSpeed, goal);
     }
 }

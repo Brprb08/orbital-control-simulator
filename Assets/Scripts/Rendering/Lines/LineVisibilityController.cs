@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 /// <summary>
 /// Centralizes visibility control for prediction, origin, and apogee/perigee lines.
-/// Updates the shared TrajectoryRenderer and applies current states to newly registered bodies.
+/// All spacecraft share the same trajectory renderer.
 /// </summary>
 public class LineVisibilityController : MonoBehaviour
 {
@@ -28,17 +28,12 @@ public class LineVisibilityController : MonoBehaviour
     };
 
     /// <summary>
-    /// Injects the simulation context and binds the central trajectory renderer.
+    /// Binds the central trajectory renderer.
     /// </summary>
-    public void Initialize(SimContext ctx)
+    public void Initialize(TrajectoryRenderer renderer)
     {
-        centralTrajectoryRenderer = ctx.TrajectoryRenderer;
+        centralTrajectoryRenderer = renderer;
     }
-
-    /// <summary>
-    /// Registers an NBody so its lines follow the current visibility settings.
-    /// </summary>
-    public void RegisterNBody(NBody body) => ApplyVisibilityToBody(body);
 
     /// <summary>
     /// Sets visibility for a given line type and propagates it to the central renderer.
@@ -71,32 +66,6 @@ public class LineVisibilityController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Applies current visibility settings to a specific body’s trajectory renderer.
-    /// </summary>
-    private void ApplyVisibilityToBody(NBody body)
-    {
-        TrajectoryRenderer trajectoryRenderer = body.GetComponentInChildren<TrajectoryRenderer>();
-        if (trajectoryRenderer != null)
-        {
-            trajectoryRenderer.SetLineVisibility(
-                showPrediction: lineVisibilityStates[LineType.Prediction],
-                showOrigin: lineVisibilityStates[LineType.Origin],
-                showApogeePerigee: lineVisibilityStates[LineType.ApogeePerigee]
-            );
-        }
-    }
-
-    /// <summary>
-    /// Returns the current default visibility for a given line type (used to initialize UI toggles).
-    /// </summary>
-    public bool GetInitialLineState(LineType lineType)
-    {
-        if (lineVisibilityStates.ContainsKey(lineType))
-        {
-            return lineVisibilityStates[lineType];
-        }
-        return true;
-    }
-
+    public bool IsVisible(LineType lineType) =>
+        lineVisibilityStates.TryGetValue(lineType, out bool visible) && visible;
 }

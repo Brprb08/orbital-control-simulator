@@ -5,8 +5,9 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 using TMPro;
+using static FlightControls;
 
-internal sealed partial class GroundTrackMap
+internal sealed partial class OrbitEditor
 {
     private RectTransform previewFrame;
     private GroundTrackPlot previewPlot;
@@ -28,26 +29,31 @@ internal sealed partial class GroundTrackMap
         previewHeat = clip.gameObject.AddComponent<RawImage>();
         previewPlot = Box(clip, "Orbit preview", 0, 0, 1536, 768).gameObject.AddComponent<GroundTrackPlot>();
         previewPlot.raycastTarget = false;
-        previewPlot.RuleAt = StationRuleAt;
+        previewPlot.RuleAt = index => ctx.Uplinks.Rule(index);
         previewTitle = Text(previewFrame, "", -106, 445, 1288, 32);
-        Button("Analysis", 667, 445, 202, ToggleAnalysis, previewFrame);
-        traceLegend = Text(previewFrame, Cyan + "Solid   /   Proposed</color>        <color=#FFCC80>Dashed   /   Current</color>        One orbit each   /   " + ForecastModel,
+        MakeButton("Analysis", 667, 445, 202, toggleAnalysis, previewFrame);
+        traceLegend = Text(previewFrame, Cyan + "Solid   /   Proposed</color>        <color=#FFCC80>Dashed   /   Current</color>        One orbit each   /   " + GroundTrackAnalysis.ModelLabel(ctx),
             0, 404, 1500, 23);
         previewStatus = Text(previewFrame, "", 0, -432, 1500, 26);
     }
 
-    private void UpdateMapPreview()
+    internal void ShowStatus(bool visible)
+    {
+        if (previewStatus) previewStatus.enabled = visible;
+    }
+
+    internal void UpdateMapPreview()
     {
         var p = previewPlot;
         previewEarth.texture = earth.texture;
         p.Sites.Clear();
-        p.Sites.AddRange(plot.Sites);
-        p.ActiveSite = plot.ActiveSite;
-        p.Sun = plot.Sun;
-        p.ResetPositions(FootprintMask, edit.Earth.radius);
+        p.Sites.AddRange(livePlot.Sites);
+        p.ActiveSite = livePlot.ActiveSite;
+        p.Sun = livePlot.Sun;
+        p.ResetPositions(ctx.Uplinks.FootprintMask(p.ActiveSite), edit.Earth.radius);
         p.Selected = edit.Focus;
         p.Coverage = edit.Group == null ? 1 : 3;
-        p.ShowBeam = plot.ShowBeam;
+        p.ShowBeam = livePlot.ShowBeam;
         var local = Quaternion.Inverse(edit.Earth.transform.rotation);
         int links = 0;
         foreach (var item in edit.Draft)
@@ -71,7 +77,7 @@ internal sealed partial class GroundTrackMap
             {
                 double seconds = i * period / GroundTrackPlot.Samples;
                 if (!path.At(mu, seconds, out var sample)) break;
-                points.Add(GroundTrackPlot.ProjectSatellite(Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate *
+                points.Add(GroundTrackPlot.ProjectSatellite(Quaternion.AngleAxis(SimulationSky.EarthRotationRate *
                     (float)seconds, Vector3.up) * (local * sample.ToVector3())));
             }
         }
@@ -83,7 +89,7 @@ internal sealed partial class GroundTrackMap
         p.SetVerticesDirty();
         string label = changed ? "Proposed" : edit.Group == null ? "Current" : "Saved design";
         traceLegend.text = Cyan + "Solid   /   " + label + "</color>" +
-            (compare && changed ? "      <color=#FFCC80>Dashed   /   Current</color>" : "") + "      One orbit   /   " + ForecastModel;
+            (compare && changed ? "      <color=#FFCC80>Dashed   /   Current</color>" : "") + "      One orbit   /   " + GroundTrackAnalysis.ModelLabel(ctx);
         previewTitle.text = $"GROUND TRACK    /    PAUSED      {Cyan}{edit.Draft.Count} {(edit.Draft.Count == 1 ? "satellite" : "satellites")}</color>     {links} station {(links == 1 ? "link" : "links")}";
         previewStatus.text = edit.Group == null ? "Gold ring   /   Usable coverage" :
             "Satellites in range     0 dark     <color=#718FFF>1</color>     <color=#42BEFF>2-3</color>     <color=#37E9B8>4-5</color>     <color=#FFCB58>6-8</color>     <color=#FF7967>9+</color>";

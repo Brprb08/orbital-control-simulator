@@ -50,20 +50,15 @@ public static class SimTestBootstrap
         {
             CameraController = controller,
             CameraMovement = camMove,
-            FreeCamera = freeCam,
-            CameraInfoUIController = cameraInfoUI,
             BodyService = bodyService,
             TutorialController = tut,
         };
 
-        // Newer UI code reads ctx.CameraTracker/ObjectPlacementManager/etc.
-        TrySetMember(ctx, "CameraTracker", controller);
-
         // Initialize deps (order mirrors runtime)
         bodyService.Initialize(ctx);
         camMove.Initialize(ctx);
-        cameraInfoUI.Initialize(ctx);
-        freeCam.Initialize(ctx);
+        cameraInfoUI.Initialize(ctx.CameraController);
+        freeCam.Initialize(ctx.UIRoot);
 
         var earth = MakeCentralBody(root.transform, "Earth", radius: 637f, camRadius: 637f);
 
@@ -86,7 +81,7 @@ public static class SimTestBootstrap
             bodyService.Register(satellites[i]);
 
         // Initialize controller last.
-        controller.Initialize(ctx);
+        controller.Initialize(ctx, freeCam);
 
         return new SimTestRig(
             root,
@@ -138,9 +133,7 @@ public static class SimTestBootstrap
         var vectorOverlayController = new GameObject("NBodyVectorOverlayController").AddComponent<NBodyVectorOverlayController>();
         vectorOverlayController.transform.SetParent(rig.Root.transform, false);
 
-        TrySetMember(rig.Ctx, "ObjectPlacementManager", objectPlacementManager);
-        TrySetMember(rig.Ctx, "CameraTracker", rig.Controller);
-        TrySetMember(rig.Ctx, "TutorialController", rig.Ctx.TutorialController);
+        rig.Ctx.ObjectPlacementManager = objectPlacementManager;
 
         var uiRoot = rig.UI = new GameObject("UIRoot").AddComponent<UIRoot>();
         uiRoot.transform.SetParent(canvasGO.transform, false);
@@ -150,7 +143,8 @@ public static class SimTestBootstrap
         SetPrivateMember(uiRoot, "refs", uiRefs);
         SetPrivateMember(uiRoot, "vectorOverlayController", vectorOverlayController);
 
-        TrySetMember(rig.Ctx, "UIRoot", uiRoot);
+        rig.Ctx.UIRoot = uiRoot;
+        rig.FreeCam.Initialize(uiRoot);
 
         // The HUD prefab also serializes controls directly on UIRoot.
         foreach (var field in typeof(UIRoot).GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
@@ -162,7 +156,7 @@ public static class SimTestBootstrap
         }
         rig.Ctx.ManeuverNodeManager = rig.Root.AddComponent<ManeuverNodeManager>();
         rig.Ctx.ThrustController = rig.Root.AddComponent<ThrustController>();
-        uiRoot.Initialize(rig.Ctx);
+        uiRoot.Initialize(rig.Ctx, rig.CameraInfoUI, rig.Root.AddComponent<LineVisibilityController>(), null);
         return rig;
     }
 
@@ -183,6 +177,8 @@ public static class SimTestBootstrap
             }
         }
 
+        refs.navigation.removalDialog.panel = MakePanel(parent, "Confirmation");
+        refs.navigation.removalDialog.panel.SetActive(false);
         return refs;
     }
 
@@ -469,34 +465,12 @@ public static class SimTestBootstrap
             prop.SetValue(target, value);
         }
     }
-
-    private static void TrySetMember(object target, string memberName, object value)
-    {
-        if (target == null) return;
-
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-        var field = target.GetType().GetField(memberName, flags);
-        if (field != null)
-        {
-            if (value == null || field.FieldType.IsAssignableFrom(value.GetType()))
-                field.SetValue(target, value);
-            return;
-        }
-
-        var prop = target.GetType().GetProperty(memberName, flags);
-        if (prop != null && prop.CanWrite)
-        {
-            if (value == null || prop.PropertyType.IsAssignableFrom(value.GetType()))
-                prop.SetValue(target, value);
-        }
-    }
 }
 
 public sealed class SimTestRig : IDisposable
 {
     public GameObject Root { get; }
-    public SimContext Ctx { get; }
+    internal SimContext Ctx { get; }
     public CameraController Controller { get; }
     public CameraMovement CamMove { get; }
     public FreeCamera FreeCam { get; }

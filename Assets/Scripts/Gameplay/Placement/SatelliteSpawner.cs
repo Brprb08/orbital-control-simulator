@@ -6,15 +6,9 @@ public class SatelliteSpawner : MonoBehaviour
     [Header("Prefabs & Core")]
     [SerializeField] private GameObject spherePrefab;
     [SerializeField] private GameObject ghostSatPrefab;
-    [SerializeField] private TrajectoryRenderer trajectoryRenderer;
 
     private SimContext ctx;
-    private ICameraTracker cameraTracker;
-
     private int satelliteCount;
-    private int bulkSpawnDepth;
-    private bool pendingBodyListRefresh;
-    private bool pendingTrajectoryRefresh;
 
     internal CoastPath PreviewCoast(Unity.Mathematics.double3 position, Unity.Mathematics.double3 velocity,
         PlacementSpawnBuilder.SpawnData spawn)
@@ -32,15 +26,7 @@ public class SatelliteSpawner : MonoBehaviour
     public int NextSatelliteIndex => satelliteCount + 1;
     public int RemainingSatelliteSlots => ctx.BodyService.RemainingSatelliteSlots;
 
-    /// <summary>
-    /// Must be called by a higher-level manager (e.g. ObjectPlacementManager) after context is ready.
-    /// </summary>
-    public void Initialize(SimContext ctx)
-    {
-        this.ctx = ctx;
-        this.cameraTracker = ctx.CameraTracker;
-        this.trajectoryRenderer = ctx.TrajectoryRenderer;
-    }
+    internal void Initialize(SimContext ctx) => this.ctx = ctx;
 
     /// <summary>
     /// Spawn a fully initialized NBody satellite.
@@ -75,7 +61,6 @@ public class SatelliteSpawner : MonoBehaviour
         nbody.RestoredState = true;
 
         ctx.BodyService.Register(nbody);
-        RequestPostSpawnRefresh();
 
         if (trackAfterSpawn)
         {
@@ -111,9 +96,7 @@ public class SatelliteSpawner : MonoBehaviour
         satellite.transform.localScale = SatelliteSizing.ResolveVisualScale(radiusMeters);
         body.radius = SatelliteSizing.ResolvePhysicalRadiusSimUnits(radiusMeters);
         body.velocity = initialVelocity;
-        body.state = new NBody.OrbitalState(
-            satellite.transform.position.ToDouble3(), initialVelocity.ToDouble3(),
-            0f, body.TotalMassKilograms, body.radius, body.dragCoefficient, Vector3.zero);
+        body.state = new NBody.OrbitalState(satellite.transform.position.ToDouble3(), initialVelocity.ToDouble3());
         return body;
     }
 
@@ -151,7 +134,7 @@ public class SatelliteSpawner : MonoBehaviour
         string constellationId = System.Guid.NewGuid().ToString("N");
         var spawnedMembers = new System.Collections.Generic.List<NBody>(constellation.Members.Count);
 
-        BeginBulkSpawn();
+        ctx.BodyService.BeginBulkRegistration();
         try
         {
             foreach (var member in constellation.Members)
@@ -174,7 +157,7 @@ public class SatelliteSpawner : MonoBehaviour
         }
         finally
         {
-            EndBulkSpawn();
+            ctx.BodyService.EndBulkRegistration();
         }
 
         ctx.ConstellationRegistry?.RegisterConstellation(
@@ -185,37 +168,7 @@ public class SatelliteSpawner : MonoBehaviour
         return spawnedMembers[0];
     }
 
-    public void BeginBulkSpawn()
-    {
-        if (bulkSpawnDepth == 0)
-            ctx?.BodyService?.BeginBulkRegistration();
-
-        bulkSpawnDepth++;
-    }
-
-    public void EndBulkSpawn()
-    {
-        if (bulkSpawnDepth <= 0)
-            return;
-
-        bulkSpawnDepth--;
-        if (bulkSpawnDepth > 0)
-            return;
-
-        ctx?.BodyService?.EndBulkRegistration();
-        FlushPostSpawnRefreshes();
-    }
-
-    /// <summary>
-    /// Creates a placeholder GameObject for manual placement and configures velocity staging.
-    /// </summary>
-    public GameObject CreatePlaceholder(
-        string name,
-        Vector3 position,
-        Vector3 radiusMeters,
-        float mass,
-        PendingVelocityPlacementController pendingVelocityPlacementController,
-        double fuelMassKg = SimulationLimits.DefaultSatelliteFuelMassKg)
+    internal GameObject CreatePlaceholder(string name, Vector3 position, Vector3 radiusMeters)
     {
         satelliteCount++;
 
@@ -225,50 +178,14 @@ public class SatelliteSpawner : MonoBehaviour
         go.transform.position = position;
         go.transform.localScale = SatelliteSizing.ResolveVisualScale(radiusMeters);
 
-        cameraTracker?.RefreshBodiesList();
-
-        if (pendingVelocityPlacementController != null)
-        {
-            Debug.Log("[Spawner] Wiring velocity staging with planet + mass");
-            pendingVelocityPlacementController.ConfigurePendingPlacement(go, mass, radiusMeters, fuelMassKg);
-        }
-
         return go;
     }
 
-    private void RequestPostSpawnRefresh()
-    {
-        if (bulkSpawnDepth > 0)
-        {
-            pendingBodyListRefresh = true;
-            pendingTrajectoryRefresh = true;
-            return;
-        }
-
-        cameraTracker?.RefreshBodiesList();
-        trajectoryRenderer?.RequestFullOrbitPass();
-    }
-
-    private void FlushPostSpawnRefreshes()
-    {
-        if (pendingBodyListRefresh)
-            cameraTracker?.RefreshBodiesList();
-
-        if (pendingTrajectoryRefresh)
-            trajectoryRenderer?.RequestFullOrbitPass();
-
-        pendingBodyListRefresh = false;
-        pendingTrajectoryRefresh = false;
-    }
-
-    /// <summary>
-    /// Helper to track a given body via camera/UI.
-    /// </summary>
     public void TrackBody(NBody body)
     {
         if (body == null) return;
 
-        var tracker = cameraTracker ?? ctx?.CameraTracker;
+        var tracker = ctx?.CameraController;
         tracker?.TrackBody(body);
         tracker?.ReturnToTracking();
     }

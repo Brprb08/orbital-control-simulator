@@ -138,6 +138,13 @@ public sealed class TrajectoryLineSet
         Perigee.UpdateLine(perigeeLinePoints);
     }
 
+    internal void SetPreviewVisibility(bool visible)
+    {
+        Preview?.SetVisibility(visible);
+        PreviewApogee?.SetVisibility(visible);
+        PreviewPerigee?.SetVisibility(visible);
+    }
+
     public void ApplyEffectiveVisibility(
         bool runtimeVisible,
         bool maneuverRuntimeVisible,
@@ -151,9 +158,7 @@ public sealed class TrajectoryLineSet
         Perigee?.SetVisibility(runtimeVisible && showApogeePerigee);
 
         PreManeuver?.SetVisibility(runtimeVisible);
-        Preview?.SetVisibility(maneuverRuntimeVisible);
-        PreviewApogee?.SetVisibility(maneuverRuntimeVisible);
-        PreviewPerigee?.SetVisibility(maneuverRuntimeVisible);
+        SetPreviewVisibility(maneuverRuntimeVisible);
         PlannedManeuver?.SetVisibility(maneuverRuntimeVisible);
         foreach (var arc in extraArcs) arc.SetVisibility(maneuverRuntimeVisible && arc.HasPoints);
         Burn?.SetVisibility(runtimeVisible);

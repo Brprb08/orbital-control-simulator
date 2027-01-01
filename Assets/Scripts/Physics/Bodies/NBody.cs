@@ -1,16 +1,10 @@
 using System;
-using System.Collections.Generic;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Serialization;
 
-/// <summary>
-/// Dynamic body in the gravity sim:
-/// - Integrates motion (gravity, thrust, drag) via the batch integrator
-/// - Coordinates with maneuver nodes and trajectory prediction
-/// - Handles collision/escape with the central body
-/// </summary>
-public partial class NBody : MonoBehaviour
+/// <summary>Scene identity, physical state, propulsion and interpolation of one simulated body.</summary>
+public class NBody : MonoBehaviour
 {
     [Header("Celestial Body Properties")]
     public Vector3 velocity = new Vector3(0f, 0f, 20f);
@@ -38,16 +32,7 @@ public partial class NBody : MonoBehaviour
     public bool isCentralBody = false;
     public OrbitalState state;
 
-    [Header("Trajectory Prediction Settings")]
-    public float predictionDeltaTime = 0.5f;
-
-    [Header("References - Scripts")]
-    private TrajectoryComputeController _tcc;
-    private BodyRuntimeCoordinator _bodyRuntimeCoordinator;
     private BodyService _bodyService;
-
-    [Header("References - Relevant Bodies")]
-    private List<NBody> _relevantBodies;
 
     [Header("Atmosphere & Drag")]
     // Legacy serialized field. Density belongs to the native reference atmosphere;
@@ -90,6 +75,29 @@ public partial class NBody : MonoBehaviour
         return true;
     }
 
+    private SpacecraftPlan onboard;
+    internal SpacecraftPlan Onboard => onboard ??= new SpacecraftPlan(this);
+    internal ManeuverNode NextCommand => onboard?.Next;
+
+    // Only actual impulse from the solver triggers feedback, including burns shorter than a frame.
+    internal float LastImpulseTime { get; private set; } = float.NegativeInfinity;
+
+    internal bool RecentImpulse => Time.unscaledTime - LastImpulseTime < .45f;
+    private bool deliveredThisIgnition;
+    internal event Action<bool, double, double3, double3> ImpulseDelivered;
+
+    internal void RecordImpulse(double deltaV, double3 startPosition, double3 startVelocity, ManeuverNode command)
+    {
+        // Native integration reports world units/s. Command telemetry is m/s and the HUD total is km/s.
+        double metersPerSecond = deltaV * SimulationUnits.MetersPerUnit;
+        LastImpulseTime = Time.unscaledTime;
+        ImpulseDelivered?.Invoke(!deliveredThisIgnition, metersPerSecond, startPosition, startVelocity);
+        deliveredThisIgnition = true;
+        if (command != null) Onboard.RecordDelivery(command, metersPerSecond);
+        cumulativeDeltaVUsed += deltaV * SimulationUnits.KilometersPerUnit;
+        _ctx?.Changes.Modified();
+    }
+
     // The solver and manual throttle own firing state. Presentation only observes it.
     private bool firing;
     internal event Action<NBody> ThrustChanged;
@@ -123,11 +131,10 @@ public partial class NBody : MonoBehaviour
     [SerializeField, HideInInspector] private bool finitePropellant;
     public bool UnlimitedPropellant => !finitePropellant;
     public bool HasUsableThrust => EffectiveThrustNewtons > 0f && (UnlimitedPropellant || fuelMassKg > 0.0);
-    public const double StandardGravityMetersPerSecondSquared = 9.80665;
-    public double FuelFlowKilogramsPerSecond => EffectiveThrustNewtons / (specificImpulseSeconds * StandardGravityMetersPerSecondSquared);
+    public double FuelFlowKilogramsPerSecond => EffectiveThrustNewtons / (specificImpulseSeconds * PhysicsConstants.StandardGravityMetersPerSecondSquared);
     // Rocket equation: exhaust velocity * log(total mass / dry mass).
     public double AvailableDeltaVMetersPerSecond => UnlimitedPropellant ? double.PositiveInfinity :
-        specificImpulseSeconds * StandardGravityMetersPerSecondSquared * Math.Log(1.0 + fuelMassKg / massKilograms);
+        specificImpulseSeconds * PhysicsConstants.StandardGravityMetersPerSecondSquared * Math.Log(1.0 + fuelMassKg / massKilograms);
     public double DryMassKilograms => massKilograms;
     public double FuelMassKilograms => fuelMassKg;
     // Explicit fuel edits set a new reference. Burns and unlimited-mode switches leave it intact.
@@ -177,7 +184,6 @@ public partial class NBody : MonoBehaviour
         if (!double.IsFinite(remainingKg) || remainingKg < 0.0 || remainingKg > fuelMassKg)
             throw new ArgumentOutOfRangeException(nameof(remainingKg));
         fuelMassKg = remainingKg;
-        state.mass = TotalMassKilograms;
     }
 
     // Native integration excludes masses <= 1e-6 kg; prediction buffers also use floats.
@@ -193,7 +199,6 @@ public partial class NBody : MonoBehaviour
         if (fuelMassKg != fuelKg || FuelReferenceKg < fuelKg) FuelReferenceKg = fuelKg;
         massKilograms = dryKg;
         fuelMassKg = fuelKg;
-        state.mass = TotalMassKilograms;
         if (changed) ConfigurationEdited();
         return true;
     }
@@ -242,17 +247,16 @@ public partial class NBody : MonoBehaviour
         ? GetInterpolatedPhysicsPosition().ToVector3() : transform.position;
 
     /// <summary>
-    /// Injects context dependencies used by integration, prediction, and UI systems.
+    /// Binds the body and its onboard plan to the current simulation.
     /// </summary>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         _ctx = ctx;
 
         // Scene bodies bypass the mass setter. Preserve any existing starting load on re-registration.
         RestoreFuelReference(FuelReferenceKg);
-        _bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
-        _tcc = ctx.TrajectoryComputeController;
         _bodyService = ctx.BodyService;
+        Onboard.Initialize(ctx.BodyService, ctx.BodyRuntimeCoordinator, ctx.Journal, ctx.Changes);
 
         // Migrate the old scene-wide settings once; later edits belong to this body.
         if (!propulsionInitialized && !isCentralBody)
@@ -266,7 +270,6 @@ public partial class NBody : MonoBehaviour
         }
     }
 
-    internal void RecordThrustChange() => _ctx?.Scenarios?.Modified();
     internal string ScenarioId { get; set; } = Guid.NewGuid().ToString("N");
     internal float ConfiguredArea => dragAreaSquareMeters;
     internal bool RestoredState { get; set; }
@@ -279,20 +282,9 @@ public partial class NBody : MonoBehaviour
             Debug.Log($"[NBODY]: {gameObject.name} is the central body and will not move.");
         }
 
-
         // A restored state already has full double precision. The transform is only a render proxy.
-        if (!RestoredState) state = new OrbitalState(
-            new double3(transform.position.x, transform.position.y, transform.position.z),
-            new double3(velocity.x, velocity.y, velocity.z),
-            0f,
-            TotalMassKilograms,
-            radius,
-            dragCoefficient,
-            Vector3.zero
-        );
-
-        // Build the list of attractors used by GPU prediction.
-        _relevantBodies = _bodyService != null ? _bodyService.PredictionSourcesFor(this) : new List<NBody>();
+        if (!RestoredState)
+            state = new OrbitalState(transform.position.ToDouble3(), velocity.ToDouble3());
     }
 
     /// <summary>
@@ -362,7 +354,7 @@ public partial class NBody : MonoBehaviour
                 _ctx.CameraMovement.ShouldSmoothNearbySatellite(_currentPhysicsPosition.ToVector3(), _nearCameraForSmoothing);
         }
         return _nearCameraForSmoothing || IsRendezvousRenderTarget ||
-            (_ctx.CameraTracker != null && _ctx.CameraTracker.CurrentBody == this);
+            (_ctx.CameraController != null && _ctx.CameraController.CurrentBody == this);
     }
 
     // Keep the full interpolation precision until the eye and the vehicle
@@ -390,69 +382,6 @@ public partial class NBody : MonoBehaviour
     internal void StopThrust() => isThrusting = false;
 
     /// <summary>
-    /// Asynchronously samples a forward trajectory (GPU) from a given state with external bodies.
-    /// </summary>
-    /// <param name="steps">Number of integration steps.</param>
-    /// <param name="deltaTime">Step size.</param>
-    /// <param name="onComplete">Callback with sampled positions.</param>
-    /// <param name="overrideStartPosition">Optional start position override.</param>
-    /// <param name="overrideStartVelocity">Optional start velocity override.</param>
-    public void CalculatePredictedTrajectoryGPU_Async(
-        int steps,
-        float deltaTime,
-        Action<Vector3[]> onComplete,
-        Vector3? overrideStartPosition = null,
-        Vector3? overrideStartVelocity = null,
-        string coalesceKey = "TrackedOrbitPrediction"
-    )
-    {
-        _relevantBodies?.RemoveAll(body => body == null);
-        if (_relevantBodies == null || _relevantBodies.Count == 0)
-        {
-            onComplete?.Invoke(Array.Empty<Vector3>());
-            return;
-        }
-
-        int relevantBodyCount = _relevantBodies.Count;
-        Vector3[] otherPositions = new Vector3[relevantBodyCount];
-        float[] otherMasses = new float[relevantBodyCount];
-        for (int i = 0; i < relevantBodyCount; i++)
-        {
-            NBody relevantBody = _relevantBodies[i];
-            otherPositions[i] = relevantBody.state.position.ToVector3();
-            otherMasses[i] = (float)relevantBody.TotalMassKilograms;
-        }
-
-        if (_tcc == null)
-        {
-            Debug.LogError(
-                "[NBODY]: TrajectoryComputeController (_tcc) is null. " +
-                "Ensure it is assigned before calling this method."
-            );
-            onComplete?.Invoke(Array.Empty<Vector3>());
-            return;
-        }
-
-        _tcc.CalculateTrajectoryGPU_Async(
-            startPos: overrideStartPosition ?? state.position.ToVector3(),
-            startVel: overrideStartVelocity ?? state.velocity.ToVector3(),
-            bodyMass: (float)state.mass,
-            otherBodyPositions: otherPositions,
-            otherBodyMasses: otherMasses,
-            dt: deltaTime,
-            steps: steps,
-            coalesceKey: coalesceKey, j2Scale: (float)J2Scale,
-            onComplete: positionsArray =>
-            {
-                if (positionsArray == null)
-                    onComplete?.Invoke(Array.Empty<Vector3>());
-                else
-                    onComplete?.Invoke(positionsArray);
-            }
-        );
-    }
-
-    /// <summary>
     /// Accumulates an external force to be applied this physics step (e.g., thrust).
     /// </summary>
     public void AddForce(Vector3 additionalForce)
@@ -474,63 +403,19 @@ public partial class NBody : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Lightweight orbital state used by the batch integrator.
-    /// </summary>
+    // Replacing motion must not replace spacecraft configuration or fuel.
+    // Live propagation and predictions read those from the same body.
     public struct OrbitalState
     {
         public double3 position;
         public double3 velocity;
-        public float centralBodyMass;
-        public double mass;
-        public double radius;
-        public float dragCoefficient;
         public Vector3 force;
 
-        public OrbitalState(
-            double3 position,
-            double3 velocity,
-            float centralBodyMass,
-            double mass,
-            double radius,
-            float dragCoefficient,
-            Vector3 force
-        )
+        public OrbitalState(double3 position, double3 velocity, Vector3 force = default)
         {
             this.position = position;
             this.velocity = velocity;
-            this.centralBodyMass = centralBodyMass > 0f ? centralBodyMass : 5.972e24f;
-            this.mass = mass;
-            this.radius = radius;
-            this.dragCoefficient = dragCoefficient;
             this.force = force;
         }
     }
-
-
-    public void ComputePredictionForNodes(
-        int steps,
-        float dt,
-        Action<List<Vector3>, double, float> onComplete)
-    {
-        double startTime = _bodyRuntimeCoordinator != null
-            ? _bodyRuntimeCoordinator.SimulationTimeSeconds
-            : 0f;
-
-        float sampleDt = dt * TrajectoryPredictionPlanner.GpuSampleStride(steps);
-
-        CalculatePredictedTrajectoryGPU_Async(
-            steps,
-            dt,
-            positionsArray =>
-            {
-                onComplete?.Invoke(
-                    positionsArray != null ? new List<Vector3>(positionsArray) : new List<Vector3>(),
-                    startTime,
-                    sampleDt
-                );
-            },
-            coalesceKey: "ManeuverNodeSnapshot");
-    }
-
 }

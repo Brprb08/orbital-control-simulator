@@ -6,34 +6,42 @@
 
 Each satellite keeps its own flight plan. When you switch satellites, the editor shows the new plan. The satellite you left still carries out its scheduled burns.
 
-`NBody` stores position, velocity, mass and fuel. Unity draws the spacecraft between physics samples using interpolation. Burn previews work on copies of those values.
+`NBody.OrbitalState` holds position, velocity and accumulated force. `NBody` owns dry mass, fuel, radius and drag settings. Replacing the orbit leaves those settings intact. Flight and prediction use the same total mass. Unity interpolates between physics samples to draw the spacecraft.
 
-`SimulationBootstrap` builds the scene’s `SimContext`.
+[SimulationBootstrap](../Assets/Scripts/Core/Bootstrap/SimulationBootstrap.cs) creates one `SimContext` per flight. Its members are internal to `CoreRuntime` and visible to the test assemblies. Systems that coordinate a flight share the context. Bootstrap passes individual dependencies to controls that need only part of it. For example, the attitude panel observes camera changes through `ICameraTracker`, while the satellite picker uses `CameraController` to change the target.
 
 | State | Component |
 | --- | --- |
 | Earth and the active spacecraft | `BodyService` |
+| Current target and return targets for each camera mode | `CameraTrackingState` in `CameraController` |
+| A manual placement waiting for its launch velocity | `PendingVelocityPlacementController.PendingBody` |
 | Simulation time, step count and pending impacts | `BodyRuntimeCoordinator` |
 | Warp, pause and the temporary hold while planning | `TimeController` |
 | Draft burn and the points used to drag it along the orbit | `ManeuverNodeManager` |
 | Orders waiting on the ground and the last upload result for each satellite | `GroundUplinks` |
 | Scheduled burns in flight order | `NBody.Onboard` in `SpacecraftPlan.cs` |
-| How each satellite responded to a fleet command | `FleetJournal` |
+| How each satellite responded to a fleet command | `SimContext.Journal` (`FleetJournal`) |
 | Observation ages, onboard recorders and downlinks | `SurfaceSurvey` |
 | Steering from the start of the automatic turn until the engine shuts off | `ScheduledBurn` on the active node |
 | Predicted close passes and planned formation arrivals | `ConjunctionMonitor` |
+
+`BodyService.Satellites` lists registered satellites in registration order. A coverage mission copies that list at launch so a lost satellite still counts toward the original objective. `BodyRemoved` lets the camera forget a removed target immediately. At the end of a batch, `MembershipChanged` tells the picker and trajectory renderer to refresh once. The spawner only has to register each new body.
+
+The `OrbitalMath` assembly contains the orbital calculations, units, reference frames and contact geometry. It has no reference to `CoreRuntime`. For calculations that need a live spacecraft, `BodyOrbit` reads the scene state. `TrajectoryInitialState` captures the inputs shared by orbit prediction and rendezvous planning before background work begins.
 
 ## Inside a physics tick
 
 Unity’s base physics step is 0.02 seconds. At 2,500×, one tick advances the simulation by 50 seconds. An upload and the entire burn it commands can fit between two rendered frames.
 
-C# handles the timing, including orders a satellite confirms partway through a tick. If a five-second burn starts 12 seconds into a 50-second tick, `BodyPhysicsStepper` splits the tick into three parts.
+`BodyService` owns one `BodyPhysicsStepper` per flight. Regular ticks, event warp and the flight tests all use that same stepper. It handles orders that a satellite confirms partway through a tick. If a five-second burn starts 12 seconds into a 50-second tick, the stepper splits the tick into three parts.
 
 | Time from start of tick | Motion | Duration |
 | --- | --- | --- |
 | 0–12 s | Coast | 12 s |
 | 12–17 s | Thrust | 5 s |
 | 17–50 s | Coast | 33 s |
+
+`FlightBatch` keeps the arrays aligned with fleet membership. `FleetIntegrator` advances the coast and burn intervals. `SweptContacts` checks the paths between samples and reports impacts to `BodyRuntimeCoordinator`.
 
 `NativePhysics` passes reusable arrays of positions, velocities, masses, fuel and engine settings to the C++ solver (`Dopri54Physics.cpp`). Each spacecraft has the same index in every array. The solver uses double precision and adaptive Dormand–Prince 5(4) integration. It can take different numbers of integration steps for different spacecraft over the same interval.
 
@@ -49,7 +57,7 @@ The coordinator records when each spacecraft was hit. Survey packets sent before
 
 ### Event warp
 
-`CoastStop` stores the event, its absolute time and the spacecraft it depends on. During Warp to, Unity’s clock stays at 1× so extra accelerated ticks don’t run into the countdown. `BodyService` moves the whole fleet from `Update`. It hands control back to Unity between ticks after about 9 ms, or 12 ms for 128 or more satellites. A single tick can take longer.
+`CoastStop` stores the event, its absolute time and the spacecraft it depends on. During Warp to, Unity’s clock stays at 1× so extra accelerated ticks don’t run into the countdown. `BodyService.Update` calls `BodyPhysicsStepper.AdvanceEventWarp` to move the whole fleet. The stepper hands control back to Unity between ticks after about 9 ms, or 12 ms for 128 or more satellites. A single tick can take longer.
 
 Each tick covers at most 50 seconds of flight. While commands are uploading or a temporary speed limit applies, the simulator uses the regular slider step. It splits the step at engine, steering, radio and mission events. The clock can pause while the simulator checks for close passes.
 
@@ -103,7 +111,7 @@ The orbit preview uses one of three methods depending on the forces involved.
 - A numerical gravity preview can use RK4 on the GPU, including J2.
 - For coasts where drag matters and burns that take time to complete, `TrajectoryMatchedPredictor` and `ManeuverBurnPredictor` use the same solver as live flight.
 
-The tracked path ends at Earth or at the earliest predicted satellite collision. `SatelliteContactForecast` checks whether the spacecraft pass within their combined radii at the same time. It searches up to the next burn on either spacecraft and resumes when both are coasting.
+The tracked path ends at Earth or at the earliest predicted satellite collision. `SatelliteContactForecast` checks whether the spacecraft pass within their combined radii at the same time. It searches up to the next burn on either spacecraft. `TrackedOrbitContacts` refreshes the search when both are coasting again. It clips the displayed line and leaves the timed samples used by the maneuver editor intact.
 
 On a nearly circular orbit with J2 enabled, the orbital radius can have several local maxima and minima per revolution. `CoastApsides` brackets these turning points, refines the zeroes of radial velocity and selects the lowest and highest radii. The HUD, burn centering and event warp use those same extrema.
 
@@ -127,7 +135,7 @@ Each satellite can queue up to four burns. The planner uses the predicted positi
 
 ### Rendezvous
 
-`RendezvousPlanner` starts with analytical transfers for nearly circular orbits and Lambert arcs for inclined or eccentric orbits. It then adjusts for the time each burn takes. When matching velocities at arrival, the planner gives a 1 m/s velocity error the same weight as a 300 m position error. Save fuel ranks the transfers the search found. A transfer outside that set may use less fuel.
+Each call to [`RendezvousPlanner.Solve`](../Assets/Scripts/Gameplay/Rendezvous/Planning/RendezvousPlanner.cs) owns its inputs, progress and cancellation token. The search starts with analytical transfers for nearly circular orbits and Lambert arcs for inclined or eccentric orbits. Both searches use the same fuel and timing checks, finite-burn correction loop and final flight validation. The planner gives a 1 m/s velocity error the same weight as a 300 m position error when matching velocities at arrival. Save fuel ranks the transfers the search found. A transfer outside that set may use less fuel.
 
 The maneuver manager checks both satellites against the plan on each physics tick, including the coast after the final burn. If either strays too far, it cancels the remaining burns. At the planned arrival time it measures how far apart the satellites are and how fast they’re moving relative to each other. They may pass even closer later.
 
@@ -143,6 +151,10 @@ Once the simulator verifies a safe arrival, it skips warnings for expected passe
 
 In Sandbox, orders go straight onto the satellite’s schedule. In Ground control, you can queue four orders per satellite. Each satellite can receive only one at a time. Several satellites can receive orders at once.
 
+[`FleetOperations`](../Assets/Scripts/UI/Flight/FleetOperations.cs) handles navigation between fleet views. `FleetRoster` keeps selections across filters and pages. Opening a command gives `FleetCommandPanel` a fixed recipient list. `FleetReview` evaluates every recipient, including rows hidden by a filter. `FleetNodeEditor` edits a copy of a proposed burn in 3D. Returning with edits runs the review again for every recipient.
+
+Station keeping already has a separate solution for each spacecraft. Its review retains the exact rows from `FormationCorrections` for approval. The preview and the upload queue use `FleetCommand.UploadDeadline` with the preview time and the actual queue time respectively.
+
 ### Sending a burn order
 
 1. Each station has 1–16 radio channels. Uploads already in progress keep their channels. The next free channel goes to the order with the earliest deadline. If deadlines match, the first order in the queue goes first.
@@ -153,7 +165,7 @@ Ground log shows whether the last order reached each satellite, which station la
 
 ### Contact and upload forecasts
 
-Forecasts assume the spacecraft coast and do not reserve channels. Live uploads run on the simulation clock.
+`UplinkForecast` replays the queue assuming the spacecraft coast. Forecasts do not reserve channels. Live uploads run on the simulation clock. A station edit or a switch between ground control and sandbox mode refreshes the draft burn preview even when the clock is paused.
 
 Warp to → Ground contact checks the next 24 hours in six-second steps. Once it finds a pass, it narrows the start time down to 0.01 seconds. Warp stops up to 0.1 seconds into the pass. The search can miss a short pass or outage between samples.
 
@@ -220,7 +232,9 @@ The two-satellite camera saves its yaw, pitch, zoom and viewing side separately 
 
 `ScenarioStore` writes gzip-compressed JSON to a temporary file, flushes it, reads it back and validates the records and spacecraft count before replacing the destination. Manual overwrites keep the last good copy as a `.bak`. If the original is unreadable, an existing backup stays in place.
 
-`ScenarioTransition` disables the current scene's roots and loads another copy additively. If restoration fails, it reactivates the original scene, restores the fixed timestep and leaves the clock paused. Missions keep the sandbox in memory for the duration of the flight.
+When a write starts, `ScenarioChanges` supplies the revision being saved. If another edit arrives before the write completes, the sandbox still has unsaved changes.
+
+`SceneHandoff` keeps the original scene inactive until a replacement finishes loading. If restoration fails, it restores the clock and reactivates only the roots that were active before the switch. `MissionSession` keeps the same sandbox suspended across mission retries.
 
 <details>
 <summary>File compatibility and damaged saves</summary>
@@ -241,6 +255,8 @@ The current format is version 2. The reader accepts version 1 and rejects unknow
 | 501 or more | 500× |
 
 When the bounds on spacecraft motion rule out a collision, the solver can handle satellites under thrust separately. During a rendezvous coast, only the pair being checked needs the smaller time steps. The other satellites can coast through that time in one step. If a collision is possible, the simulator runs the full check.
+
+`ForecastJob<T>` runs one forecast for its caller and discards superseded results. If a close approach search fails, `ConjunctionMonitor` holds event warp until a new search clears the interval.
 
 `ConjunctionSweep` checks for close approaches up to 45 minutes ahead. During event warp it can search farther ahead in one job and defer warnings until they enter that window. For large fleets, up to four workers project independent coasts. The sweep compares all overlapping candidates across the fleet.
 
@@ -265,7 +281,9 @@ These results came from a Windows Edit Mode run in Unity 6000.0.28f1.
 | `GPU_preview_tracks_live_coast` | GPU preview at one-second intervals against native flight after 600 s, drag off | 5.19 m apart with J2 off, 2.46 m with J2 on |
 | Staggered burns | 50 anti-normal burns at 2,500× with J2 and drag on, each predicted cutoff coasted to 6,000 s | All 50 met the 0.1 m and 0.0001 m/s tolerances |
 
-Run the tests in Unity under Window → General → Test Runner → EditMode.
+Open Window → General → Test Runner in Unity. The EditMode tab runs the tests under `Assets/Tests/EditMode`. Select `PhysicsBatchTests.MeasurePhysicsStep` and `RendezvousPlanner_EditModeTests.SaveFuel_randomized_intercept_benchmark` explicitly to include the performance checks.
+
+The PlayMode tab runs [`SceneHandoffTests`](../Assets/Tests/PlayMode/SceneHandoffTests.cs) in the `OrbitSimulation` scene. The tests exercise placement, tracking and removal, tutorial progress, recovery after failed activation, mission retries and restoring a saved sandbox.
 
 | Test file | Checks |
 | --- | --- |
@@ -307,7 +325,7 @@ The script writes ZIPs and SHA-256 checksums to `Builds/Releases`. Reusing a lab
 | Linux x64 | `OrbitalControlSimulator.x86_64` |
 | macOS, Intel and Apple silicon | `OrbitalControlSimulator.app` |
 
-Each archive contains the player, its data, the native physics plugin (see `Assets/Plugins/Source/SourceAndBuildInfo.md`) and a short getting-started note. The script checks for the game assembly, scene bootstrap and platform plugin, then tests the archive.
+Each archive contains the player, its data, the native physics plugin (see `Assets/Plugins/Source/SourceAndBuildInfo.md`) and a short getting-started note. The script checks for `CoreRuntime.dll`, `OrbitalMath.dll`, the scene bootstrap and the platform plugin. On the host platform it also starts the player and checks that a satellite advances in orbit. It then tests the archive.
 
 When the host platform is a build target, the script runs its player in batch mode. This test advances the sandbox by one simulated second and checks for satellite motion. It bypasses the startup save and disables autosaves. Logs are under `Builds`.
 

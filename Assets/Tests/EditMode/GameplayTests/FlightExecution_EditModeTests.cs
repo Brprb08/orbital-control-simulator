@@ -10,7 +10,6 @@ public partial class FlightExecution_EditModeTests
     private SimTestRig rig;
     private NBody body;
     private ManeuverNodeManager nodes;
-    private Action<float> step;
 
     [SetUp]
     public void SetUp()
@@ -32,9 +31,6 @@ public partial class FlightExecution_EditModeTests
         body.state.velocity = new double3(0, Math.Sqrt(Mu / 700), 0);
         Assert.IsTrue(body.TrySetMassesKilograms(600, 400));
         Assert.IsTrue(body.TryConfigurePropulsion(10000, 350));
-        var physics = typeof(BodyService).GetField("physicsStepper", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(rig.BodyService);
-        step = (Action<float>)physics.GetType().GetMethod("Step").CreateDelegate(typeof(Action<float>), physics);
     }
 
     [TearDown]
@@ -46,7 +42,7 @@ public partial class FlightExecution_EditModeTests
         {
             var node = new ManeuverNode { targetBody = body, isFinalized = true, burnType = BurnType.Prograde,
                 burnTime = epoch + .1 + i * 1.2, duration = .2 };
-            body.ScheduleCommand(node);
+            body.Onboard.Schedule(node);
             if (i == 0) nodes.AttachSchedule(body);
         }
     }
@@ -57,13 +53,13 @@ public partial class FlightExecution_EditModeTests
     [TestCase(5f)]
     public void Four_burn_flight_delivers_all_commands(float tick)
     {
-        var initial = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity, 1000, 0, 0, Mu, 1, .02f, 2);
+        var initial = new TrajectoryInitialState(body.state.position, body.state.velocity, 1000, 0, 0, Mu);
         var burns = new TrajectoryMatchedPredictor.EncounterBurn[4];
         for (int i = 0; i < burns.Length; i++)
             burns[i] = new TrajectoryMatchedPredictor.EncounterBurn(.1 + 1.2 * i, .2, BurnType.Prograde, 10000, 600, 400, 350, false);
         Assert.IsTrue(TrajectoryMatchedPredictor.TryPropagatePairToTime(initial, initial, 15, default, out var expected, burns));
         Queue(4);
-        for (int i = 0; i < Math.Round(15 / tick); i++) step(tick);
+        for (int i = 0; i < Math.Round(15 / tick); i++) rig.BodyService.AdvancePhysics(tick);
         Assert.IsFalse(nodes.HasNode);
         Assert.Less(math.distance(expected.A, body.state.position) * SimulationUnits.MetersPerUnit, .01);
         Assert.Less(math.distance(expected.VA, body.state.velocity) * SimulationUnits.MetersPerUnit, .001);
@@ -78,7 +74,7 @@ public partial class FlightExecution_EditModeTests
         Assert.IsTrue(body.TrySetUnlimitedPropellant(false));
         double expected = body.AvailableDeltaVMetersPerSecond;
         Queue(2);
-        step(5);
+        rig.BodyService.AdvancePhysics(5);
         Assert.AreEqual(0, body.FuelMassKilograms);
         Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(expected).Within(.0001));
     }
@@ -91,7 +87,7 @@ public partial class FlightExecution_EditModeTests
         body.state.velocity = new double3(0, Math.Sqrt(Mu * (1 + eccentricity) / 700), 0);
         double h = math.length(math.cross(body.state.position, body.state.velocity));
         double duration = revolutions * 2 * Math.PI * Math.Sqrt(a * a * a / Mu);
-        for (double t = 0; t < duration; t += 5) step((float)Math.Min(5, duration - t));
+        for (double t = 0; t < duration; t += 5) rig.BodyService.AdvancePhysics((float)Math.Min(5, duration - t));
         double energy = math.lengthsq(body.state.velocity) / 2 - Mu / math.length(body.state.position);
         Assert.That(energy, Is.EqualTo(-Mu / (2 * a)).Within(1e-9));
         Assert.That(math.length(math.cross(body.state.position, body.state.velocity)), Is.EqualTo(h).Within(h * 1e-9));
@@ -100,9 +96,9 @@ public partial class FlightExecution_EditModeTests
     [Test]
     public void Retrograde_intercept_is_repeatable_and_replays_inside_contact_radius()
     {
-        var a = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity, 1000, 0, 0, Mu, 1, .02f, 2);
-        var b = new TrajectoryMatchedPredictionWorkItem(new double3(0, 720, 0),
-            new double3(Math.Sqrt(Mu / 720), 0, 0), 1000, 0, 0, Mu, 1, .02f, 2);
+        var a = new TrajectoryInitialState(body.state.position, body.state.velocity, 1000, 0, 0, Mu);
+        var b = new TrajectoryInitialState(new double3(0, 720, 0),
+            new double3(Math.Sqrt(Mu / 720), 0, 0), 1000, 0, 0, Mu);
         var engine = new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Intercept,
             RendezvousPlanner.WaypointDirection.Retrograde, 0, 2);
@@ -120,9 +116,9 @@ public partial class FlightExecution_EditModeTests
     [TestCase(Math.PI - .001)]
     public void Insufficient_fuel_cannot_match_a_large_plane_change(double tilt)
     {
-        var a = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity, 1000, 0, 0, Mu, 1, .02f, 2);
-        var b = new TrajectoryMatchedPredictionWorkItem(new double3(-700, 0, 0),
-            new double3(0, -Math.Cos(tilt), -Math.Sin(tilt)) * Math.Sqrt(Mu / 700), 1000, 0, 0, Mu, 1, .02f, 2);
+        var a = new TrajectoryInitialState(body.state.position, body.state.velocity, 1000, 0, 0, Mu);
+        var b = new TrajectoryInitialState(new double3(-700, 0, 0),
+            new double3(0, -Math.Cos(tilt), -Math.Sin(tilt)) * Math.Sqrt(Mu / 700), 1000, 0, 0, Mu);
         var engine = new RendezvousPlanner.Propulsion(10000, 999, 1, 350, true);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
             RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
@@ -155,8 +151,8 @@ public partial class FlightExecution_EditModeTests
         target.state.position = (radial * c + tangent * s) * 700;
         target.state.velocity = (tangent * c - radial * s) * speed;
         double mu = rig.Earth.TotalMassKilograms * PhysicsConstants.GDouble;
-        TrajectoryMatchedPredictionWorkItem Initial(NBody sat) => new(sat.state.position, sat.state.velocity,
-            sat.TotalMassKilograms, 0, 0, mu, 1, .02f, 2);
+        TrajectoryInitialState Initial(NBody sat) => new(sat.state.position, sat.state.velocity,
+            sat.TotalMassKilograms, 0, 0, mu);
         var engine = new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
             RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
@@ -167,7 +163,7 @@ public partial class FlightExecution_EditModeTests
         string reason = null;
         nodes.RendezvousEnded += (result, message) => { outcome = result; reason = message; };
         Assert.IsTrue(nodes.TryScheduleRendezvousPlan(body, target, plan, 0));
-        for (int i = 0; i <= plan.ArrivalSeconds / 5 + 1 && outcome == null; i++) step(5);
+        for (int i = 0; i <= plan.ArrivalSeconds / 5 + 1 && outcome == null; i++) rig.BodyService.AdvancePhysics(5);
         Assert.AreEqual(ManeuverNodeManager.RendezvousOutcome.Succeeded, outcome, reason);
         Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(plan.DeltaV).Within(.01));
         Assert.That(400 - body.FuelMassKilograms, Is.EqualTo(plan.FuelKg).Within(.01));
@@ -192,7 +188,7 @@ public partial class FlightExecution_EditModeTests
         mission.InitialState(rig.Earth.radius, mu, out var p, out var v);
         body.state.position = p.ToVector3().ToDouble3();
         body.state.velocity = v.ToVector3().ToDouble3();
-        var initial = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var initial = BodyOrbit.Parameters(body, rig.BodyService);
         double Km(float r) => (r - rig.Earth.radius) * SimulationUnits.KilometersPerUnit;
         Assert.That(Km(initial.apogeeRadius), Is.EqualTo(mission.Apogee).Within(.02));
         Assert.That(Km(initial.perigeeRadius), Is.EqualTo(mission.Perigee).Within(.02));
@@ -200,7 +196,7 @@ public partial class FlightExecution_EditModeTests
         double rp = rig.Earth.radius + mission.Perigee / 10d;
         double Speed(double altitude) => Math.Sqrt(mu * (2 / rp - 2 / (rp + rig.Earth.radius + altitude / 10)));
         double dv = (Speed(MissionDefinition.Goal) - Speed(mission.Apogee)) * SimulationUnits.MetersPerUnit;
-        double exhaust = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+        double exhaust = MissionDefinition.Isp * PhysicsConstants.StandardGravityMetersPerSecondSquared;
         double duration = body.TotalMassKilograms / MissionDefinition.Thrust *
             (mission.Finite ? exhaust * (1 - Math.Exp(-dv / exhaust)) : dv);
         var node = new ManeuverNode
@@ -209,11 +205,11 @@ public partial class FlightExecution_EditModeTests
             burnTime = wasteFuelAtApogee || !mission.Finite ? 1 : initial.timeToPerigee + offset - duration / 2,
             duration = wasteFuelAtApogee ? 12 : duration
         };
-        body.ScheduleCommand(node);
+        body.Onboard.Schedule(node);
         nodes.AttachSchedule(body);
         Assert.That(node.burnTime, Is.InRange(0d, 3100d));
-        for (double t = 0; t < node.burnTime + node.duration + 2; t += tick) step(tick);
-        var final = OrbitalCalculations.TryParams(body, rig.BodyService);
+        for (double t = 0; t < node.burnTime + node.duration + 2; t += tick) rig.BodyService.AdvancePhysics(tick);
+        var final = BodyOrbit.Parameters(body, rig.BodyService);
         TestContext.WriteLine($"Apogee {Km(final.apogeeRadius):F2} km, fuel left {body.FuelMassKilograms:F3} kg");
         Assert.AreEqual(!wasteFuelAtApogee, mission.MeetsGoal(Km(final.apogeeRadius), Km(final.perigeeRadius)));
         if (mission.Finite) Assert.AreEqual(wasteFuelAtApogee, body.FuelMassKilograms == 0);
@@ -223,14 +219,54 @@ public partial class FlightExecution_EditModeTests
     public void Mission_review_rejects_manual_thrust_and_new_nodes()
     {
         nodes.Initialize(rig.Ctx);
-        typeof(SimContext).GetProperty("IsMissionReview").SetValue(rig.Ctx, true);
+        rig.Ctx.IsMissionReview = true;
         rig.Ctx.ThrustController.ApplyThrust(body, UnityEngine.Vector3.forward);
         nodes.OnAddManeuverNode();
         Assert.IsFalse(nodes.HasNode);
         Assert.AreEqual(UnityEngine.Vector3.zero, body.state.force);
-        step(1);
+        rig.BodyService.AdvancePhysics(1);
         Assert.AreEqual(0, body.DeliveredDeltaVMetersPerSecond);
         Assert.AreEqual(1, rig.Ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+    }
+
+    [Test]
+    public void Draft_refreshes_on_radio_changes_even_when_time_is_still()
+    {
+        var ctx = rig.Ctx;
+        var preview = rig.Root.AddComponent<ManeuverPreviewController>();
+        preview.Initialize(rig.BodyService, ctx.BodyRuntimeCoordinator, rig.Root.AddComponent<TrajectoryRenderer>(), ctx.Uplinks);
+        var node = new ManeuverNode { targetBody = body, burnTime = 5, duration = 1, burnType = BurnType.Prograde };
+        preview.RequestReadoutRefresh(node, true);
+        Assert.IsNull(preview.UploadHint);
+        int initial = preview.PredictionRevision;
+
+        ctx.GroundControl = true;
+        preview.LateUpdate();
+        StringAssert.Contains("6 s", preview.UploadHint);
+        Assert.AreEqual(initial + 1, preview.PredictionRevision);
+        preview.LateUpdate();
+        Assert.AreEqual(initial + 1, preview.PredictionRevision);
+
+        ctx.Uplinks.Stations.SetMask(120, 10);
+        preview.LateUpdate();
+        Assert.AreEqual(initial + 2, preview.PredictionRevision);
+        ctx.GroundControl = false;
+        preview.LateUpdate();
+        Assert.IsNull(preview.UploadHint);
+        Assert.AreEqual(initial + 3, preview.PredictionRevision);
+        ctx.Uplinks.Stations.SetMask(180, 0);
+        preview.LateUpdate();
+        Assert.AreEqual(initial + 3, preview.PredictionRevision);
+
+        ctx.GroundControl = true;
+        preview.LateUpdate();
+        Assert.IsNotNull(preview.UploadHint);
+        preview.Clear();
+        preview.LateUpdate();
+        Assert.IsNull(preview.UploadHint);
+        Assert.IsNull(preview.SettledPreview);
+        Assert.Zero(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
+        Assert.IsNull(body.NextCommand);
     }
 
     [TestCase(false)]
@@ -309,13 +345,13 @@ public partial class FlightExecution_EditModeTests
             for (int i = 0; i < 150 && !flight.Ended; i++)
             {
                 Assert.GreaterOrEqual(Altitude(), MissionDefinition.Floor);
-                step(50);
+                rig.BodyService.AdvancePhysics(50);
             }
             Assert.AreEqual("Below 250 km", flight.Failure);
             Assert.IsFalse(flight.Complete);
             Assert.Less(Altitude(), MissionDefinition.Floor);
             double end = flight.Time;
-            step(50);
+            rig.BodyService.AdvancePhysics(50);
             Assert.Greater(clock.SimulationTimeSeconds, end);
             Assert.AreEqual(end, flight.Time);
         }
@@ -349,7 +385,7 @@ public partial class FlightExecution_EditModeTests
         body.dragCoefficient = 2.2f;
         body.state.position = p.ToVector3().ToDouble3();
         body.state.velocity = v.ToVector3().ToDouble3();
-        var initial = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var initial = BodyOrbit.Parameters(body, rig.BodyService);
         Assert.IsFalse(mission.MeetsGoal(mission.Apogee, mission.Perigee, initial));
 
         double Radius(double km) => rig.Earth.radius + km / SimulationUnits.KilometersPerUnit;
@@ -361,7 +397,7 @@ public partial class FlightExecution_EditModeTests
         void Burn(double center, double change, bool plane = false)
         {
             double dv = Math.Abs(change) * SimulationUnits.MetersPerUnit;
-            double exhaust = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+            double exhaust = MissionDefinition.Isp * PhysicsConstants.StandardGravityMetersPerSecondSquared;
             double burned = mass * (1 - Math.Exp(-dv / exhaust));
             double duration = (mission.Finite ? burned * exhaust : mass * dv) / MissionDefinition.Thrust;
             // Use only durations available on the maneuver controls.
@@ -377,7 +413,7 @@ public partial class FlightExecution_EditModeTests
             typeof(ManeuverNodeManager).GetMethod("BuildNodeFixedStepSchedule", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(nodes, new object[] { node });
             Assert.Greater(node.burnTime, end);
-            body.ScheduleCommand(node);
+            body.Onboard.Schedule(node);
             if (end == 0) nodes.AttachSchedule(body);
             end = center + duration / 2;
         }
@@ -478,7 +514,7 @@ public partial class FlightExecution_EditModeTests
                     change += Math.Sign(change) * .3 / SimulationUnits.MetersPerUnit;
                 Burn(atLow, change);
                 double duration = nodes.CurrentNode.duration;
-                double ve = MissionDefinition.Isp * NBody.StandardGravityMetersPerSecondSquared;
+                double ve = MissionDefinition.Isp * PhysicsConstants.StandardGravityMetersPerSecondSquared;
                 double delivered = mission.Finite ? ve * Math.Log(body.TotalMassKilograms / mass)
                     : duration * MissionDefinition.Thrust / mass;
                 double speed = Speed(low, low) + Math.Sign(change) * delivered / SimulationUnits.MetersPerUnit;
@@ -498,11 +534,11 @@ public partial class FlightExecution_EditModeTests
         double finish = end + 2 + (hold != null ? MissionDefinition.HoldSeconds : 0);
         for (double t = 0; t < finish; t += .6f)
         {
-            step(.6f);
+            rig.BodyService.AdvancePhysics(.6f);
             if (hold != null)
                 hold.Sample(t, relay.state.position - body.state.position, relay.state.velocity - body.state.velocity, t > end);
         }
-        var final = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var final = BodyOrbit.Parameters(body, rig.BodyService);
         double Km(float radius) => (radius - rig.Earth.radius) * SimulationUnits.KilometersPerUnit;
         double ap = Km(final.apogeeRadius), pe = Km(final.perigeeRadius);
         TestContext.WriteLine($"{task} {level} Pe {pe:F3}, Ap {ap:F3}, i {final.inclination:F4}, e {final.eccentricity:F6}, T {final.orbitalPeriod:F3}, fuel {body.FuelMassKilograms:F3}");

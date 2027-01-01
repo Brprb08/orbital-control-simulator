@@ -1,6 +1,4 @@
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -26,8 +24,7 @@ internal sealed class WarpMenu
     private NBody tracked;
     private double epoch;
     private int stationRevision;
-    private CancellationTokenSource cancellation;
-    private Task<double> acquisition;
+    private readonly ForecastJob<double> acquisition = new();
     private CoastStop shown;
     private CoastStop approach;
     private const double ArrivalDisplaySeconds = 2.5;
@@ -83,7 +80,7 @@ internal sealed class WarpMenu
             ctx.Notify("Schedule or discard the draft before warping to an event.");
             return;
         }
-        var body = ctx.CameraTracker.CurrentBody;
+        var body = ctx.CameraController.CurrentBody;
         var earth = ctx.BodyService.CentralBody;
         if (!body || !earth || body == earth) return;
         tracked = body;
@@ -127,8 +124,7 @@ internal sealed class WarpMenu
         var sites = ctx.Uplinks.Stations;
         Display(contact, 0, sites.Count == 0 ? "No stations" : "Searching…");
         if (sites.Count == 0) return;
-        cancellation = new CancellationTokenSource();
-        acquisition = CoastStop.ContactAsync(body, earth, sites, epoch, cancellation.Token);
+        acquisition.Start(CoastStop.ContactSearch(body, earth, sites, epoch));
     }
 
     private void Display(Choice choice, double at, string reason, StopEvent? action = null, NBody other = null)
@@ -158,20 +154,22 @@ internal sealed class WarpMenu
     {
         if (!trigger || ctx == null) return;
         var clock = ctx.TimeController;
-        var body = ctx.CameraTracker.CurrentBody;
+        var body = ctx.CameraController.CurrentBody;
         visible &= body && !body.isCentralBody && !ctx.IsMissionReview;
         if (open && (!visible || tracked != body || stationRevision != ctx.Uplinks.StationRevision))
             Dismiss();
         UIHelpers.SetActive(trigger.gameObject, visible);
         trigger.interactable = clock.CanTogglePause || open;
-        if (acquisition != null && acquisition.IsCompleted)
+        if (acquisition.TryTake(out double at, out var error))
         {
-            if (acquisition.IsFaulted) Debug.LogException(acquisition.Exception);
-            double at = acquisition.Status == TaskStatus.RanToCompletion ? acquisition.Result : double.NaN;
+            if (error != null)
+            {
+                Debug.LogException(error);
+                at = double.NaN;
+            }
             string reason = double.IsNaN(at) ? "Unavailable" : double.IsFinite(at) ? null :
                 CoastStop.Limit(body, epoch) < epoch + NetworkForecast.HorizonSeconds ? "Burn first" : "None in 24 h";
             Display(contact, at, reason);
-            StopSearch();
         }
 
         var stop = clock.Destination;
@@ -252,7 +250,7 @@ internal sealed class WarpMenu
     {
         if (!open) return false;
         open = false;
-        StopSearch();
+        acquisition.Cancel();
         tracked = null;
         foreach (var choice in choices) choice.stop = null;
         dismiss.gameObject.SetActive(false);
@@ -261,17 +259,9 @@ internal sealed class WarpMenu
         return true;
     }
 
-    private void StopSearch()
-    {
-        cancellation?.Cancel();
-        cancellation?.Dispose();
-        cancellation = null;
-        acquisition = null;
-    }
-
     internal void Dispose()
     {
-        StopSearch();
+        acquisition.Cancel();
         arrivalBody = null;
         if (ctx?.TimeController) ctx.TimeController.Arrived -= OnArrival;
     }

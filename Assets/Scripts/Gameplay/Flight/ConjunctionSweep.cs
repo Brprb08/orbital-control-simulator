@@ -109,7 +109,7 @@ internal static partial class ConjunctionSweep
         if (!inspect)
         {
             double limit = math.max(a.Radius + b.Radius, WarningMeters / SimulationUnits.MetersPerUnit);
-            if (BodyPhysicsStepper.ArcClearsSphere(p, v, q, w, dt, limit)) return;
+            if (ContactGeometry.ArcClearsSphere(p, v, q, w, dt, limit)) return;
         }
         double last = math.min(a.Until, b.Until);
         double distance = Closest(p, v, q, w, dt, out double u, last);
@@ -129,7 +129,7 @@ internal static partial class ConjunctionSweep
             if (u == 0 && math.dot(p, v) >= 0) return;
         }
         hits.Add(new Pass(first, second, start + dt * u,
-            BodyPhysicsStepper.Hermite(p, v, q, w, dt, u), a.Velocity(dt,u), b.Velocity(dt,u), inspect && u == last));
+            ContactGeometry.Hermite(p, v, q, w, dt, u), a.Velocity(dt,u), b.Velocity(dt,u), inspect && u == last));
     }
 
     // Publish only completed, pass-free intervals. The mutable arcs and

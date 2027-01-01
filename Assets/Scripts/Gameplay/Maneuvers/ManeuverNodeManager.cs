@@ -3,7 +3,6 @@ using UnityEngine;
 /// <summary>Edits drafts and displays the selected spacecraft's flight plan.</summary>
 public partial class ManeuverNodeManager : MonoBehaviour
 {
-    public const int MaxManualNodes = 4;
     [Header("Trajectory Rendering")]
     public TrajectoryRenderer trajectoryRenderer;
     public TimeController timeController;
@@ -37,6 +36,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
     private NBody configurationBody;
 
     private NBody planBody;
+    internal NBody PlanBody => planBody;
     public ManeuverNode CurrentNode => planBody?.NextCommand ?? draftNode;
     public bool HasNode => CurrentNode != null;
     internal bool LocksTracking => HasRendezvousPlan || EditingNode?.isFinalized==false ||
@@ -50,10 +50,8 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     private ManeuverNode LastManualNode()
     {
-        if (planBody == null) return null;
-        ManeuverNode last = null;
-        foreach (var queued in planBody.Onboard) last = queued;
-        return last;
+        var orders = planBody?.Onboard;
+        return orders == null || orders.Count == 0 ? null : orders[orders.Count - 1];
     }
 
     internal bool TrackedBurnInProgress => planBody != null && planBody.IsExecutingScheduledBurn;
@@ -65,13 +63,13 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (planBody == body) return;
         if (planBody != null)
         {
-            planBody.CommandCompleted -= OnCommandCompleted;
+            planBody.Onboard.Completed -= OnCommandCompleted;
             planBody.ThrustChanged -= OnPlanThrustChanged;
         }
         planBody = body;
         if (body != null)
         {
-            body.CommandCompleted += OnCommandCompleted;
+            body.Onboard.Completed += OnCommandCompleted;
             body.ThrustChanged += OnPlanThrustChanged;
         }
         OnPlanThrustChanged(body);
@@ -108,9 +106,10 @@ public partial class ManeuverNodeManager : MonoBehaviour
     public OrbitalParameters PreviewOrbitParams =>
         previewController != null ? previewController.PreviewOrbitParams : new OrbitalParameters(false);
 
+    private TrajectoryComputeController compute;
     private bool _initialized;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx, TrajectoryComputeController compute = null)
     {
         if (_initialized)
             return;
@@ -118,6 +117,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         _initialized = true;
 
         context = ctx;
+        this.compute = compute;
         bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         if (bodyRuntimeCoordinator != null) bodyRuntimeCoordinator.SatellitesCollided += OnSatelliteCollision;
         trajectoryRenderer = ctx.TrajectoryRenderer;
@@ -149,14 +149,14 @@ public partial class ManeuverNodeManager : MonoBehaviour
                 bodyService: bodyService,
                 bodyRuntimeCoordinator: bodyRuntimeCoordinator,
                 trajectoryRenderer: trajectoryRenderer,
-                context: ctx
+                uplinks: ctx.Uplinks
             );
             previewController.AccuratePreviewLimitExceededChanged += OnAccuratePreviewLimitExceededChanged;
         }
 
         if (trajectoryRenderer != null)
             trajectoryRenderer.TrackedBodyChanged += OnTrackedBodyChanged;
-        ObserveFlightConfiguration(ctx.CameraTracker?.CurrentBody);
+        ObserveFlightConfiguration(ctx.CameraController?.CurrentBody);
     }
 
     private void LateUpdate()
@@ -270,7 +270,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     public void ClearNode()
     {
-        if (HasRendezvousPlan || CurrentNode?.isFinalized == true) context?.Scenarios?.Modified();
+        if (HasRendezvousPlan || CurrentNode?.isFinalized == true) context?.Changes.Modified();
         bool canceledRendezvous = HasRendezvousPlan;
         if (rendezvousBody != null) rendezvousBody.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;
         if (rendezvousTarget != null) rendezvousTarget.FlightConfigurationChanged -= OnRendezvousConfigurationChanged;
@@ -287,7 +287,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         if (planBody != null)
         {
             foreach (var node in planBody.Onboard) visualController?.DestroyVisual(node);
-            if (cancel) planBody.ClearOnboard();
+            if (cancel) planBody.Onboard.CancelAll();
         }
         SetPlanBody(null);
         visualController?.DestroyVisual(draftNode);
@@ -344,7 +344,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
         bool removed = body.Onboard.Count > 1 || draftNode != null;
         foreach (var queued in body.Onboard)
             if (queued!=body.NextCommand) visualController?.DestroyVisual(queued);
-        body.CancelFollowingCommands();
+        body.Onboard.CancelFollowing();
         RemoveDraftNode();
         if (removed)
         {
@@ -362,7 +362,7 @@ public partial class ManeuverNodeManager : MonoBehaviour
 
     public void SetSetupNodeButtonInteractable(bool interactable)
     {
-        bool blockedByExistingNode = HasRendezvousPlan || draftNode != null || ManualNodeCount >= MaxManualNodes;
+        bool blockedByExistingNode = HasRendezvousPlan || draftNode != null || ManualNodeCount >= SpacecraftPlan.Capacity;
         uiController?.SetSetupNodeButtonInteractable(interactable && !blockedByExistingNode);
     }
 

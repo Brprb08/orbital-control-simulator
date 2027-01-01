@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Threading.Tasks;
 using UnityEngine;
 
 // A clock target is a prediction for a particular coast, never a replacement
@@ -50,7 +49,7 @@ internal sealed class CoastStop
     }
 
     internal bool StillValid(SimContext ctx) =>
-        Body && ctx.CameraTracker?.CurrentBody == Body && ctx.BodyService.IsRegistered(Body) &&
+        Body && ctx.CameraController?.CurrentBody == Body && ctx.BodyService.IsRegistered(Body) &&
         !ctx.BodyRuntimeCoordinator.IsPendingRemoval(Body) &&
         !Body.isThrusting && !ctx.IsMissionReview &&
         Body.NextCommand == command && (command == null || At < command.burnTime) &&
@@ -107,14 +106,14 @@ internal sealed class CoastStop
         };
     }
 
-    internal static Task<double> ContactAsync(NBody body, NBody earth, GroundStations stations,
-        double now, CancellationToken token)
+    // Capture scene inputs before the caller starts its background search.
+    internal static Func<CancellationToken, double> ContactSearch(NBody body, NBody earth, GroundStations stations, double now)
     {
         var local = Quaternion.Inverse(earth.transform.rotation);
         var path = CoastPath.ForGroundForecast(body, earth, local);
         var sites = stations.SampleAt(now, earth.radius);
         double mu = PhysicsConstants.GDouble * earth.TotalMassKilograms;
         double horizon = Math.Min(NetworkForecast.HorizonSeconds, Limit(body, now) - now);
-        return Task.Run(() => now + ContactStrip.NextAcquisition(path, mu, sites, horizon, token), token);
+        return token => now + ContactStrip.NextAcquisition(path, mu, sites, horizon, token);
     }
 }

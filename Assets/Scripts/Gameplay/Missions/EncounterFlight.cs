@@ -105,7 +105,7 @@ internal sealed class EncounterFlight
         mission = definition;
         Ship = ship;
         Relay = relay;
-        fleet = ctx.BodyService.GetSatellites().Where(b => b != relay).ToArray();
+        fleet = ctx.BodyService.Satellites.Where(b => b != relay).ToArray();
         if (definition.Task == Objective.LastWindow)
             Routine = ctx.Uplinks.Pending.FirstOrDefault(t => t.Body != ship && t.Action == FleetCommand.Kind.Burn);
         if (definition.Task != Objective.KnockOnEffect) return;

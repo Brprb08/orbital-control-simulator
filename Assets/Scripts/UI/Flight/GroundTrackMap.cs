@@ -5,13 +5,17 @@ using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
+using static FlightControls;
+using Scope = GroundTrackSelection.Scope;
 
 // The map inspects satellites independently of camera focus and maneuver ownership.
 internal sealed partial class GroundTrackMap
 {
     private readonly SimContext ctx;
-    private string ForecastModel => (ctx.EnableJ2 ? "J2 gravity" : "Point gravity") +
-        (ctx.DisableDrag ? "" : " + drag");
+    private readonly GroundTrackAnalysis analysis;
+    private OrbitEditor editor;
+    internal bool Editing => editor?.Editing == true;
+    internal bool HideCurrentOrbit => editor?.HideCurrentOrbit == true;
     private readonly RectTransform root, frame;
     private readonly Transform timePanel, timeParent;
     private readonly int timeIndex;
@@ -20,15 +24,13 @@ internal sealed partial class GroundTrackMap
     private readonly RawImage earth, heatLayer;
     private readonly GroundTrackPlot plot;
     private readonly TMP_Text bodyName, telemetry, station, clock, footprint, legend;
-    private readonly List<NBody> bodies = new();
-    private readonly List<NBody> fleet = new();
+    private readonly GroundTrackSelection selection = new();
+    private IReadOnlyList<NBody> bodies => selection.Visible;
+    private IReadOnlyList<NBody> fleet => selection.Fleet;
     private readonly List<ConstellationRecord> groups = new();
     private readonly TMP_Text filter;
-    private enum Scope { All, Single, Constellation }
-    private Scope scope;
-    private ConstellationRecord group;
     private readonly Light sun;
-    private NBody selected;
+    internal NBody Selected => selection.Selected;
     private readonly TMP_Text linkButton;
     internal StationRule StationRuleAt(int index) => ctx.Uplinks.Rule(index);
     private readonly List<TMP_Text> stationLabels = new();
@@ -38,13 +40,51 @@ internal sealed partial class GroundTrackMap
     private Vector3? site => plot.ActiveSite >= 0 ? plot.Sites[plot.ActiveSite] : null;
     private int coverage = 1;
     private float nextRefresh, nextLive;
-    private int fleetVersion, layoutVersion;
-    private int LayoutVersion => ctx.ConstellationRegistry ? ctx.ConstellationRegistry.LayoutVersion : 0;
     private readonly GroundTrackPlot liveLayer;
-    private const string Cyan = "<color=#72E7FF>";
     private bool returnToFleet;
     private readonly TMP_Text mapExit;
     public bool IsOpen => root && root.gameObject.activeSelf;
+
+    private FleetOperations operations;
+    private ScenarioData.FleetView savedFleet;
+    internal bool ViewingFleetNodes => operations?.ViewingNodes == true;
+    internal bool FleetOpen => operations?.Visible == true;
+    internal void OpenFleet()
+    {
+        if (!ctx.CanCommandFleet) return;
+        CloseFlightCommunications();
+        operations ??= new FleetOperations(ctx, root.parent, savedFleet, LocateFromFleet);
+        operations.Show();
+    }
+    internal void TickFleet() => TickFleet(Input.GetKeyDown(KeyCode.F));
+    internal void TickFleet(bool fleetKey) => operations.Tick(fleetKey);
+
+    private void LocateFromFleet(NBody target)
+    {
+        selection.Select(target);
+        selection.SetScope(Scope.Single);
+        returnToFleet = true;
+        Toggle();
+    }
+
+    private TransferPanel transferPanel;
+
+    internal void TickTransfer(bool visible)
+    {
+        if (transferPanel==null)
+        {
+            if (ctx.Journal.Records.Count==0) return;
+            transferPanel = new TransferPanel(ctx, root.parent, OpenTransfer);
+        }
+        transferPanel.Tick(visible && !IsOpen && !FleetOpen && !Editing && !FlightCommunications && !FlightPickerOpen);
+    }
+
+    private void OpenTransfer(FleetOperation operation, string firstIssue)
+    {
+        if (!ctx.CanCommandFleet) return;
+        OpenFleet();
+        operations.OpenTransfer(operation, firstIssue);
+    }
 
     internal GroundTrackMap(SimContext context, Canvas canvas, Transform controls)
     {
@@ -62,7 +102,7 @@ internal sealed partial class GroundTrackMap
         clock = Text(frame, "", -491, 531, 148, 17, TextAlignmentOptions.MidlineLeft);
         Button("Analysis", -342, 531, 128, ToggleAnalysis);
         if (!ctx.IsMission) surveyButton = Button("Survey", -204, 531, 128, ToggleSurvey);
-        if (ctx.CanEditOrbits) Button("Edit orbit", -62, 531, 136, () => OpenEditor(selected));
+        if (ctx.CanEditOrbits) Button("Edit orbit", -62, 531, 136, () => OpenEditor(Selected));
         if (stations.Editable) Button("Network setup", 96, 531, 160, OpenNetwork);
         mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
@@ -89,6 +129,7 @@ internal sealed partial class GroundTrackMap
         legend = Text(frame, "", 0, -415, 1536, 19);
         telemetry = Text(frame, "", -373, -477, 790, 22, TextAlignmentOptions.MidlineLeft);
         station = Text(frame, "", 400, -477, 736, 21, TextAlignmentOptions.MidlineRight);
+        analysis = new GroundTrackAnalysis(ctx, selection, earth, NextAnalysisStation, ShowMapLabels);
         BuildCommunications();
         BuildPicker();
         stations.Changed += RefreshStations;
@@ -103,8 +144,8 @@ internal sealed partial class GroundTrackMap
         data.links = linkMode;
         data.layer = coverage;
         data.beamOutline = plot.ShowBeam;
-        data.selectedId = selected ? selected.ScenarioId : null;
-        data.scope = (int)scope;
+        data.selectedId = Selected ? Selected.ScenarioId : null;
+        data.scope = (int)selection.View;
         data.focus = plot.ActiveSite < 0 ? -1 : stations.Id(plot.ActiveSite);
     }
 
@@ -121,65 +162,25 @@ internal sealed partial class GroundTrackMap
         coverage = data.layer;
         plot.ShowBeam = data.beamOutline;
         plot.ActiveSite = stations.IndexOf(data.focus);
-        selected = null;
-        group = null;
-        scope = Scope.All;
-        if (data.selectedId != null && byId.TryGetValue(data.selectedId, out selected))
-        {
-            scope = (Scope)data.scope;
-            group = GroupOf(selected);
-            if (scope == Scope.Constellation && group == null) scope = Scope.All;
-        }
+        NBody saved = null;
+        if (data.selectedId != null) byId.TryGetValue(data.selectedId, out saved);
+        selection.Select(saved);
+        selection.SetScope(saved ? (Scope)data.scope : Scope.All, ctx.ConstellationRegistry?.GroupOf(saved));
         nextRefresh = nextCommsRefresh = 0;
     }
 
-    private static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
-    {
-        var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-        rect.SetParent(parent, false);
-        rect.anchoredPosition = new Vector2(x, y);
-        rect.sizeDelta = new Vector2(w, h);
-        return rect;
-    }
-
-    private static TMP_Text Text(Transform parent, string value, float x, float y, float width, float size,
-        TextAlignmentOptions alignment = TextAlignmentOptions.Center)
-    {
-        var label = Box(parent, "Label", x, y, width, size * 2.7f).gameObject.AddComponent<TextMeshProUGUI>();
-        label.color = FlightTheme.Ink;
-        label.alignment = alignment;
-        label.raycastTarget = false;
-        label.enableAutoSizing = true;
-        label.fontSizeMax = size;
-        label.fontSizeMin = 13;
-        label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Truncate;
-        label.text = value;
-        return label;
-    }
-
     private TMP_Text Button(string caption, float x, float y, float width, UnityEngine.Events.UnityAction click, Transform parent = null)
-    {
-        var rect = Box(parent ?? frame, caption.Length > 0 ? caption : "Coverage", x, y, width, 52);
-        var image = rect.gameObject.AddComponent<Image>();
-        image.color = FlightTheme.Control;
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        // Tint on top of the current fill so active filters keep their own colors.
-        FlightTheme.Feedback(button);
-        button.onClick.AddListener(click);
-        return Text(rect, caption, 0, 0, width - 12, 20);
-    }
+        => MakeButton(caption, x, y, width, click, parent ?? frame);
 
     // Pop just the top tool. In particular, leaving a station draft uses the
     // exact same apply/discard guard as the network's Back button.
     internal bool Back()
     {
-        if (Editing) CloseEditor();
+        if (Editing) editor.Close();
         else if (pickerBlock.gameObject.activeSelf) ClosePicker();
         else if (network != null) network.Back();
         else if (SurveyOpen) CloseSurvey();
-        else if (Analyzing) CloseAnalysis();
+        else if (analysis.Visible) analysis.Close();
         else if (FlightCommunications) CloseFlightCommunications();
         else if (panel.gameObject.activeSelf) panel.gameObject.SetActive(false);
         else if (IsOpen) Toggle();
@@ -195,7 +196,7 @@ internal sealed partial class GroundTrackMap
             bool returnToSurvey = SurveyOpen && ctx.Survey != null;
             CloseSurvey();
             showSurveyOnOpen = returnToSurvey;
-            CloseAnalysis();
+            analysis.Close();
             ClosePicker();
             panel.gameObject.SetActive(false);
             RestoreTimePanel();
@@ -212,7 +213,7 @@ internal sealed partial class GroundTrackMap
         root.SetAsLastSibling();
         // Keep the original slider bindings and its exact screen position.
         timePanel.SetParent(root, true);
-        if (scope == Scope.All) selected = ctx.CameraTracker.CurrentBody;
+        if (selection.View == Scope.All) selection.Select(ctx.CameraController.CurrentBody);
         if (showSurveyOnOpen && ctx.Survey != null) ToggleSurvey();
         nextRefresh = 0;
         Tick();
@@ -231,70 +232,93 @@ internal sealed partial class GroundTrackMap
         CloseNetwork();
         transferPanel?.Dispose();
         operations?.Dispose();
-        StopForecast();
+        analysis.Close();
         if (panel && frame) CloseFlightCommunications();
         if (pickerBlock) ClosePicker();
-        DisposeEditor();
+        editor?.Dispose();
         RestoreTimePanel();
         if (root) Object.Destroy(root.gameObject);
     }
 
-    internal ConstellationRecord GroupOf(NBody body)
+    internal void OpenEditor(NBody body)
     {
-        var registry = ctx.ConstellationRegistry;
-        return body && registry && registry.TryGetPlaneForBody(body, out var record, out _) ? record : null;
+        if (Editing || !body || body.isCentralBody || body.isReferenceOrbit || !ctx.CanEditOrbits ||
+            ctx.TimeController.IsPlanningHeld) return;
+        CloseSurvey();
+        panel.gameObject.SetActive(false);
+        editor ??= new OrbitEditor(ctx, root.parent, earth, ToggleAnalysis, EditorClosed);
+        editor.Open(body, IsOpen ? plot : null);
+        if (analysis.Visible) PlaceAnalysis();
     }
+
+    internal void TickEditor()
+    {
+        if (editor.NeedsReview) analysis.Invalidate();
+        editor.Tick();
+        if (Editing && IsOpen) analysis.Tick(editor.ValidDraft, editor.HasChanges);
+    }
+
+    private void EditorClosed(NBody applied)
+    {
+        if (IsOpen && applied) selection.Select(applied);
+        if (analysis.Visible) PlaceAnalysis();
+        nextRefresh = 0;
+    }
+
+    private void ToggleAnalysis()
+    {
+        CloseSurvey();
+        if (analysis.Visible) { analysis.Close(); return; }
+        panel.gameObject.SetActive(false);
+        PlaceAnalysis();
+    }
+
+    private void PlaceAnalysis()
+    {
+        if (Editing) analysis.Show(editor.PreviewFrame, editor.PreviewPlot, preview: true);
+        else analysis.Show(frame, plot, preview: false);
+    }
+
+    private void NextAnalysisStation()
+    {
+        if (plot.Sites.Count == 0) return;
+        SelectStation((plot.ActiveSite + 1) % plot.Sites.Count, false);
+        if (Editing) editor.UpdateMapPreview();
+        analysis.Invalidate();
+    }
+
+    private void ShowMapLabels(bool visible)
+    {
+        if (telemetry) telemetry.enabled = visible;
+        if (station) station.enabled = visible;
+        if (legend) legend.enabled = visible;
+        editor?.ShowStatus(visible);
+    }
+
+    internal void InvalidateAnalysis() => analysis.Invalidate();
 
     private void FilterBodies()
     {
-        fleetVersion = ctx.BodyService.MembershipVersion;
-        layoutVersion = LayoutVersion;
-        fleet.Clear();
-        foreach (var body in ctx.BodyService.Bodies)
-            if (body && body.isActiveAndEnabled && !body.isReferenceOrbit && body.CompareTag("Satellite"))
-                fleet.Add(body);
-
-        bodies.Clear();
-        if (fleet.Count == 0) return;
-        if (!selected || !fleet.Contains(selected)) selected = fleet[0];
-        if (scope == Scope.Constellation)
-        {
-            foreach (var body in fleet)
-                if (GroupOf(body) == group) bodies.Add(body);
-            if (bodies.Count == 0)
-            {
-                group = null;
-                scope = Scope.All;
-            }
-            else if (!bodies.Contains(selected)) selected = bodies[0];
-        }
-        if (scope == Scope.Single) bodies.Add(selected);
-        if (scope == Scope.All) bodies.AddRange(fleet);
-        filter.text = scope switch
-        {
-            Scope.Single => "Selected satellite",
-            Scope.Constellation => group.Name,
-            _ => "All satellites"
-        };
+        selection.Refresh(ctx.BodyService, ctx.ConstellationRegistry);
+        filter.text = selection.Title;
     }
 
     internal void FocusContact(NBody body)
     {
         CloseSurvey();
-        if (scope == Scope.Constellation && group != GroupOf(body)) scope = Scope.All;
-        selected = body;
+        selection.Focus(body, ctx.ConstellationRegistry);
         nextRefresh = 0;
         Tick();
     }
 
     private void Pick(int index, Vector3 direction)
     {
-        if (index >= 0 && index < bodies.Count) selected = bodies[index];
+        if (index >= 0 && index < bodies.Count) selection.Select(bodies[index]);
         else
         {
             if (SurveyOpen || !stations.TryPlace(direction)) return;
             plot.ActiveSite = stations.Count - 1;
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
         }
         nextRefresh = 0;
     }
@@ -307,7 +331,7 @@ internal sealed partial class GroundTrackMap
         if (remove)
         {
             if (SurveyOpen || !stations.Editable) return;
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
             if (plot.ActiveSite > index) plot.ActiveSite--;
             stations.RemoveAt(index);
         }
@@ -348,7 +372,7 @@ internal sealed partial class GroundTrackMap
             label.rectTransform.anchoredPosition = StationLabelPosition(p, selectedPoint);
             label.color = i == plot.ActiveSite ? Color.white : new Color32(145, 255, 219, 255);
             string status = !StationRuleAt(i).Online() ? "OFF" :
-                scope == Scope.Single ? count > 0 ? "LINK" : "—" : count.ToString();
+                selection.View == Scope.Single ? count > 0 ? "LINK" : "—" : count.ToString();
             label.text = $"<mark=#021324EE> GS{stations.Id(i):00}  /  {status} </mark>";
         }
         // Dense networks keep the focused station's links and all station counts.
@@ -381,7 +405,7 @@ internal sealed partial class GroundTrackMap
             nextLive = Mathf.Max(nextLive + 1f / 30, now + .001f);
             // Membership can change between forecast samples. Refilter before
             // touching any removed body or reusing its selection index.
-            if (fleetVersion == ctx.BodyService.MembershipVersion && layoutVersion == LayoutVersion && !bodies.Exists(b => !b))
+            if (selection.IsCurrent(ctx.BodyService, ctx.ConstellationRegistry))
             {
                 RefreshLive(central, Quaternion.Inverse(central.transform.rotation));
                 UpdateLinks(false);
@@ -404,7 +428,7 @@ internal sealed partial class GroundTrackMap
         plot.Sun = sun ? local * -sun.transform.forward : Vector3.zero;
         if (coverage == 2 && bodies.Count > GroundTrackPlot.FleetLimit) coverage = 0;
         plot.Coverage = coverage;
-        plot.Selected = bodies.IndexOf(selected);
+        plot.Selected = selection.SelectedIndex;
         plot.Survey = ctx.UIRoot?.References?.Missions?.Survey;
         if (plot.Survey != null) plot.SurveyHour = plot.Survey.CurrentHour;
         RefreshLive(central, local);
@@ -412,15 +436,15 @@ internal sealed partial class GroundTrackMap
         heatLayer.enabled = coverage == 3;
         if (heatLayer.enabled) heatLayer.texture = plot.RefreshHeatmap();
         UpdateLinks();
-        TickAnalysis();
+        analysis.Tick();
         footprint.text = coverage == 3 ? "Link heatmap" : coverage == 1 ? "Selected footprint" : coverage == 2 ? "All footprints" : "None";
-        bodyName.text = selected.name;
+        bodyName.text = Selected.name;
         string status = ctx.TimeController.ActiveTimeScale > 0 ? "LIVE" : "PAUSED";
         clock.text = ctx.UIRoot?.ApproachPending == true
             ? "<color=#FFC166>Approach   [M]</color>"
             : $"{Cyan}{status}</color>   {bodies.Count}/{fleet.Count}";
-        var position = selected.state.position - central.state.position;
-        var velocity = selected.state.velocity - central.state.velocity;
+        var position = Selected.state.position - central.state.position;
+        var velocity = Selected.state.velocity - central.state.velocity;
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
         double inverseAxis = 2 / math.length(position) - math.lengthsq(velocity) / mu;
         double period = inverseAxis > 0 ? 2 * Math.PI / Math.Sqrt(mu * inverseAxis * inverseAxis * inverseAxis) : 0;
@@ -431,14 +455,14 @@ internal sealed partial class GroundTrackMap
         plot.Track.Clear();
         plot.Now = 0;
         double span = Math.Min(period, 86400);
-        var path = new CoastPath(position, velocity, selected);
+        var path = new CoastPath(position, velocity, Selected);
         bool TryPosition(double dt, out Vector3 point)
         {
             point = default;
             if (!path.At(mu, dt, out var inertial)
                 || Wgs84.Inside(inertial, central.radius)) return false;
             // The visual globe rotates by negative yaw, so undo that motion here.
-            point = Quaternion.AngleAxis(BodyPhysicsStepper.EarthRotationRate * (float)dt, Vector3.up)
+            point = Quaternion.AngleAxis(SimulationSky.EarthRotationRate * (float)dt, Vector3.up)
                 * (local * (Vector3)(float3)inertial);
             return true;
         }
@@ -451,7 +475,7 @@ internal sealed partial class GroundTrackMap
             for (int i = -GroundTrackPlot.Samples; i <= GroundTrackPlot.Samples * 2; i++)
             {
                 double dt = span * i / GroundTrackPlot.Samples;
-                if (i == 0) path = new CoastPath(position, velocity, selected);
+                if (i == 0) path = new CoastPath(position, velocity, Selected);
                 if (!TryPosition(dt, out var fixedPoint))
                 {
                     if (i >= 0) break;
@@ -478,12 +502,12 @@ internal sealed partial class GroundTrackMap
         }
         double secondsPerPoint = span / GroundTrackPlot.Samples;
         legend.text = plot.Track.Count == 0 ? "Bound orbit required for track projection" :
-            $"<color=#FFCD73>Selected</color>       <color=#D8A7FF>Fleet</color>       {Cyan}Solid   +{UIHelpers.FormatCountdown((plot.Track.Count - 1 - plot.Now) * secondsPerPoint)}</color>       Dashed   -{UIHelpers.FormatCountdown(plot.Now * secondsPerPoint)}       /       {ForecastModel}, excludes burns";
-        if (scope == Scope.Single && plot.Track.Count > 0)
+            $"<color=#FFCD73>Selected</color>       <color=#D8A7FF>Fleet</color>       {Cyan}Solid   +{UIHelpers.FormatCountdown((plot.Track.Count - 1 - plot.Now) * secondsPerPoint)}</color>       Dashed   -{UIHelpers.FormatCountdown(plot.Now * secondsPerPoint)}       /       {GroundTrackAnalysis.ModelLabel(ctx)}, excludes burns";
+        if (selection.View == Scope.Single && plot.Track.Count > 0)
         {
             double angle = Math.Acos(Math.Clamp(plot.Limits[plot.Selected] / (double)plot.Caps[plot.Selected].magnitude, 0, 1));
             double reach = angle * central.radius * SimulationUnits.KilometersPerUnit;
-            legend.text = $"<color=#FFCD73>Link radius  {reach:N0} km  ({angle * Mathf.Rad2Deg:F1}\u00b0)</color>       {Cyan}Solid  /  Future</color>       Dashed  /  Past       {ForecastModel}, excludes burns";
+            legend.text = $"<color=#FFCD73>Link radius  {reach:N0} km  ({angle * Mathf.Rad2Deg:F1}\u00b0)</color>       {Cyan}Solid  /  Future</color>       Dashed  /  Past       {GroundTrackAnalysis.ModelLabel(ctx)}, excludes burns";
         }
         if (coverage == 3)
             legend.text = "LINKS AVAILABLE      <color=#A5B4D2>0</color>       <color=#718FFF>1</color>       <color=#42BEFF>2-3</color>       <color=#37E9B8>4-5</color>       <color=#FFCB58>6-8</color>       <color=#FF7967>9+</color>         /         Beam and elevation limits applied";

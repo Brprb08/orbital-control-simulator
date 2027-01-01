@@ -10,7 +10,7 @@ using Site=ScenarioData.Site;
 // spacecraft once even when several antennas can see it. No scene objects on workers.
 internal static class NetworkForecast
 {
-    internal const int UploadSeconds=6;
+    internal const int UploadSeconds=(int)GroundUplinks.Seconds;
     internal const int HorizonSeconds=24*60*60;
     // Use the same grid for contact and test orders so an upload cannot
     // appear to arrive before the forecast's first contact.
@@ -220,7 +220,7 @@ internal static class NetworkForecast
             if (start>0) Array.Copy(points,batch*n,points,0,n);
             for(int k=first;k<end;k++)
             {
-                double yaw=math.radians(BodyPhysicsStepper.EarthRotationRate*(double)(start+k*SampleSeconds));
+                double yaw=math.radians(SimulationSky.EarthRotationRate*(double)(start+k*SampleSeconds));
                 rotation[k]=new double2(Math.Cos(yaw),Math.Sin(yaw));
             }
             var loop=Parallel.For(0,n,options,(i,state)=>{

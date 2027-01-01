@@ -51,18 +51,6 @@ public static class UIHelpers
             : $"{duration.Hours:D2}:{duration.Minutes:D2}:{duration.Seconds:D2}";
     }
 
-    /// <summary>
-    /// Returns true if the pointer is inside the active TMP dropdown popup (named "Dropdown List").
-    /// </summary>
-    public static bool IsPointerOverTMPDropdown()
-    {
-        var dropdownList = GameObject.Find("Dropdown List");
-        if (dropdownList == null || !dropdownList.activeInHierarchy) return false;
-
-        var rect = dropdownList.GetComponent<RectTransform>();
-        return RectTransformUtility.RectangleContainsScreenPoint(rect, Input.mousePosition, null);
-    }
-
     // Node handles read mouse input before the EventSystem updates its hover
     // state. Check this press against the visible UI at its actual position.
     internal static bool PointerOverUI(Vector2 position)
@@ -80,16 +68,6 @@ public static class UIHelpers
     {
         if (target != null && target.activeSelf != active)
             target.SetActive(active);
-    }
-
-    public static void SetChildActive(Transform root, string childName, bool active)
-    {
-        if (root == null)
-            return;
-
-        Transform child = root.Find(childName);
-        if (child != null)
-            SetActive(child.gameObject, active);
     }
 
     public static void SetInteractable(Selectable selectable, bool interactable)

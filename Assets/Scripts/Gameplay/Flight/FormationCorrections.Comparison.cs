@@ -72,7 +72,7 @@ internal sealed partial class FormationCorrections
     // Re-solve only the transfers whose estimated receipt actually changed.
     private IEnumerable UpdateReceipts(Result[] rows)
     {
-        var network = new GroundUplinks.Coordination(ctx.Uplinks, rows.Select(r => r.Body).ToArray());
+        var network = new UplinkForecast(ctx.Uplinks, rows.Select(r => r.Body).ToArray());
         while (network.Step()) yield return null;
         foreach (var row in rows)
         {
@@ -135,7 +135,7 @@ internal sealed partial class FormationCorrections
             Dictionary<NBody, double> receipts = null;
             if (ctx.GroundControl)
             {
-                var network = new GroundUplinks.Coordination(ctx.Uplinks, targets);
+                var network = new UplinkForecast(ctx.Uplinks, targets);
                 while (network.Step()) yield return null;
                 receipts = network.Receipts;
             }

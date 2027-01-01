@@ -1,39 +1,24 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 using UnityEngine;
 
-internal sealed partial class GroundTrackMap
+internal sealed class FleetForecast
 {
-    // All stations participate regardless of the scope or station selected on the map.
-    internal StationContact Contact(NBody craft) => ctx.Uplinks.Contact(craft);
-
     internal static string FormatContactTransition(ContactStrip strip, double now, bool linked)
     {
         if (strip == null) return "Computing";
         int first = Math.Max(1, (int)Math.Floor((now - strip.Epoch) / ContactStrip.Step) + 1);
         for (int i = first; i < strip.Valid; i++)
             if (strip.Samples[i] != linked)
-                return (linked ? "LOS  " : "AOS  ") + FleetClock(strip.Epoch + i * ContactStrip.Step - now);
+                return (linked ? "LOS  " : "AOS  ") + TimeFormatUtils.FleetClock(strip.Epoch + i * ContactStrip.Step - now);
         return strip.Valid <= first ? "Unavailable" : linked ? "In view" : "No pass";
     }
 
-    private static string FleetClock(double seconds)
-    {
-        if (!double.IsFinite(seconds) || seconds < 0 || seconds > 1e10) return "-";
-        var span = TimeSpan.FromSeconds(Math.Ceiling(seconds));
-        return $"{(int)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00}";
-    }
-}
-
-internal sealed class FleetForecast
-{
     private readonly BodyService bodies;
     private readonly GroundStations stations;
     private readonly Dictionary<string, ContactStrip> strips = new();
-    private Task<Dictionary<string, ContactStrip>> job;
-    private CancellationTokenSource cancel;
+    private readonly ForecastJob<Dictionary<string, ContactStrip>> job = new();
+    private readonly List<NBody> candidates = new();
     private float retry;
     internal FleetForecast(BodyService bodies, GroundStations stations)
     {
@@ -44,10 +29,8 @@ internal sealed class FleetForecast
 
     internal void Stop()
     {
-        cancel?.Cancel();
-        cancel?.Dispose();
-        cancel = null;
-        job = null;
+        job.Cancel();
+        candidates.Clear();
         strips.Clear();
         retry = 0;
     }
@@ -55,47 +38,51 @@ internal sealed class FleetForecast
     internal void Update(IEnumerable<NBody> visible, double now, string findFirst = null)
     {
         if (stations.Count == 0) return;
-        if (job != null)
+        if (job.Pending)
         {
-            if (!job.IsCompleted) return;
-            if (job.IsFaulted)
+            if (!job.TryTake(out var result, out var error)) return;
+            if (error != null)
             {
-                Debug.LogException(job.Exception);
+                Debug.LogException(error);
                 retry = Time.unscaledTime + 5;
             }
-            else if (!job.IsCanceled)
+            else
             {
                 strips.Clear();
-                foreach (var pair in job.Result) strips.Add(pair.Key, pair.Value);
+                foreach (var pair in result) strips.Add(pair.Key, pair.Value);
             }
-            cancel.Dispose();
-            cancel = null;
-            job = null;
         }
         if (Time.unscaledTime < retry) return;
-        var central = bodies.CentralBody;
-        var local = Quaternion.Inverse(central.transform.rotation);
-        var paths = new Dictionary<string, CoastPath>();
+
+        // Visible rows can be a one-shot iterator. Reuse the selection and
+        // capture the expensive orbital inputs only when a strip has expired.
+        candidates.Clear();
         bool dirty = false;
         foreach (var b in visible)
         {
-            if (!b || paths.ContainsKey(b.ScenarioId)) continue;
+            if (!b) continue;
+            candidates.Add(b);
+            if (dirty) continue;
             var old = Get(b);
-            dirty |= old == null || now - old.Epoch >= ContactStrip.Step || now < old.Epoch ||
+            dirty = old == null || now - old.Epoch >= ContactStrip.Step || now < old.Epoch ||
                 (findFirst == b.ScenarioId && (!old.FirstAt.HasValue || old.FirstAt <= now));
-            paths.Add(b.ScenarioId, CoastPath.ForGroundForecast(b, central, local));
         }
         if (!dirty) return;
+
+        var central = bodies.CentralBody;
+        var local = Quaternion.Inverse(central.transform.rotation);
+        var paths = new Dictionary<string, CoastPath>(candidates.Count);
+        foreach (var body in candidates)
+            if (!paths.ContainsKey(body.ScenarioId))
+                paths.Add(body.ScenarioId, CoastPath.ForGroundForecast(body, central, local));
         var sites = stations.SampleAt(now, central.radius);
         double mu = PhysicsConstants.GDouble * central.TotalMassKilograms;
-        cancel = new CancellationTokenSource();
-        var token = cancel.Token;
-        job = Task.Run(() =>
+        job.Start(token =>
         {
             var result = new Dictionary<string, ContactStrip>();
             foreach (var pair in paths)
                 result.Add(pair.Key, ContactStrip.Predict(pair.Value, mu, now, sites, token, pair.Key == findFirst));
             return result;
-        }, token);
+        });
     }
 }

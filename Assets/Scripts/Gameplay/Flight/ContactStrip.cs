@@ -18,7 +18,7 @@ internal sealed class ContactStrip
     private static int LinkAt(ref CoastPath path, double mu, double seconds, GroundStations.Sample[] stations)
     {
         if (!path.At(mu, seconds, out var p)) return -2;
-        double angle = math.radians(BodyPhysicsStepper.EarthRotationRate * seconds);
+        double angle = math.radians(SimulationSky.EarthRotationRate * seconds);
         double c = Math.Cos(angle), s = Math.Sin(angle);
         var local = new double3(c*p.x + s*p.z, p.y, -s*p.x + c*p.z);
         for (int j = 0; j < stations.Length; j++)

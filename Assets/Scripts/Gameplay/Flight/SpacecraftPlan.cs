@@ -1,169 +1,114 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
-using UnityEngine;
 
-// Every committed command stays with its spacecraft, including while it is selected.
-// Drafts and UI resources belong to the editor and are never executed by the solver.
-public partial class NBody
+// One committed plan per spacecraft. Only the head may finish, even if the
+// solver reports a boundary twice. Selection, drafts and save files live elsewhere.
+internal sealed class SpacecraftPlan : IReadOnlyList<ManeuverNode>
 {
-    internal readonly Queue<ManeuverNode> Onboard = new();
-    internal event Action<ManeuverNode> CommandCompleted;
-    internal readonly Queue<string> CommandHistory = new();
-    internal Vector3 CommandVelocity = Vector3.right, CommandNormal = Vector3.up;
-    internal ManeuverNode NextCommand => Onboard.Count == 0 ? null : Onboard.Peek();
+    internal const int Capacity = 4;
+    private readonly NBody owner;
+    private readonly List<ManeuverNode> orders = new();
+    private readonly Queue<string> history = new();
+    private BodyService bodies;
+    private BodyRuntimeCoordinator clock;
+    private FleetJournal journal;
+    private ScenarioChanges changes;
 
-    internal void ScheduleCommand(ManeuverNode node)
+    internal SpacecraftPlan(NBody owner) => this.owner = owner;
+
+    // Registration may run again for an existing craft. Keep its orders and history.
+    internal void Initialize(BodyService bodies, BodyRuntimeCoordinator clock, FleetJournal journal, ScenarioChanges changes)
     {
-        if (node.targetBody != this || !node.isFinalized)
+        this.bodies = bodies;
+        this.clock = clock;
+        this.journal = journal;
+        this.changes = changes;
+    }
+
+    public int Count => orders.Count;
+    public ManeuverNode this[int index] => orders[index];
+    public List<ManeuverNode>.Enumerator GetEnumerator() => orders.GetEnumerator();
+    IEnumerator<ManeuverNode> IEnumerable<ManeuverNode>.GetEnumerator() => GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    internal ManeuverNode Next => Count == 0 ? null : orders[0];
+    internal IReadOnlyCollection<string> History => history;
+    internal event Action<ManeuverNode> Completed;
+
+    internal void Schedule(ManeuverNode node)
+    {
+        if (node == null || node.targetBody != owner || !node.isFinalized)
             throw new InvalidOperationException("A flight plan requires a finalized command for this spacecraft.");
-        // Drag samples can contain thousands of points. A committed burn uses its
-        // absolute time and pinned position, so the editor can release the samples.
-        node.trajectorySnapshot=null;
-        Onboard.Enqueue(node);
-        if (Onboard.Count == 1) _bodyService?.FlightPlanChanged();
-    }
-    // Only actual impulse from the solver triggers feedback, including burns shorter than a frame.
-    internal float LastImpulseTime { get; private set; } = float.NegativeInfinity;
 
-    internal bool RecentImpulse => Time.unscaledTime-LastImpulseTime<.45f;
-    internal void CompleteBatch(ManeuverNode node)
-    {
-        _ctx?.Uplinks.Journal.Finish(node,ScenarioId);
-        if (!node.moreInBatch) _ctx?.Uplinks.Complete(node.batch);
+        if (Count >= Capacity)
+            throw new InvalidOperationException($"A spacecraft can hold at most {Capacity} burns.");
+
+        // A committed burn uses its absolute time and pinned position. Release the drag samples.
+        node.trajectorySnapshot = null;
+        orders.Add(node);
+        if (Count == 1) bodies?.FlightPlanChanged();
     }
 
-    internal void CancelBatch(ManeuverNode node)
+    internal void RecordDelivery(ManeuverNode node, double metersPerSecond)
     {
-        if (node.batch!=null) _ctx?.Uplinks.Journal.Finish(node,ScenarioId,_ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);
-    }
-    private bool deliveredThisIgnition;
-    internal event Action<bool, double, Unity.Mathematics.double3, Unity.Mathematics.double3> ImpulseDelivered;
-
-    internal void RecordImpulse(double metersPerSecond, Unity.Mathematics.double3 startPosition,
-        Unity.Mathematics.double3 startVelocity)
-    {
-        LastImpulseTime = Time.unscaledTime;
-        ImpulseDelivered?.Invoke(!deliveredThisIgnition, metersPerSecond, startPosition, startVelocity);
-        deliveredThisIgnition = true;
+        if (node.batch != null && node.deliveredMps == 0)
+            journal?.Start(node.batch, owner.ScenarioId);
+        node.deliveredMps += metersPerSecond;
     }
 
-    internal void LogCommand(string message,double? epoch=null)
+    internal void Complete(ManeuverNode node)
     {
-        while (CommandHistory.Count >= 32) CommandHistory.Dequeue();
-        CommandHistory.Enqueue($"T+{epoch ?? _ctx?.BodyRuntimeCoordinator?.SimulationTimeSeconds ?? 0:F1}s   {message}");
-        _ctx?.Scenarios?.Modified();
+        if (node == null || node != Next) return;
+        orders.RemoveAt(0);
+        bodies?.FlightPlanChanged();
+        owner.StopThrust();
+
+        if (node.batch != null) journal?.Finish(node, owner.ScenarioId);
+        string label = node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName();
+        string reason = owner.HasUsableThrust ? "" :
+            owner.EffectiveThrustNewtons <= 0 ? " / no thrust" : " / tank empty";
+        Log($"{label} ended / {node.deliveredMps:N3} m/s delivered" + reason, node.CompletionTime);
+        Completed?.Invoke(node);
     }
 
-    internal void ClearOnboard()
+    internal void CancelAll()
     {
-        if (Onboard.Count==0) return;
-        foreach(var n in Onboard) CancelBatch(n);
-        Onboard.Clear();
-        _bodyService?.FlightPlanChanged();
-        StopThrust();
-        LogCommand("Schedule canceled");
+        if (Count == 0) return;
+        CancelFrom(0);
+        bodies?.FlightPlanChanged();
+        owner.StopThrust();
+        Log("Schedule canceled");
     }
 
-    internal void CancelFollowingCommands()
+    internal void CancelFollowing()
     {
-        if (Onboard.Count <= 1) return;
-        var first=Onboard.Dequeue();
-        while (Onboard.Count>0) CancelBatch(Onboard.Dequeue());
-        Onboard.Enqueue(first);
+        if (Count > 1) CancelFrom(1);
     }
 
-    internal void CompleteCommand(ManeuverNode node)
+    private void CancelFrom(int index)
     {
-        if (node==null || node!=NextCommand) return;
-        Onboard.Dequeue();
-        _bodyService?.FlightPlanChanged();
-        StopThrust();
-        node.RecordCompletion();
-        CommandCompleted?.Invoke(node);
-    }
-
-    internal ScenarioPlan.Command[] CaptureOnboard() => Onboard.Count==0 ? null :
-        Onboard.Select(ScenarioPlan.Command.FromOnboard).ToArray();
-
-    internal void LoadOnboard(ScenarioData.Craft data)
-    {
-        if (data.history!=null)
-            foreach (string item in data.history) CommandHistory.Enqueue(item);
-        if (data.orders!=null)
-            foreach (var c in data.orders) ScheduleCommand(ScenarioPlan.ManualNode(this,c));
-    }
-}
-
-public partial class ManeuverNodeManager
-{
-    internal ManeuverNode NextFor(NBody body) => body.NextCommand;
-    internal int CountFor(NBody body) => body.Onboard.Count;
-    internal IEnumerable<ManeuverNode> OrdersFor(NBody body) => body.Onboard;
-
-    internal void AppendFleetNode(ManeuverNode node)
-    {
-        var b=node.targetBody;
-        bool visible=planBody==b;
-        if (visible && b.NextCommand!=null && !node.hasPredictionSeed)
+        for (int i = index; i < Count; i++)
         {
-            // Fixed-time packets carry the command but no predicted state.
-            var previous=LastManualNode();
-            if (!previous.hasPredictedPostBurnState) previewController?.RequestReadoutRefresh(previous,true);
-            SeedAfter(node,previous);
+            var node = orders[i];
+            if (node.batch != null)
+                journal?.Finish(node, owner.ScenarioId, clock?.SimulationTimeSeconds ?? 0);
         }
-        b.ScheduleCommand(node);
-        if (visible) ShowRestoredNode(node,true);
-        else if (trajectoryRenderer && trajectoryRenderer.trackedBody==b) AttachSchedule(b);
-        b.LogCommand($"Queued {(node.usesVectorDirection ? "Vector" : node.burnType.ToDisplayName())} at T+{node.burnTime:F1}s for {node.duration:F3}s");
-        RefreshSetupNodeButtonState();
+        orders.RemoveRange(index, Count - index);
     }
 
-    internal void CancelFor(NBody b)
+    internal const int HistoryLimit = 32;
+    internal void Log(string message, double? epoch = null)
     {
-        if (planBody==b || draftNode?.targetBody==b || RendezvousUses(b)) ClearNode();
-        else
-        {
-            // An asynchronous first-node snapshot can still be in flight before a draft exists.
-            if (trajectoryRenderer && trajectoryRenderer.trackedBody == b) nodeSnapshotGeneration++;
-            b.ClearOnboard();
-        }
+        if (history.Count >= HistoryLimit) history.Dequeue();
+        history.Enqueue($"T+{epoch ?? clock?.SimulationTimeSeconds ?? 0:F1}s   {message}");
+        changes?.Modified();
     }
 
-    // Tracking only changes presentation. Completion belongs to the physics clock.
-    internal void AttachSchedule(NBody b)
+    internal void RestoreHistory(string[] entries)
     {
-        if (!b || HasNode || HasRendezvousPlan || b.Onboard.Count==0) return;
-        SetPlanBody(b);
-        ManeuverNode previous=null;
-        int remaining=b.Onboard.Count;
-        foreach (var n in b.Onboard)
-        {
-            if (previous==null) n.hasPredictionSeed=false;
-            else SeedAfter(n,previous);
-            ShowRestoredNode(n,--remaining==0);
-            previous=n;
-        }
-        uiController?.SetEditingEnabled(false);
-        RefreshSetupNodeButtonState();
-        uiRoot?.RefreshFlightUi();
-    }
-
-    internal static void SeedAfter(ManeuverNode node,ManeuverNode previous)
-    {
-        node.hasPredictionSeed=previous.hasPredictedPostBurnState;
-        node.predictionSeedTime=previous.predictedBurnEndTime;
-        node.predictionSeedPosition=previous.predictedPostBurnPosition;
-        node.predictionSeedVelocity=previous.predictedPostBurnVelocity;
-        node.predictionSeedMassKg=previous.predictedPostBurnMassKg;
-        node.predictionSeedFuelKg=previous.predictedPostBurnFuelKg;
-        node.predictionSeedForward=previous.predictedPostBurnForward;
-    }
-
-    private void ShowRestoredNode(ManeuverNode n,bool last)
-    {
-        visualController?.SetupNodeVisuals(n,false,this);
-        if (last) previewController?.RestoreScheduledPreview(n);
-        else previewController?.RequestReadoutRefresh(n,true);
+        history.Clear();
+        if (entries == null) return;
+        for (int i = Math.Max(0, entries.Length - HistoryLimit); i < entries.Length; i++)
+            history.Enqueue(entries[i]);
     }
 }

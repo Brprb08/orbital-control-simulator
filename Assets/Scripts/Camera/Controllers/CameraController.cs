@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 /// <summary>
@@ -14,19 +12,14 @@ public class CameraController : MonoBehaviour, ICameraTracker
     private const string LogPrefix = "[CameraController]";
     private const float EarthReturnBodyDistance = 2500f;
 
-    [Header("Core References (wired by SimContext.Initialize or via Inspector)")]
+    [Header("Core References")]
     [SerializeField] private CameraMovement _cameraMovement;
     [SerializeField] private FreeCamera _freeCamera;
 
     private BodyService _bodyService;
     private TutorialController _tutorialController;
 
-    [Header("Tracking State (read-only)")]
-    [SerializeField] private List<NBody> _bodies = new();
-    private readonly HashSet<NBody> knownBodies = new();
-    [Tooltip("Index used when cycling through satellites; clamped as needed.")]
-    [SerializeField] private int _currentIndex;
-
+    private int fallbackIndex;
     private SimContext context;
     private bool KeepGuidanceTarget()
     {
@@ -39,11 +32,9 @@ public class CameraController : MonoBehaviour, ICameraTracker
 
     private readonly CameraTrackingState _state = new();
 
+    private (bool tracking, bool free)? suspendedInput;
     private bool _suppressUiSignals;
     private bool _pickedInitialTarget;
-
-    /// <summary>List of currently tracked NBody objects.</summary>
-    public IReadOnlyList<NBody> Bodies => _bodies;
 
     /// <summary>Current camera mode (Track, Earth, or Free).</summary>
     public CameraMode Mode => _state.Mode;
@@ -90,20 +81,20 @@ public class CameraController : MonoBehaviour, ICameraTracker
     /// <summary>Raised when the tracked placeholder Transform changes (null if switching away).</summary>
     public event Action<Transform> OnTrackedPlaceholderChanged;
 
-    public bool switchedToPrevTrackedSat => _state.HasPreviousEarthTarget;
+    public bool HasPreviousEarthTarget => _state.HasPreviousEarthTarget;
 
     /// <summary>
     /// Initializes the controller using the simulation context.
     /// Context values override any existing Inspector references when available.
     /// </summary>
-    /// <param name="ctx">Simulation context providing services and camera components.</param>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx, FreeCamera freeCamera = null)
     {
+        Unsubscribe();
         context = ctx;
         _cameraMovement = ctx.CameraMovement ?? _cameraMovement;
-        _freeCamera = ctx.FreeCamera ?? _freeCamera;
-        _bodyService = ctx.BodyService ?? _bodyService;
-        _tutorialController = ctx.TutorialController ?? _tutorialController;
+        _freeCamera = freeCamera ?? _freeCamera;
+        _bodyService = ctx.BodyService;
+        _tutorialController = ctx.TutorialController;
 
         if (_bodyService == null || _cameraMovement == null)
         {
@@ -112,8 +103,8 @@ public class CameraController : MonoBehaviour, ICameraTracker
             return;
         }
 
-        Subscribe();
-        RefreshBodiesList();
+        _bodyService.BodyAdded += OnBodyAdded;
+        _bodyService.BodyRemoved += OnBodyRemoved;
         TrySetInitialTarget();
     }
 
@@ -122,22 +113,28 @@ public class CameraController : MonoBehaviour, ICameraTracker
         Unsubscribe();
     }
 
-    /// <summary>Refreshes the local satellite cache and clamps the current index.</summary>
-    public void RefreshBodiesList()
+    // The mission and scenario menus both need to restore the exact input mode they interrupted.
+    internal void SuspendInput()
     {
-        _bodies = _bodyService?.GetSatellites()?.ToList() ?? new List<NBody>();
-        knownBodies.Clear();
-        knownBodies.UnionWith(_bodies);
+        if (suspendedInput.HasValue) return;
+        suspendedInput = (_cameraMovement.enabled, _freeCamera.enabled);
+        _cameraMovement.enabled = _freeCamera.enabled = false;
+    }
 
-        if (_state.CurrentBody != null)
-        {
-            int idx = _bodies.IndexOf(_state.CurrentBody);
-            _currentIndex = (idx >= 0) ? idx : Mathf.Clamp(_currentIndex, 0, _bodies.Count - 1);
-        }
-        else if (_bodies.Count > 0 && _currentIndex >= _bodies.Count)
-        {
-            _currentIndex = _bodies.Count - 1;
-        }
+    internal void ResumeInput()
+    {
+        if (suspendedInput is not { } previous) return;
+        suspendedInput = null;
+        _cameraMovement.enabled = previous.tracking;
+        _freeCamera.enabled = previous.free;
+    }
+
+    internal void RestoreFreeView(Vector3 position, Quaternion rotation)
+    {
+        BreakToFreeCam();
+        _cameraMovement.cameraTransform.SetPositionAndRotation(position, rotation);
+        // Re-seed yaw and pitch from the saved pose before accepting mouse input.
+        _freeCamera.TogglePlacementMode(true);
     }
 
     /// <summary>Switches to FreeCam mode (no tracked body or placeholder).</summary>
@@ -177,15 +174,12 @@ public class CameraController : MonoBehaviour, ICameraTracker
 
         if (_state.LastTrackedBeforeFree != null)
         {
-            var sats = _bodyService?.GetSatellites();
-            if (sats != null && sats.Contains(_state.LastTrackedBeforeFree))
+            var previous = _state.ConsumeLastTrackedBeforeFree();
+            if (_bodyService.IsRegistered(previous) && previous.CompareTag(SatelliteTag))
             {
-                var prev = _state.ConsumeLastTrackedBeforeFree();
-                TrackBody(prev);
+                TrackBody(previous);
                 return;
             }
-
-            _state.ClearLastTrackedBeforeFree();
         }
 
         if (_state.LastTrackedBeforeEarth != null)
@@ -195,11 +189,10 @@ public class CameraController : MonoBehaviour, ICameraTracker
             return;
         }
 
-        var available = _bodyService?.GetSatellites();
-        if (available != null && available.Count > 0)
+        var next = FallbackSatellite();
+        if (next != null)
         {
-            _currentIndex = Mathf.Clamp(_currentIndex, 0, available.Count - 1);
-            TrackBody(available[_currentIndex]);
+            TrackBody(next);
             return;
         }
 
@@ -252,9 +245,9 @@ public class CameraController : MonoBehaviour, ICameraTracker
         if (KeepGuidanceTarget()) return;
         _state.TrackBody(body);
         _state.EnterEarth(); // Returning from Earth view must follow the new selection.
-        int index = _bodies.IndexOf(body);
+        int index = _bodyService?.SatelliteIndexOf(body) ?? -1;
         if (index >= 0)
-            _currentIndex = index;
+            fallbackIndex = index;
         EmitTrackedBody(body);
     }
 
@@ -347,17 +340,6 @@ public class CameraController : MonoBehaviour, ICameraTracker
     /// <summary>Ends suppressing UI-related event signals.</summary>
     public void EndUiSuppress() => _suppressUiSignals = false;
 
-    private void Subscribe()
-    {
-        if (_bodyService == null) return;
-
-        _bodyService.BodyAdded -= OnBodyAdded;
-        _bodyService.BodyRemoved -= OnBodyRemoved;
-
-        _bodyService.BodyAdded += OnBodyAdded;
-        _bodyService.BodyRemoved += OnBodyRemoved;
-    }
-
     private void Unsubscribe()
     {
         if (_bodyService == null) return;
@@ -368,28 +350,21 @@ public class CameraController : MonoBehaviour, ICameraTracker
 
     private void OnBodyAdded(NBody body)
     {
-        if (body == null) return;
-        if (!body.CompareTag(SatelliteTag)) return;
-        if (!knownBodies.Add(body)) return;
-
-        _bodies.Add(body);
-
-        if (!_pickedInitialTarget)
+        if (!_pickedInitialTarget && body.CompareTag(SatelliteTag))
             TrySetInitialTarget();
     }
 
     private void OnBodyRemoved(NBody body)
     {
-        if (body == null) return;
+        bool wasTracking = _state.CurrentBody == body;
+        _state.Forget(body);
+        if (wasTracking) ReturnToTracking();
+    }
 
-        knownBodies.Remove(body);
-        _bodies.Remove(body);
-
-        if (_state.CurrentBody == body)
-        {
-            _state.ClearCurrentTarget();
-            ReturnToTracking();
-        }
+    private NBody FallbackSatellite()
+    {
+        var satellites = _bodyService.Satellites;
+        return satellites.Count == 0 ? null : satellites[Math.Min(fallbackIndex, satellites.Count - 1)];
     }
 
     /// <summary>
@@ -399,11 +374,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
     {
         if (_pickedInitialTarget || _cameraMovement == null) return;
 
-        var sats = _bodyService.GetSatellites();
-        var candidate = (sats.Count > 0)
-            ? sats[Mathf.Clamp(_currentIndex, 0, sats.Count - 1)]
-            : _bodyService.CentralBody;
-
+        var candidate = FallbackSatellite() ?? _bodyService.CentralBody;
         if (candidate != null)
         {
             TrackBody(candidate);
@@ -430,7 +401,8 @@ public class CameraController : MonoBehaviour, ICameraTracker
         if (_cameraMovement == null) return;
 
         _cameraMovement.SetFreeCamMode(mode == CameraMode.Free);
-        _cameraMovement.enabled = mode != CameraMode.Free;
+        // If the last two satellites collide, finish the shot before handing off to free flight.
+        _cameraMovement.enabled = mode != CameraMode.Free || _cameraMovement.ShowingImpact;
     }
 
     private void TrackTarget(CameraTarget target)
@@ -559,8 +531,7 @@ public class CameraController : MonoBehaviour, ICameraTracker
         _freeCamera?.TogglePlacementMode(false);
         _cameraMovement.ApplyEarthFocus(earth, defaultDistanceOverride);
 
-        if (_tutorialController != null && _tutorialController.inTutorialMode)
-            _tutorialController.hasSwitchedToEarthCam = true;
+        _tutorialController?.Record(RequirementType.SwitchToEarthCam);
     }
 
     private void ApplyBodyTrackingRig(NBody body, bool shouldRepoint)

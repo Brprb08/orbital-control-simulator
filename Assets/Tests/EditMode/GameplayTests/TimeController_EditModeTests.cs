@@ -1,5 +1,4 @@
 using NUnit.Framework;
-using System.Reflection;
 using Unity.Mathematics;
 using UnityEngine;
 
@@ -39,18 +38,17 @@ public class TimeController_EditModeTests
         var light = owner.AddComponent<Light>();
         light.type = LightType.Directional;
         var utc = new System.DateTime(2026, 6, 21, 12, 0, 0, System.DateTimeKind.Utc);
-        ctx.Sky = new SimulationSky(ctx, light, utc);
+        ctx.Sky = new SimulationSky(ctx.BodyRuntimeCoordinator, light, utc);
         var subsolar = Quaternion.Inverse(rig.Earth.transform.rotation) * -light.transform.forward;
         Assert.That(subsolar.x, Is.LessThan(-.91f));
         Assert.AreEqual(.398f, subsolar.y, .002f);
-        var tick = typeof(BodyService).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
         controller.SetTimeScale(500);
-        tick.Invoke(ctx.BodyService, null);
+        ctx.BodyService.FixedUpdate();
         Assert.AreEqual(utc.AddSeconds(10), ctx.Sky.Utc);
         var earth = rig.Earth.transform.rotation;
         controller.SetTimeScale(1);
         controller.BeginPlanningHold();
-        tick.Invoke(ctx.BodyService, null);
+        ctx.BodyService.FixedUpdate();
         Assert.AreEqual(utc.AddSeconds(10), ctx.Sky.Utc);
         Assert.AreEqual(earth, rig.Earth.transform.rotation);
         controller.EndPlanningHold();
@@ -155,8 +153,8 @@ public class TimeController_EditModeTests
         spawner.Initialize(rig.Ctx);
         Assert.IsNull(spawner.SpawnSatellite("Full", Vector3.zero, 500f, Vector3.zero, false));
         Assert.AreEqual(0, spawner.SatelliteCount);
-        var launch = new ManualVelocityLaunchService(rig.Ctx, service, null);
-        var result = launch.TryLaunch(extra.gameObject, Vector3.right, 500f, Vector3.one * 10);
+        var result = ManualVelocityLaunch.TryLaunch(service, rig.Ctx.CanPlace, extra.gameObject,
+            Vector3.right, 500f, Vector3.one * 10);
         Assert.AreEqual(SimulationLimits.SatelliteLimitMessage, result.Error);
         service.Deregister(service.Bodies[1]);
         Assert.AreEqual(1, service.RemainingSatelliteSlots);
@@ -243,8 +241,7 @@ public class TimeController_EditModeTests
         controller.SetTimeScale(2500f);
 
         Assert.AreEqual(100f, Time.timeScale);
-        typeof(BodyService).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic)
-            .Invoke(rig.BodyService, null);
+        rig.BodyService.FixedUpdate();
         Assert.AreEqual(50.0, runtime.SimulationTimeSeconds, 0.0001);
     }
 }

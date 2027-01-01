@@ -55,8 +55,6 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     public event Action ClearTiltRequested;
     public event Action ClearOrbitShapeRequested;
     public event Action ApplyVelocityRequested;
-    public event Action ClearManualArtifactsRequested;
-    public event Action ResetVelocityRequested;
     public event Action<float> SpeedSliderChanged;
     public event Action<string> VelocityTextChanged;
 
@@ -66,7 +64,7 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     private ManualVelocityControlsView _controlsView;
     private ManualVelocityButtonBinder _buttonBinder;
 
-    public void Initialize(SimContext ctx)
+    public void Initialize()
     {
         _manualOrbitReadout = new ManualOrbitReadout(_manualOrbitReadoutRefs);
         _manualOrbitReadout.Clear();
@@ -258,15 +256,5 @@ public sealed class ManualVelocityPlacementUIController : MonoBehaviour
     public void CallApplyVelocity()
     {
         ApplyVelocityRequested?.Invoke();
-    }
-
-    public void ClearManualArtifacts()
-    {
-        ClearManualArtifactsRequested?.Invoke();
-    }
-
-    public void ResetVelocityManager()
-    {
-        ResetVelocityRequested?.Invoke();
     }
 }

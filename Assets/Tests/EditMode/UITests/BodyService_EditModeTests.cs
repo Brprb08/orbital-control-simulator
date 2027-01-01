@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using UnityEngine;
-using System.Reflection;
 
 /// <summary>
 /// Edit-mode tests for BodyService:
@@ -16,13 +15,6 @@ public class BodyService_EditModeTests
     {
         rig?.Dispose();
         rig = null;
-    }
-
-    private static void InvokeFixedUpdate(BodyService svc)
-    {
-        var mi = typeof(BodyService).GetMethod("FixedUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
-        Assert.NotNull(mi, "Could not find private FixedUpdate() via reflection.");
-        mi.Invoke(svc, null);
     }
 
     private static NBody CreateBody(
@@ -96,35 +88,35 @@ public class BodyService_EditModeTests
     }
 
     [Test]
-    public void GetSatellites_filters_by_tag()
+    public void Satellites_filters_by_tag()
     {
         rig = SimTestBootstrap.CreateBasic(2);
 
-        var sats = rig.BodyService.GetSatellites();
+        var sats = rig.BodyService.Satellites;
         Assert.AreEqual(2, sats.Count);
         Assert.AreEqual("Sat1", sats[0].name);
         Assert.AreEqual("Sat2", sats[1].name);
     }
 
     [Test]
-    public void GetSatellites_excludes_untagged_non_central_body()
+    public void Satellites_excludes_untagged_non_central_body()
     {
         rig = SimTestBootstrap.CreateBasic(0);
 
         var sat = CreateBody(rig.Root.transform, "NotTaggedSat", isCentral: false, tag: "Untagged");
         rig.BodyService.Register(sat);
 
-        var sats = rig.BodyService.GetSatellites();
+        var sats = rig.BodyService.Satellites;
 
         CollectionAssert.DoesNotContain(sats, sat);
     }
 
     [Test]
-    public void GetSatellites_excludes_central_body_even_if_not_untagged()
+    public void Satellites_excludes_central_body_even_if_not_untagged()
     {
         rig = SimTestBootstrap.CreateBasic(0);
 
-        var sats = rig.BodyService.GetSatellites();
+        var sats = rig.BodyService.Satellites;
 
         CollectionAssert.DoesNotContain(sats, rig.Earth);
     }
@@ -152,14 +144,14 @@ public class BodyService_EditModeTests
     }
 
     [Test]
-    public void Deregister_removes_satellite_from_GetSatellites()
+    public void Deregister_removes_satellite_from_Satellites()
     {
         rig = SimTestBootstrap.CreateBasic(2);
         var sat = rig.Satellites[0];
 
         rig.BodyService.Deregister(sat);
 
-        var sats = rig.BodyService.GetSatellites();
+        var sats = rig.BodyService.Satellites;
         CollectionAssert.DoesNotContain(sats, sat);
         Assert.AreEqual(1, sats.Count);
     }
@@ -293,7 +285,7 @@ public class BodyService_EditModeTests
         rig = SimTestBootstrap.CreateBasic(1);
         rig.BodyService.DrivePhysics = false;
 
-        Assert.DoesNotThrow(() => InvokeFixedUpdate(rig.BodyService));
+        Assert.DoesNotThrow(rig.BodyService.FixedUpdate);
     }
 
     [Test]
@@ -302,7 +294,7 @@ public class BodyService_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         rig.BodyService.DrivePhysics = true;
 
-        Assert.DoesNotThrow(() => InvokeFixedUpdate(rig.BodyService));
+        Assert.DoesNotThrow(rig.BodyService.FixedUpdate);
     }
 
     [Test]

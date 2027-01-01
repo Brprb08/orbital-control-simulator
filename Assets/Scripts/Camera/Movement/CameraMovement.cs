@@ -88,7 +88,7 @@ public class CameraMovement : MonoBehaviour
     private SimContext simulation;
     private bool isRightMouseHeld = false;
     /// <summary>Initializes references from the simulation context.</summary>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx)
     {
         if (simulation?.BodyRuntimeCoordinator)
             simulation.BodyRuntimeCoordinator.SatellitesCollided -= FollowImpact;
@@ -98,19 +98,29 @@ public class CameraMovement : MonoBehaviour
             simulation.BodyRuntimeCoordinator.SatellitesCollided += FollowImpact;
     }
 
-    // A tracked impact gets a brief, skippable shot. Only the point in
-    // space survives the collision. Tracking has already moved to a survivor.
-    private Vector3 impactPosition;
+    // Save the world view before removing the pair and retargeting the pivot.
+    // Restore the new target's lens pose when the shot ends or is skipped.
+    private Pose impactView;
+    private Pose? resumeLens;
     private double impactUntil;
     internal bool ShowingImpact => Time.realtimeSinceStartupAsDouble < impactUntil &&
-        !isFreeCamMode && !inEarthFocus && !flightView.HasValue;
+        !inEarthFocus && !flightView.HasValue;
 
     private void FollowImpact(NBody a, NBody b, Unity.Mathematics.double3 point)
     {
         if (!Application.isPlaying || !isActiveAndEnabled || !mainCamera || inEarthFocus || isFreeCamMode ||
             (focusBody != a && focusBody != b) || simulation.UIRoot?.FlightViewCovered == true) return;
-        impactPosition = point.ToVector3();
+        var lens = mainCamera.transform;
+        impactView = new Pose(point.ToVector3() - lens.forward * 3f, lens.rotation);
         impactUntil = Time.realtimeSinceStartupAsDouble + 2;
+    }
+
+    private void EndImpact()
+    {
+        impactUntil = 0;
+        if (resumeLens is { } pose && mainCamera)
+            mainCamera.transform.SetLocalPositionAndRotation(pose.position, pose.rotation);
+        resumeLens = null;
     }
 
     // Tutorial checks run in LateUpdate, after the camera accepts or rejects input.
@@ -140,7 +150,7 @@ public class CameraMovement : MonoBehaviour
         RenderPipelineManager.endCameraRendering -= AfterRendering;
         CloseUp.Clear();
         isRightMouseHeld = RotatedThisFrame = ZoomedThisFrame = false;
-        impactUntil = 0;
+        EndImpact();
     }
 
     private void OnDestroy()
@@ -153,7 +163,16 @@ public class CameraMovement : MonoBehaviour
     void Update()
     {
         RotatedThisFrame = ZoomedThisFrame = false;
-        if (ShowingImpact && (Input.anyKeyDown || Input.mouseScrollDelta.y != 0)) impactUntil = 0;
+        if (impactUntil > 0)
+        {
+            if (ShowingImpact && !Input.anyKeyDown && Input.mouseScrollDelta.y == 0) return;
+            EndImpact();
+            if (isFreeCamMode)
+            {
+                enabled = false;
+                return;
+            }
+        }
         if (simulation?.UIRoot?.GroundTrackOpen == true || (simulation?.UIRoot?.FlightPickerOpen == true && !simulation.UIRoot.ViewingFleetNodes))
         {
             isRightMouseHeld = false;
@@ -205,8 +224,9 @@ public class CameraMovement : MonoBehaviour
         if (ShowingImpact && mainCamera)
         {
             RestoreTrackingLens();
-            transform.position = impactPosition;
-            mainCamera.transform.SetLocalPositionAndRotation(Vector3.back * 3, Quaternion.identity);
+            var lens = mainCamera.transform;
+            resumeLens ??= new Pose(lens.localPosition, lens.localRotation);
+            lens.SetPositionAndRotation(impactView.position, impactView.rotation);
             return;
         }
         if (flightView.HasValue && mainCamera)
@@ -384,9 +404,6 @@ public class CameraMovement : MonoBehaviour
         return radius / Mathf.Sin(limitingHalfFov) * margin;
     }
 
-    // Leave space for the mission strip and orbital readouts above and below Earth.
-    public float OrbitViewDistance(float radius) => FitDistance(radius, 2.4f);
-
     // Aim beside the placement form. Keep the current distance unless we're
     // so close to a satellite that the planet would fill the entire window.
     internal void FramePlacement()
@@ -409,7 +426,7 @@ public class CameraMovement : MonoBehaviour
     internal void FrameOpeningView()
     {
         var earth = simulation.BodyService.CentralBody;
-        var body = simulation.CameraTracker.CurrentBody;
+        var body = simulation.CameraController.CurrentBody;
         if (!earth || !body || body == earth || !mainCamera || !cameraPivotTransform) return;
         simulation.CameraController.TrackEarth(earth);
         FrameOrbit();
@@ -419,7 +436,7 @@ public class CameraMovement : MonoBehaviour
     // With two crossing orbits, bisect their normals so neither appears edge-on.
     internal void FrameOrbit(float radius = 0, float margin = 1, NBody other = null)
     {
-        var body = simulation.CameraTracker.CurrentBody;
+        var body = simulation.CameraController.CurrentBody;
         var earth = earthFocusBody;
         if (!inEarthFocus || !mainCamera || !cameraPivotTransform || !earth || !body || body == earth) return;
         Vector3 Normal(NBody craft) => Vector3.Cross(
@@ -450,7 +467,7 @@ public class CameraMovement : MonoBehaviour
 
     internal void FrameSurvey()
     {
-        var body = simulation.CameraTracker.CurrentBody;
+        var body = simulation.CameraController.CurrentBody;
         if (!inEarthFocus || !mainCamera || !cameraPivotTransform || !body || !earthFocusBody) return;
         // All three stations are in the far north. Keep that hemisphere in view.
         var sun = simulation.Sky?.Sun;
@@ -471,7 +488,7 @@ public class CameraMovement : MonoBehaviour
 
     internal void FitSelectedOrbit(Rect? viewport = null, OrbitalParameters planned = default)
     {
-        var body = simulation.CameraTracker.CurrentBody;
+        var body = simulation.CameraController.CurrentBody;
         var earth = simulation.BodyService.CentralBody;
         if (!body || !earth || body == earth || !mainCamera || !cameraPivotTransform || isFreeCamMode) return;
 
@@ -507,17 +524,6 @@ public class CameraMovement : MonoBehaviour
         return 1.16f * CameraCalculations.RangeToFit(mainCamera, local, radius, area);
     }
 
-    public void FaceOrbitPlane(Vector3 normal)
-    {
-        if (normal == Vector3.zero) return;
-        // Keep the current heading for equatorial orbits and respect the drag pitch limit.
-        if (normal.y > 0) normal = -normal;
-        float tilt = Mathf.Min(80f, Mathf.Asin(Mathf.Clamp01(-normal.y)) * Mathf.Rad2Deg);
-        float heading = tilt >= 80f ? cameraPivotTransform.eulerAngles.y :
-            Mathf.Atan2(normal.x, normal.z) * Mathf.Rad2Deg;
-        cameraPivotTransform.rotation = Quaternion.Euler(tilt, heading, 0);
-    }
-
     /// <summary>
     /// Applies a body focus chosen by CameraController.
     /// </summary>
@@ -527,8 +533,7 @@ public class CameraMovement : MonoBehaviour
         focusBody = body;
         manualRadial = default;
         focusPlaceholder = null;
-        inEarthFocus = false;
-        earthFocusBody = null;
+        ClearEarthFocus();
 
         if (focusBody == null)
             return;
@@ -560,7 +565,7 @@ public class CameraMovement : MonoBehaviour
         ApplyFocusPosition(earth);
     }
 
-    public void ClearEarthFocus()
+    internal void ClearEarthFocus()
     {
         inEarthFocus = false;
         earthFocusBody = null;
@@ -574,8 +579,7 @@ public class CameraMovement : MonoBehaviour
         ClearRendezvousFocus();
         focusBody = null;
         focusPlaceholder = placeholder;
-        inEarthFocus = false;
-        earthFocusBody = null;
+        ClearEarthFocus();
 
         if (placeholder != null)
         {
@@ -592,8 +596,7 @@ public class CameraMovement : MonoBehaviour
         ClearRendezvousFocus();
         focusBody = null;
         focusPlaceholder = null;
-        earthFocusBody = null;
-        inEarthFocus = false;
+        ClearEarthFocus();
     }
 
     public void SetFreeCamMode(bool enabled)
@@ -650,11 +653,6 @@ public class CameraMovement : MonoBehaviour
         ZoomedThisFrame = next != distance;
         distance = next;
     }
-
-    /// <summary>
-    /// Returns true if the pointer is over an open TMP dropdown list (prevents zoom).
-    /// </summary>
-    public bool IsPointerOverDropdown() => UIHelpers.IsPointerOverTMPDropdown();
 
     /// <summary>
     /// Calculates the minimum camera distance based on target radius and mode.

@@ -9,8 +9,6 @@ using UnityEngine.UI;
 public class RandomSatelliteSpawner : MonoBehaviour
 {
     [Header("References")]
-    [SerializeField] private ObjectPlacementManager placementManager;
-    [SerializeField] private SatelliteSpawner satelliteSpawner;
     [SerializeField] private Button randomSatButton;
     [SerializeField] private Button burstButton;
 
@@ -29,19 +27,15 @@ public class RandomSatelliteSpawner : MonoBehaviour
     [SerializeField] private Vector2 massRangeKg = new Vector2(500f, 50_000f);
     [SerializeField] private int maxRetries = 8; // attempts per satellite
 
-    private ICameraTracker cameraTracker;
-    private UIRoot ui;
-    private SimContext context;
+    private ObjectPlacementManager placementManager;
+    private PlacementUIController placementUI;
+    private BodyService bodies;
 
-    /// <summary>
-    /// Injects the sim context and caches core references.
-    /// </summary>
-    public void Initialize(SimContext ctx)
+    internal void Initialize(ObjectPlacementManager placement, PlacementUIController ui, BodyService bodies)
     {
-        context = ctx;
-        cameraTracker = ctx.CameraTracker;
-        ui = ctx.UIRoot;
-        placementManager = ctx.ObjectPlacementManager;
+        placementManager = placement;
+        placementUI = ui;
+        this.bodies = bodies;
     }
 
     /// <summary>
@@ -74,49 +68,13 @@ public class RandomSatelliteSpawner : MonoBehaviour
     /// </summary>
     private void OnRandomSatButtonClicked()
     {
-        if (!CanStartPlacement()) return;
-
-        if (ui && ui.PlacementUI?.IsConstellation == true)
-        {
+        if (placementUI.IsConstellation)
             placementManager.PlaceRandomConstellation();
-            return;
-        }
-
-        int count = GetRandomSpawnCountFromModifiers();
-        SpawnRandomSatellites(count);
+        else
+            SpawnRandomSatellites(GetRandomSpawnCountFromModifiers());
     }
 
-    /// <summary>
-    /// Handles the "Burst" button: spawns a fixed, larger batch.
-    /// </summary>
-    private void OnBurstButtonClicked()
-    {
-        if (!CanStartPlacement()) return;
-
-        int count = Mathf.Max(1, burstCount);
-        SpawnRandomSatellites(count);
-    }
-
-    /// <summary>
-    /// Checks whether random spawning is allowed (camera mode etc.).
-    /// </summary>
-    private bool CanStartPlacement()
-    {
-        if (context?.CanPlace == false) return false;
-        if (cameraTracker == null)
-        {
-            Debug.LogWarning("RandomSatelliteSpawner: CameraTracker not set.");
-            return false;
-        }
-
-        if (cameraTracker.Mode != CameraMode.Free)
-        {
-            Debug.LogWarning($"RandomSatelliteSpawner: Switch to FreeCam (current: {cameraTracker.Mode}).");
-            return false;
-        }
-
-        return true;
-    }
+    private void OnBurstButtonClicked() => SpawnRandomSatellites(Mathf.Max(1, burstCount));
 
     /// <summary>
     /// Maps key modifiers to a spawn count (click, Shift+click, Ctrl/Cmd+click).
@@ -144,16 +102,17 @@ public class RandomSatelliteSpawner : MonoBehaviour
     /// </summary>
     private void SpawnRandomSatellites(int count)
     {
-        int available = satelliteSpawner.RemainingSatelliteSlots;
-        if (available == 0)
+        if (!placementManager.CanStartPlacement(out var error))
         {
-            placementManager.SetFeedback(context.BodyService.LimitMessage);
+            placementManager.SetFeedback(error);
             return;
         }
+
+        int available = bodies.RemainingSatelliteSlots;
         int placed = 0;
         NBody last = null;
 
-        satelliteSpawner.BeginBulkSpawn();
+        bodies.BeginBulkRegistration();
         try
         {
             for (int i = 0; i < Mathf.Min(count, available); i++)
@@ -167,16 +126,16 @@ public class RandomSatelliteSpawner : MonoBehaviour
         }
         finally
         {
-            satelliteSpawner.EndBulkSpawn();
+            bodies.EndBulkRegistration();
         }
 
         if (last != null)
         {
-            satelliteSpawner.TrackBody(last);
+            placementManager.OrbitSpawner.TrackBody(last);
         }
 
         if (placed == available)
-            placementManager.SetFeedback($"Spawned {placed} satellite(s). {context.BodyService.LimitMessage}");
+            placementManager.SetFeedback($"Spawned {placed} satellite(s). {bodies.LimitMessage}");
         Debug.Log($"RandomSatelliteSpawner: Spawned {placed}/{count} random satellite(s).");
     }
 
@@ -188,6 +147,7 @@ public class RandomSatelliteSpawner : MonoBehaviour
     {
         created = null;
 
+        var satelliteSpawner = placementManager.OrbitSpawner;
         double mu = placementManager.Mu;
         double earthRadiusMeters = placementManager.EarthRadiusMeters;
         double metersPerUnit = placementManager.MetersPerUnit;

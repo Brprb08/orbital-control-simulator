@@ -1,4 +1,5 @@
 using UnityEngine;
+using static FlightControls;
 
 // A second view of the survey panel. Picking a pending cell follows its
 // recorder, even if that satellite was outside the current map filter.
@@ -11,11 +12,7 @@ internal sealed partial class GroundTrackMap
         if (viewingObservers && plot.SurveyCell >= 0)
         {
             var carrier = ctx.Survey.Carrier(plot.SurveyCell);
-            if (carrier)
-            {
-                if (scope == Scope.Constellation && group != GroupOf(carrier)) scope = Scope.All;
-                selected = carrier;
-            }
+            if (carrier) selection.Focus(carrier, ctx.ConstellationRegistry);
         }
         plot.SurveyClicked = viewingObservers ? null : SelectSurveyPoint;
         confirmEnd = false;
@@ -25,44 +22,44 @@ internal sealed partial class GroundTrackMap
 
     private void ChangeAssignment(SurfaceSurvey run)
     {
-        if (!selected) return;
-        var observer = run.For(selected);
+        if (!Selected) return;
+        var observer = run.For(Selected);
         if (observer == null)
         {
-            if (!run.Enlist(selected)) return;
+            if (!run.Enlist(Selected)) return;
         }
-        else if (confirmRelease == selected) run.Release(selected);
+        else if (confirmRelease == Selected) run.Release(Selected);
         else
         {
-            confirmRelease = selected;
+            confirmRelease = Selected;
             nextRefresh = 0;
             return;
         }
         confirmRelease = null;
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         nextRefresh = 0;
     }
 
     private void ChooseDownlink(SurfaceSurvey run)
     {
-        var observer = run.For(selected);
+        var observer = run.For(Selected);
         if (confirmRelease) confirmRelease = null;
         else if (observer == null || !observer.Pending || observer.Station != 0)
             ShowPicker(MapMenu.Satellite, -279);
-        else if (run.Prioritize(run.Priority == observer ? null : selected))
-            ctx.Scenarios?.Modified();
+        else if (run.Prioritize(run.Priority == observer ? null : Selected))
+            ctx.Changes.Modified();
         nextRefresh = 0;
     }
 
     private void RefreshObservers(SurfaceSurvey run)
     {
-        var observer = run.For(selected);
-        if (confirmRelease != selected || observer == null) confirmRelease = null;
+        var observer = run.For(Selected);
+        if (confirmRelease != Selected || observer == null) confirmRelease = null;
         var priority = run.Priority;
         int links = 0;
         for (int i = 0; i < plot.Sites.Count; i++)
             if (plot.IsLinked(i, plot.Selected)) links++;
-        string name = SurveyName(selected.name);
+        string name = SurveyName(Selected.name);
         int count = run.Recorders.Count;
         surveyTitle.text = "FLEET";
         regionName.text = $"{count} assigned    /    Select a satellite on the map";

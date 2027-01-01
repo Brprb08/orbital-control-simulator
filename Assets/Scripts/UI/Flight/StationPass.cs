@@ -32,7 +32,7 @@ internal sealed class StationPass
     {
         if (!path.At(report.Mu, seconds, out var r))
             return default;
-        double angle = math.radians(BodyPhysicsStepper.EarthRotationRate * seconds);
+        double angle = math.radians(SimulationSky.EarthRotationRate * seconds);
         double c = Math.Cos(angle), s = Math.Sin(angle);
         return new Point(report, new double3(c * r.x + s * r.z, r.y, -s * r.x + c * r.z),seconds);
     }

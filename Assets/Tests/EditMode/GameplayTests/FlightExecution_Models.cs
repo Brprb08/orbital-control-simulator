@@ -28,17 +28,17 @@ public partial class FlightExecution_EditModeTests
             body.state.velocity = spawn.Velocity.ToDouble3();
             Assert.That(math.length(body.state.position) * Metres, Is.EqualTo(r * Metres).Within(1));
         }
-        var initial = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var initial = BodyOrbit.Parameters(body, rig.BodyService);
         Assert.AreEqual(j2, TrajectoryRenderer.ResolveDisplayApsides(body, rig.Earth, ref initial));
         float low = initial.perigeeRadius, high = initial.apogeeRadius;
         double min = 600, max = 600, peakE = 0;
         for (int i = 0; i < 1161; i++)
         {
-            step(5);
+            rig.BodyService.AdvancePhysics(5);
             double altitude = (math.length(body.state.position) - PhysicsConstants.EarthRadiusUnits) * 10;
             min = Math.Min(min, altitude);
             max = Math.Max(max, altitude);
-            var p = OrbitalCalculations.TryParams(body, rig.BodyService);
+            var p = BodyOrbit.Parameters(body, rig.BodyService);
             peakE = Math.Max(peakE, p.eccentricity);
             Assert.IsTrue(p.isValid);
             if (i % 100 == 0)
@@ -51,7 +51,7 @@ public partial class FlightExecution_EditModeTests
         Assert.That((high - PhysicsConstants.EarthRadiusUnits) * 10, Is.EqualTo(max).Within(.01));
 
         body.state.velocity *= Math.Sqrt(1.05);
-        var ellipse = OrbitalCalculations.TryParams(body, rig.BodyService);
+        var ellipse = BodyOrbit.Parameters(body, rig.BodyService);
         Assert.IsTrue(TrajectoryRenderer.ResolveDisplayApsides(body, rig.Earth, ref ellipse));
     }
 
@@ -65,8 +65,8 @@ public partial class FlightExecution_EditModeTests
         var tangent = new double3(0, Math.Sin(inc), Math.Cos(inc));
         body.state.position = new double3(rp, 0, 0);
         body.state.velocity = tangent * Math.Sqrt(Mu * (2 / rp - 2 / (ra + rp)));
-        step(120);
-        var display = OrbitalCalculations.TryParams(body, rig.BodyService);
+        rig.BodyService.AdvancePhysics(120);
+        var display = BodyOrbit.Parameters(body, rig.BodyService);
         Assert.IsTrue(TrajectoryRenderer.ResolveDisplayApsides(body, rig.Earth, ref display));
         if (!j2)
         {
@@ -97,7 +97,7 @@ public partial class FlightExecution_EditModeTests
     // Inclined LEO with enough atmosphere for the drag switch to affect both craft.
     private const double FlightRadius = 675;
 
-    private void PrepareFlight(bool j2, bool drag)
+    private void PrepareFlight(bool j2, bool drag, TrajectoryComputeController gpu = null)
     {
         var ctx = rig.Ctx;
         ctx.EnableJ2 = j2;
@@ -105,7 +105,7 @@ public partial class FlightExecution_EditModeTests
         ctx.TrajectoryRenderer = rig.Root.AddComponent<TrajectoryRenderer>();
         ctx.TrajectoryRenderer.trackedBody = body;
         nodes.previewController = rig.Root.AddComponent<ManeuverPreviewController>();
-        nodes.Initialize(ctx);
+        nodes.Initialize(ctx, gpu);
         body.dragCoefficient = 2.2f;
         Assert.IsTrue(body.TrySetDragAreaSquareMeters(10));
         Assert.IsTrue(body.TrySetUnlimitedPropellant(false));
@@ -132,7 +132,7 @@ public partial class FlightExecution_EditModeTests
         target.state.velocity = (tangent * c - radial * s) * Math.Sqrt(Mu / FlightRadius);
 
         var a = Snapshot();
-        Assert.IsTrue(TrajectoryMatchedPredictor.TryBuildWorkItem(target, rig.BodyService, default, out var b));
+        Assert.IsTrue(TrajectoryInitialState.TryCapture(target, rig.BodyService.CentralBody, out var b));
         Assert.AreEqual(j2, a.J2Scale > 0 && b.J2Scale > 0);
         Assert.AreEqual(drag, a.DragCoefficient > 0 && b.DragCoefficient > 0);
         var goal = new RendezvousPlanner.ArrivalGoal(mode,
@@ -189,7 +189,7 @@ public partial class FlightExecution_EditModeTests
                 Assert.NotNull(hit.Points);
                 predictedContact = hit.Points[^1].ToDouble3();
             }
-            step((float)Math.Clamp(remaining, .00001, 5));
+            rig.BodyService.AdvancePhysics((float)Math.Clamp(remaining, .00001, 5));
         }
         Assert.AreEqual(ManeuverNodeManager.RendezvousOutcome.Succeeded, outcome, reason);
         Assert.AreEqual(mode == Mode.Intercept ? 1 : 0, collisions);
@@ -221,12 +221,15 @@ public partial class FlightExecution_EditModeTests
     [Test]
     public void Model_chain([Values(false, true)] bool j2, [Values(false, true)] bool drag)
     {
-        PrepareFlight(j2, drag);
         // The first draft uses the GPU when the renderer has no analytical path.
-        if (j2) nodes.OnAddManeuverNode();
+        if (j2)
+        {
+            PrepareFlight(j2, drag);
+            nodes.OnAddManeuverNode();
+        }
         else WithGpu(gpu =>
         {
-            rig.Ctx.TrajectoryComputeController = gpu;
+            PrepareFlight(j2, drag, gpu);
             body.Initialize(rig.Ctx);
             body.RestoredState = true;
             typeof(NBody).GetMethod("Start", System.Reflection.BindingFlags.NonPublic |
@@ -276,7 +279,7 @@ public partial class FlightExecution_EditModeTests
             Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(end.dv).Within(.001));
         }
         // The thrust controller retires completed nodes at the start of the next tick.
-        step(.001f);
+        rig.BodyService.AdvancePhysics(.001f);
         Assert.IsFalse(nodes.HasNode);
         Assert.That(body.DeliveredDeltaVMetersPerSecond, Is.EqualTo(dv).Within(.001));
     }

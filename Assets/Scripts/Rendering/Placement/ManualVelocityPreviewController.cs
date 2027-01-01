@@ -4,11 +4,11 @@ using UnityEngine;
 /// <summary>
 /// Owns quick and debounced long trajectory preview timing for manual placement.
 /// </summary>
-public sealed class ManualVelocityPreviewController
+internal sealed class ManualVelocityPreviewController
 {
     private readonly MonoBehaviour owner;
-    private readonly System.Func<TrajectoryRenderer> trajectoryRendererProvider;
-    private readonly System.Func<BodyService> bodyServiceProvider;
+    private readonly TrajectoryRenderer trajectoryRenderer;
+    private readonly BodyService bodyService;
     private readonly float minPreviewInterval;
     private readonly float directionAngleThresholdDeg;
     private readonly float speedThreshold;
@@ -21,16 +21,16 @@ public sealed class ManualVelocityPreviewController
 
     public ManualVelocityPreviewController(
         MonoBehaviour owner,
-        System.Func<TrajectoryRenderer> trajectoryRendererProvider,
-        System.Func<BodyService> bodyServiceProvider,
+        TrajectoryRenderer trajectoryRenderer,
+        BodyService bodyService,
         float minPreviewInterval,
         float directionAngleThresholdDeg,
         float speedThreshold,
         float longPreviewDelay)
     {
         this.owner = owner;
-        this.trajectoryRendererProvider = trajectoryRendererProvider;
-        this.bodyServiceProvider = bodyServiceProvider;
+        this.trajectoryRenderer = trajectoryRenderer;
+        this.bodyService = bodyService;
         this.minPreviewInterval = minPreviewInterval;
         this.directionAngleThresholdDeg = directionAngleThresholdDeg;
         this.speedThreshold = speedThreshold;
@@ -70,11 +70,9 @@ public sealed class ManualVelocityPreviewController
         Vector3 stagedDirection,
         float bodyMass)
     {
-        TrajectoryRenderer trajectoryRenderer = trajectoryRendererProvider?.Invoke();
         if (!hasPendingPlacement || pendingBody == null || trajectoryRenderer == null)
             return;
 
-        BodyService bodyService = bodyServiceProvider?.Invoke();
         if (bodyService == null || bodyService.CentralBody == null)
             return;
 
@@ -116,7 +114,6 @@ public sealed class ManualVelocityPreviewController
         if (owner == null)
             return;
 
-        TrajectoryRenderer trajectoryRenderer = trajectoryRendererProvider?.Invoke();
         if (!hasPendingPlacement || pendingBody == null || trajectoryRenderer == null)
             return;
 
@@ -133,7 +130,6 @@ public sealed class ManualVelocityPreviewController
             yield return null;
         }
 
-        TrajectoryRenderer trajectoryRenderer = trajectoryRendererProvider?.Invoke();
         if (trajectoryRenderer == null || pendingBody == null)
         {
             longPreviewCoroutine = null;

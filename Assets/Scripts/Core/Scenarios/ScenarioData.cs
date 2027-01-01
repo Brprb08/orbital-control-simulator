@@ -122,41 +122,6 @@ public sealed class ScenarioData
         internal Maintenance Copy() => (Maintenance)MemberwiseClone();
     }
 
-    public sealed class Upload
-    {
-        public string id, body;
-        public int kind, pointing, station, lastStation;
-        public double created, deadline, progress, deferUntil;
-        // Missing timing in legacy saves means a fixed ignition.
-        public int timing;
-        public double delay, amount, angle;
-        public bool byDuration, preferEarlier, maintainSpacing, wholePlane;
-        public double fuelLimit;
-        public string cancelMaintenance;
-        public string batch;
-        internal bool Flexible => timing!=0 && timing!=(int)FleetTiming.Coordinated;
-        public float thrust, isp, scale;
-        public bool unlimited;
-        public ScenarioPlan.Command[] burns, prior;
-        public ScenarioPlan guided;
-        public string partner;
-        public double replacesArrival;
-        public double[] departure;
-
-        // Burn arrays are immutable once queued. Only radio state changes.
-        internal Upload Snapshot() => (Upload)MemberwiseClone();
-    }
-
-    public sealed class GroundReport
-    {
-        public string body, command, reason;
-        public FleetState state;
-        public int station;
-        public double ended;
-        internal bool Missed => state is FleetState.Expired or FleetState.Failed;
-        internal GroundReport Snapshot() => (GroundReport)MemberwiseClone();
-    }
-
     // One-based sample numbers. Zero means that a cell has never been observed.
     public sealed class Survey
     {
@@ -201,7 +166,7 @@ public sealed class ScenarioData
         public int cones, links, layer = 1, globe, focus = -1, nextId = 1, scope;
         public bool beamOutline, requireUplink;
         public int stationBudget;
-        public Upload[] outbox;
+        public UplinkPacket[] outbox;
         public GroundReport[] lastReports;
         public Maintenance[] maintenance;
         public FleetOperation[] operations;
@@ -337,7 +302,7 @@ public sealed class ScenarioData
         {
             var packets=new HashSet<string>();
             comm.outbox=comm.outbox.Where(p=>{
-                if (!GroundUplinks.Valid(p,ids,simulationSeconds) || !packets.Add(p.id))
+                if (!UplinkPacket.Valid(p,ids,simulationSeconds) || !packets.Add(p.id))
                 { issues.Add("Invalid or duplicate uplink skipped."); return false; }
                 if (!sites.Contains(p.station)) p.station=0;
                 if (p.lastStation is <0 or >=100000000) p.lastStation=0;
@@ -366,9 +331,9 @@ public sealed class ScenarioData
                 issues.Add("Conflicting or invalid onboard schedule skipped.");
             }
             if (craft.history!=null)
-                craft.history=craft.history.Where(s=>!string.IsNullOrEmpty(s) && s.Length<=256).Take(32).ToArray();
+                craft.history=craft.history.Where(s=>!string.IsNullOrEmpty(s) && s.Length<=256).Take(SpacecraftPlan.HistoryLimit).ToArray();
         }
-        FleetJournal.Reconcile(this,issues);
+        CommunicationsSnapshot.Reconcile(this,issues);
         return issues;
     }
 }

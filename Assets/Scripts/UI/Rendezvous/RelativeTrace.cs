@@ -18,8 +18,8 @@ internal sealed class RelativeTrace
     }
 
     private const int MaxIntervals = 720;
-    private readonly double[] times = new double[MaxIntervals + 2 + ManeuverNodeManager.MaxManualNodes * 4];
-    internal readonly Point[] Points = new Point[MaxIntervals + 2 + ManeuverNodeManager.MaxManualNodes * 4];
+    private readonly double[] times = new double[MaxIntervals + 2 + SpacecraftPlan.Capacity * 4];
+    internal readonly Point[] Points = new Point[MaxIntervals + 2 + SpacecraftPlan.Capacity * 4];
     internal int Count { get; private set; }
     internal double Span => Count > 1 ? Points[Count - 1].Time - Points[0].Time : 0;
 

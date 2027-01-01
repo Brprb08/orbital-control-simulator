@@ -27,10 +27,10 @@ public class TrajectoryGpuTests
     [Test]
     public void MatchedSamplesCoverNonDivisibleHorizon()
     {
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new Unity.Mathematics.double3(700, 0, 0), new Unity.Mathematics.double3(0, 0.75, 0),
-            100, 0, 0, 398.6004418, 11, 0.02f, 4);
-        var result = TrajectoryMatchedPredictor.Predict(work);
+            100, 0, 0, 398.6004418);
+        var result = TrajectoryMatchedPredictor.Predict(work, 11, 0.02f, 4);
         Assert.AreEqual(4, result.Points.Length);
         Assert.AreEqual(0.22f, result.SampleDeltaTime * result.Points.Length, 1e-6f);
         Assert.AreEqual(0.165f, result.Points[3].y, 1e-5f);
@@ -229,14 +229,17 @@ public class TrajectoryGpuTests
         var namedMoon = satellite.AddComponent<NBody>();
         rig.BodyService.Register(namedMoon);
         Assert.IsTrue(TryDisplay());
-        CollectionAssert.AreEqual(new[] { rig.Earth }, rig.BodyService.PredictionSourcesFor(body));
+        CollectionAssert.AreEqual(new[] { rig.Earth }, rig.BodyService.PredictionSources);
 
         var moon = new GameObject("Moon") { tag = "Planet" };
         moon.transform.SetParent(rig.Root.transform);
         var lunarBody = moon.AddComponent<NBody>();
         rig.BodyService.Register(lunarBody);
         Assert.IsFalse(TryDisplay());
-        CollectionAssert.AreEqual(new[] { rig.Earth, lunarBody }, rig.BodyService.PredictionSourcesFor(body));
+        CollectionAssert.AreEqual(new[] { rig.Earth, lunarBody }, rig.BodyService.PredictionSources);
+        rig.BodyService.Deregister(lunarBody);
+        CollectionAssert.AreEqual(new[] { rig.Earth }, rig.BodyService.PredictionSources);
+        Assert.IsTrue(TryDisplay());
     }
 
     [Test]

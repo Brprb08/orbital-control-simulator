@@ -16,7 +16,7 @@ internal sealed class TransferProgress
         bool maintainSpacing=false)
     {
         meters=speed=double.NaN;
-        if (!ctx.BodyService.CentralBody || !FormationTransfer.Shared(ctx,leader,body,out var layout)) return false;
+        if (!ctx.BodyService.CentralBody || !FormationTransfer.Shared(ctx.ConstellationRegistry,leader,body,out var layout)) return false;
         double now=ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
         var target=new FormationTransfer(leader,body,ctx.BodyService.CentralBody,now,layout.Definition,maintainSpacing);
         return Measure(target,leader.state.position,leader.state.velocity,body.state.position,body.state.velocity,
@@ -41,13 +41,13 @@ internal sealed class TransferProgress
         if (index<0 || node?.leg!=1 || node.batch==null || node.moreInBatch ||
             Math.Abs(time-ManeuverBurnMath.GetBurnEndTime(node))>1e-5) return false;
         var body=bodies[index];
-        var row=ctx.Uplinks.Journal.Find(node.batch,body.ScenarioId);
+        var row=ctx.Journal.Find(node.batch,body.ScenarioId);
         if (string.IsNullOrEmpty(row?.reference) || row.arrivalRecorded || !row.Active || row.completed!=1) return false;
         for (int i=0;i<bodies.Count;i++)
         {
             var leader=bodies[i];
             if (!leader || leader.ScenarioId!=row.reference) continue;
-            if (!FormationTransfer.Shared(ctx,leader,body,out var group) ||
+            if (!FormationTransfer.Shared(ctx.ConstellationRegistry,leader,body,out var group) ||
                 ctx.BodyRuntimeCoordinator.IsPendingRemoval(leader))
                 return false;
             var target=new FormationTransfer(leader,body,ctx.BodyService.CentralBody,time,group.Definition,true);
@@ -84,7 +84,7 @@ internal sealed class TransferProgress
                 // A craft can have other batches scheduled after this one.
                 double end=0;
                 if (body)
-                    foreach(var node in ctx.ManeuverNodeManager.OrdersFor(body))
+                    foreach(var node in body.Onboard)
                         if (node.batch==op.id) end=Math.Max(end,ManeuverBurnMath.GetBurnEndTime(node));
                 Remaining=end>now ? Math.Max(Remaining,end-now) : double.NaN;
             }

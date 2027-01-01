@@ -1,8 +1,6 @@
 using System;
 using System.Globalization;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using TMPro;
 using Unity.Mathematics;
 using UnityEngine;
@@ -17,7 +15,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     private readonly ManeuverNodeManager nodes;
     private readonly TrajectoryRenderer renderer;
     private NBody controlled, target, requestedBody, requestedTarget;
-    private Task<RendezvousPlanner.Result> task;
+    private readonly ForecastJob<RendezvousPlanner.Result> search = new();
     private System.Diagnostics.Stopwatch planningClock;
     private RendezvousPlanner.Progress progress;
     private const int Fastest = (int)RendezvousPlanner.TimingPreference.FastestArrival;
@@ -26,18 +24,16 @@ public sealed class RendezvousPlanUIController : IDisposable
     private TMP_Dropdown arrivalModeDropdown, waypointDirectionDropdown;
     private TMP_InputField waypointDistanceInput;
     private bool holdsSimulation;
-    private CancellationTokenSource cancellation;
     private RendezvousPlanner.Result proposal;
     private RendezvousPlanner.Result[] choices;
     private RendezvousPlanner.Result activePlan;
     private string[] proposalBurnReadouts, activeBurnReadouts;
     private double epoch, activeEpoch;
-    private int generation, jobGeneration;
     private bool visible;
     private string pendingOutcome;
     private bool pendingSuccess;
     internal bool KeepTargetOnSuccess { get; private set; }
-    public bool IsCalculating => task != null;
+    public bool IsCalculating => search.Pending;
     internal bool Reviewing => IsCalculating || proposal != null;
     internal (RendezvousPlanner.Result plan, double epoch) DisplayedTransfer =>
         proposal != null ? (proposal, epoch) : (activePlan, activeEpoch);
@@ -214,37 +210,33 @@ public sealed class RendezvousPlanUIController : IDisposable
         this.visible = visible;
         bool scheduled = nodes != null && nodes.HasRendezvousPlan;
         if (!scheduled) { activePlan = null; activeBurnReadouts = null; }
-        if ((!visible || controlled == null || target == null) && (proposal != null || task != null && jobGeneration == generation))
+        if ((!visible || controlled == null || target == null) && (proposal != null || search.Pending && !search.Stopping))
             CancelDraft("Plan review closed; build a new proposal when ready.");
-        if ((proposal != null || task != null && jobGeneration == generation) &&
+        if ((proposal != null || search.Pending && !search.Stopping) &&
             (controlled == null || target == null || controlled.isThrusting || target.isThrusting ||
              target.NextCommand != null || nodes != null && nodes.HasNode && !nodes.HasRendezvousPlan || !ConfigurationMatches()))
             CancelDraft("Flight or maneuver configuration changed; rebuild the plan.");
 
-        if (task != null && task.IsCompleted)
+        if (search.TryTake(out var result, out var error))
         {
-            if (task.IsFaulted)
+            if (error != null)
             {
-                var error = task.Exception;
-                if (jobGeneration == generation) { Debug.LogException(error); message = "Planner failed; see the Console."; }
+                Debug.LogException(error);
+                message = "Planner failed; see the Console.";
             }
-            else if (jobGeneration == generation)
+            else
             {
-                if (task.IsCanceled) message = "Planning canceled.";
+                proposal = result;
+                message = proposal.Message;
+                if (!proposal.Success) proposal = null;
+                else if (!ProposalCurrent()) CancelDraft("Flight state changed while calculating; rebuild the plan.");
                 else
                 {
-                    proposal = task.Result; message = proposal.Message;
-                    if (!proposal.Success) proposal = null;
-                    else if (!ProposalCurrent()) CancelDraft("Flight state changed while calculating; rebuild the plan.");
-                    else
-                    {
-                        choices = proposal.Choices ?? new[] { proposal };
-                        PopulateChoices();
-                        PreviewSelectedPlan();
-                    }
+                    choices = proposal.Choices ?? new[] { proposal };
+                    PopulateChoices();
+                    PreviewSelectedPlan();
                 }
             }
-            task = null; cancellation.Dispose(); cancellation = null;
             planningClock?.Stop();
             ReleasePlanningHold();
         }
@@ -300,7 +292,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     private void Build()
     {
         bool replacingScheduledPlan = nodes != null && nodes.HasRendezvousPlan;
-        if (!visible || task != null || controlled == null || target == null || nodes == null ||
+        if (!visible || search.Pending || controlled == null || target == null || nodes == null ||
             nodes.HasNode && !replacingScheduledPlan ||
             runtime == null || controlled.isThrusting || target.isThrusting || target.NextCommand != null) return;
         if (AlreadyRendezvoused())
@@ -314,9 +306,8 @@ public sealed class RendezvousPlanUIController : IDisposable
             math.lengthsq(bodies.CentralBody.state.velocity) > 1e-12)
         { message = "Planning requires a fixed central body at the origin."; Refresh(); return; }
         nodes.timeController?.SetTimeScale(1f);
-        var request = new TrajectoryPredictionRequest(1, .02f, (float)runtime.SimulationTimeSeconds, 5, true, TrajectoryPredictionBackend.NativeMatched, 2);
-        if (!TrajectoryMatchedPredictor.TryBuildWorkItem(controlled, bodies, request, out var a) ||
-            !TrajectoryMatchedPredictor.TryBuildWorkItem(target, bodies, request, out var b)) return;
+        if (!TrajectoryInitialState.TryCapture(controlled, bodies?.CentralBody, out var a) ||
+            !TrajectoryInitialState.TryCapture(target, bodies?.CentralBody, out var b)) return;
         engineConfig = EngineConfig;
         controlledConfig = ControlledConfig;
         targetConfig = TargetConfig;
@@ -326,9 +317,6 @@ public sealed class RendezvousPlanUIController : IDisposable
             engineConfig.fuel, engineConfig.isp, !engineConfig.unlimited);
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(NativePhysics).TypeHandle);
         epoch = runtime.SimulationTimeSeconds; requestedBody = controlled; requestedTarget = target;
-        jobGeneration = ++generation;
-        cancellation = new CancellationTokenSource();
-        var token = cancellation.Token;
         double requestEpoch = epoch;
         progress = new RendezvousPlanner.Progress();
         var jobProgress = progress;
@@ -347,13 +335,12 @@ public sealed class RendezvousPlanUIController : IDisposable
         holdsSimulation = nodes.timeController != null;
         try
         {
-            task = Task.Run(() => RendezvousPlanner.Solve(a, b, engine, token, requestEpoch, jobProgress,
-                burnCount, timingPreference, plannerSettings), token);
+            search.Start(token => RendezvousPlanner.Solve(a, b, engine, token, requestEpoch, jobProgress,
+                burnCount, timingPreference, plannerSettings));
         }
         catch
         {
             ReleasePlanningHold();
-            cancellation.Dispose(); cancellation = null;
             throw;
         }
         message = replacingScheduledPlan
@@ -494,7 +481,11 @@ public sealed class RendezvousPlanUIController : IDisposable
     {
         bool hadProposal = proposal != null;
         ReleasePlanningHold();
-        generation++; cancellation?.Cancel(); proposal = null; choices = null; proposalBurnReadouts = null;
+        search.RequestStop();
+        planningClock?.Stop();
+        proposal = null;
+        choices = null;
+        proposalBurnReadouts = null;
         if (refs.rendezvousPlanChoiceDropdown != null)
         {
             refs.rendezvousPlanChoiceDropdown.ClearOptions();
@@ -521,8 +512,8 @@ public sealed class RendezvousPlanUIController : IDisposable
 
     private void CancelRequested()
     {
-        if (proposal == null && task == null && nodes.HasRendezvousPlan && !nodes.CanCancelNow(controlled)) return;
-        if (nodes != null && nodes.HasRendezvousPlan && (proposal != null || task != null))
+        if (proposal == null && !search.Pending && nodes.HasRendezvousPlan && !nodes.CanCancelNow(controlled)) return;
+        if (nodes != null && nodes.HasRendezvousPlan && (proposal != null || search.Pending))
         {
             CancelDraft("Replacement discarded; the scheduled plan is still active.");
             Refresh();
@@ -629,7 +620,7 @@ public sealed class RendezvousPlanUIController : IDisposable
     // Grow upward from the fixed plan action row. Hidden rows consume no space.
     private void LayoutRows(bool selected, bool edit, bool waypoint, bool alternatives, bool scheduled)
     {
-        bool actions = selected || scheduled || task != null;
+        bool actions = selected || scheduled || search.Pending;
         UIHelpers.SetActive(refs.rendezvousBuildPlanButton?.gameObject, actions);
         UIHelpers.SetActive(refs.rendezvousSchedulePlanButton?.gameObject, actions);
         UIHelpers.SetActive(refs.rendezvousCancelPlanButton?.gameObject, actions);
@@ -719,12 +710,12 @@ public sealed class RendezvousPlanUIController : IDisposable
         }
         bool canReplaceScheduledPlan = scheduled && runtime != null && !runtime.IsTrackedBurnInProgress;
         if (refs.rendezvousBuildPlanButton != null)
-            refs.rendezvousBuildPlanButton.interactable = visible && validGoal && task == null &&
+            refs.rendezvousBuildPlanButton.interactable = visible && validGoal && !search.Pending &&
                 nodes != null && (!nodes.HasNode || canReplaceScheduledPlan) && !controlled.isThrusting &&
                 !target.isThrusting && target.NextCommand == null && !alreadyRendezvoused;
-        if (refs.rendezvousSchedulePlanButton != null) refs.rendezvousSchedulePlanButton.interactable = visible && proposal != null && task == null &&
+        if (refs.rendezvousSchedulePlanButton != null) refs.rendezvousSchedulePlanButton.interactable = visible && proposal != null && !search.Pending &&
             (!scheduled || runtime != null && !runtime.IsTrackedBurnInProgress) && !alreadyRendezvoused;
-        if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || task != null || scheduled;
+        if (refs.rendezvousCancelPlanButton != null) refs.rendezvousCancelPlanButton.interactable = proposal != null || search.Pending || scheduled;
         RefreshPlanText(selected, scheduled, validGoal, alreadyRendezvoused);
         LayoutRows(selected, edit, waypoint, proposal != null && choices?.Length > 1, scheduled);
     }
@@ -737,7 +728,7 @@ public sealed class RendezvousPlanUIController : IDisposable
             refs.rendezvousPlanText.text = completedMessage ?? "";
             return;
         }
-        if (task != null && jobGeneration == generation)
+        if (search.Pending && !search.Stopping)
         {
             bool replacement = scheduled;
             refs.rendezvousPlanText.text = "Building plan   /   " + planningClock.Elapsed.TotalSeconds.ToString("F0", Numbers) +
@@ -911,7 +902,7 @@ public sealed class RendezvousPlanUIController : IDisposable
         waypointDirectionDropdown?.onValueChanged.RemoveListener(ChangeWaypointDirection);
         waypointDistanceInput?.onValueChanged.RemoveListener(ChangeWaypointDistance);
         waypointDistanceInput?.onSubmit.RemoveListener(KeepWaypointFocus);
-        if (task != null) { var source = cancellation; task.ContinueWith(t => { _ = t.Exception; source.Dispose(); }); }
+        search.Cancel();
     }
 }
 

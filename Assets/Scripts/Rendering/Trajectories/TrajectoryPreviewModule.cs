@@ -1,350 +1,131 @@
-using System.Collections;
-using Unity.Mathematics;
+using System;
 using UnityEngine;
 
-/// <summary>
-/// Handles continuous & one-shot trajectory previews using GPU compute.
-/// TrajectoryRenderer forwards its public preview API into this.
-/// 
-/// This version mirrors the main TrajectoryRenderer's horizon logic:
-/// - Uses Kepler period from μ and a (vis-viva)
-/// - Scales horizon ~1.25 * orbital period
-/// - Clamps horizon like the main renderer
-/// - Chooses dt ~ 7s and adjusts if steps exceed a preview-max
-/// </summary>
-public sealed class TrajectoryPreviewModule
+// The renderer ticks pending input at most ten times a second. A long preview
+// replaces any queued edit, and neither kind can overwrite a newer result.
+internal sealed class TrajectoryPreviewModule
 {
-    private readonly MonoBehaviour owner;
-    private readonly ProceduralLineRenderer line;
-    private readonly ProceduralLineRenderer apogeeLine;
-    private readonly ProceduralLineRenderer perigeeLine;
-    private readonly SimContext ctx;
-    private readonly System.Func<Vector3[], Vector3[]> clipper;
-    private readonly System.Func<Vector3[], Vector3[]> singleOrbitClipper;
-
-    private Coroutine previewCo;
-    private Vector3 previewPos, previewVel;
-    private float previewMass;
-    private bool previewDirty;
-    private uint previewRequestGeneration;
-
-    // Same DAY / horizon style as TrajectoryRenderer
-    private const float DAY = 24f * 60f * 60f;
-    private const float MAX_HORIZON_SECONDS = 10f * DAY;
-    private const float MIN_HORIZON_SECONDS = 20000f;   // same as renderer
-
-    // For hyperbolic / weird cases, same fallback as ComputeHorizonSeconds
-    private const float HYPERBOLIC_FALLBACK_T = 60000f;
-
-    private const int PREVIEW_MIN_STEPS = 500;
-    private const int QUICK_PREVIEW_MAX_STEPS = 6000;
-    private const int LONG_PREVIEW_MAX_STEPS = 100000;
-
-    private const float BASE_DT = 7f;
-    private const int ANALYTIC_ORBIT_SAMPLES = 768;
-
+    private readonly TrajectoryLineSet lines;
+    private readonly BodyService bodies;
+    private readonly TrajectoryComputeController gpu;
+    private readonly Func<Vector3[], Vector3[]> clipper, singleOrbitClipper;
     private readonly Vector3[] apogeeLinePoints = new Vector3[2];
     private readonly Vector3[] perigeeLinePoints = new Vector3[2];
 
-    public TrajectoryPreviewModule(
-        MonoBehaviour owner,
-        ProceduralLineRenderer previewLine,
-        ProceduralLineRenderer previewApogeeLine,
-        ProceduralLineRenderer previewPerigeeLine,
-        SimContext ctx,
-        System.Func<Vector3[], Vector3[]> clipper,
-        System.Func<Vector3[], Vector3[]> singleOrbitClipper)
+    private Vector3 previewPos, previewVel;
+    private float previewMass, nextPreview;
+    private bool pending;
+    private uint generation;
+
+    internal TrajectoryPreviewModule(TrajectoryLineSet lines, BodyService bodies,
+        TrajectoryComputeController gpu, Func<Vector3[], Vector3[]> clipper,
+        Func<Vector3[], Vector3[]> singleOrbitClipper)
     {
-        this.owner = owner;
-        this.line = previewLine;
-        this.apogeeLine = previewApogeeLine;
-        this.perigeeLine = previewPerigeeLine;
-        this.ctx = ctx;
-        this.clipper = clipper ?? (pts => pts);
-        this.singleOrbitClipper = singleOrbitClipper ?? (pts => pts);
+        this.lines = lines;
+        this.bodies = bodies;
+        this.gpu = gpu;
+        this.clipper = clipper;
+        this.singleOrbitClipper = singleOrbitClipper;
     }
 
-    public void Reset()
+    internal void Reset()
     {
-        unchecked
-        {
-            previewRequestGeneration++;
-        }
+        generation++;
+        pending = false;
+        nextPreview = 0;
+        ClearLines();
+    }
 
-        previewDirty = false;
-        if (line != null) line.Clear();
+    private void ClearLines()
+    {
+        lines.Preview?.Clear();
         ClearApsides();
-
-        if (previewCo != null && owner != null)
-        {
-            owner.StopCoroutine(previewCo);
-            previewCo = null;
-        }
     }
 
-    public void QuickPreviewFromState(Vector3 startPos, Vector3 startVel, float bodyMass)
+    internal void QuickPreviewFromState(Vector3 startPos, Vector3 startVel, float bodyMass)
     {
         previewPos = startPos;
         previewVel = startVel;
-        previewMass = Mathf.Max(1f, bodyMass);
-        previewDirty = true;
-
-        if (previewCo == null && owner != null)
-            previewCo = owner.StartCoroutine(QuickPreviewLoop());
+        previewMass = bodyMass;
+        pending = true;
+        Tick();
     }
 
-    public void ClearPreview() => Reset();
-
-    /// <summary>
-    /// One-shot long preview. Callers can supply explicit steps/dt for cheap
-    /// interaction previews; otherwise we derive them from the orbit state.
-    /// </summary>
-    public void QuickPreviewOnceLong(
-        Vector3 startPos,
-        Vector3 startVel,
-        float bodyMass,
-        int steps,
-        float dt,
-        bool singleOrbit,
-        bool smoothClosedLoop)
+    internal void Tick()
     {
-        if (previewCo != null && owner != null)
-        {
-            owner.StopCoroutine(previewCo);
-            previewCo = null;
-        }
+        if (!pending || Time.unscaledTime < nextPreview) return;
+        nextPreview = Time.unscaledTime + .1f;
+        pending = false;
+        Show(previewPos, previewVel, previewMass, quick: true);
+    }
 
-        var svc = ctx?.BodyService;
-        if (svc == null || svc.CentralBody == null)
+    internal void QuickPreviewOnceLong(Vector3 startPos, Vector3 startVel, float bodyMass,
+        int steps, float dt, bool singleOrbit, bool smoothClosedLoop)
+    {
+        pending = false;
+        nextPreview = 0;
+        Show(startPos, startVel, bodyMass, quick: false, steps, dt, singleOrbit, smoothClosedLoop);
+    }
+
+    private void Show(Vector3 position, Vector3 velocity, float mass, bool quick,
+        int steps = 0, float dt = 0, bool singleOrbit = false, bool smoothClosedLoop = false)
+    {
+        uint request = ++generation;
+        var central = bodies ? bodies.CentralBody : null;
+        if (!central)
         {
-            Debug.LogWarning("[QuickPreviewOnceLong] No BodyService or CentralBody.");
-            line?.Clear();
-            ClearApsides();
+            ClearLines();
             return;
         }
 
-        UpdateApsides(startPos, startVel, svc);
-
-        // A maneuver preview is deliberately a central-body, post-burn path.
-        // Sample the full ellipse to avoid the GPU time horizon. A bound
-        // trajectory can still meet the surface before completing a lap.
-        if (singleOrbit && TrajectoryConicSampler.TrySampleBoundOrbit(
-                startPos,
-                startVel,
-                svc.CentralBody.transform.position,
-                svc.CentralBody.TotalMassKilograms,
-                ANALYTIC_ORBIT_SAMPLES,
-                out Vector3[] analyticOrbit))
+        UpdateApsides(position, velocity, central);
+        Vector3 center = central.transform.position;
+        // A geometric ellipse has no time horizon. Clip it before closing the loop.
+        if (singleOrbit && TrajectoryConicSampler.TrySampleBoundOrbit(position, velocity, center,
+                central.TotalMassKilograms, 768, out Vector3[] ellipse))
         {
-            unchecked
-            {
-                previewRequestGeneration++;
-            }
-
-            var visible = clipper(analyticOrbit);
-            line.UpdateLine(visible, smoothClosedLoop: ReferenceEquals(visible, analyticOrbit));
-            previewDirty = false;
+            var visible = clipper(ellipse);
+            lines.Preview.UpdateLine(visible, smoothClosedLoop: ReferenceEquals(visible, ellipse));
             return;
         }
 
-        float usedDt = dt;
-        int usedSteps = steps;
-        if (usedDt <= 0f || usedSteps <= 0)
-            ComputePreviewSettings(startPos, startVel, svc, LONG_PREVIEW_MAX_STEPS, out usedDt, out usedSteps);
-        else
+        if (!gpu)
         {
-            usedDt = Mathf.Max(0.0001f, usedDt);
-            usedSteps = Mathf.Max(2, usedSteps);
+            ClearLines();
+            return;
         }
+        if (steps <= 0 || dt <= 0)
+            (steps, dt) = TrajectoryPredictionPlanner.PreviewSampling(position - center, velocity,
+                central.TotalMassKilograms, quick);
 
-        var cb = svc.CentralBody;
-        Vector3[] attractorPos = { cb.transform.position };
-        float[] attractorMass = { (float)cb.TotalMassKilograms };
-        uint requestGeneration = unchecked(++previewRequestGeneration);
-
-        ctx.TrajectoryComputeController.CalculateTrajectoryGPU_Async(
-            startPos, startVel, Mathf.Max(1f, bodyMass),
-            attractorPos, attractorMass,
-            usedDt, usedSteps,
+        gpu.CalculateTrajectoryGPU_Async(position, velocity, Mathf.Max(1f, mass),
+            new[] { center }, new[] { (float)central.TotalMassKilograms },
+            Mathf.Max(.0001f, dt), Mathf.Max(2, steps),
             points =>
             {
-                if (requestGeneration != previewRequestGeneration)
-                    return;
-
+                if (request != generation) return;
                 if (points == null || points.Length < 2)
                 {
-                    line?.Clear();
-                    ClearApsides();
+                    ClearLines();
                     return;
                 }
 
-                var clipped = clipper(points);
-                bool hitSurface = !ReferenceEquals(clipped, points);
-                if (singleOrbit && !hitSurface)
-                    clipped = singleOrbitClipper(clipped);
-
-                line.UpdateLine(clipped, smoothClosedLoop && singleOrbit && !hitSurface);
-                previewDirty = false;
+                var visible = clipper(points);
+                bool wholeOrbit = singleOrbit && ReferenceEquals(visible, points);
+                if (wholeOrbit) visible = singleOrbitClipper(visible);
+                lines.Preview.UpdateLine(visible, smoothClosedLoop && wholeOrbit);
             },
-            coalesceKey: "ManeuverPreview", j2Scale: (float)ctx.J2Scale);
+            coalesceKey: "ManeuverPreview", j2Scale: (float)central.J2Scale);
     }
 
-    /// <summary>
-    /// Compute dt & steps for the preview in the same spirit as
-    /// TrajectoryRenderer.ComputeFinalLongPass + ComputeHorizonSeconds.
-    /// 
-    /// 1. Use vis-viva to get semi-major axis 'a' from r, v, μ.
-    /// 2. Compute period T = 2π sqrt(a^3 / μ) for bound orbits.
-    /// 3. Clamp horizon ~1.25 * T into [MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS].
-    /// 4. Choose dt ~ BASE_DT and clamp steps into [PREVIEW_MIN_STEPS, PREVIEW_MAX_STEPS].
-    /// </summary>
-    private void ComputePreviewSettings(
-        Vector3 startPos,
-        Vector3 startVel,
-        BodyService bodyService,
-        int maxSteps,
-        out float dt,
-        out int steps)
+    private void UpdateApsides(Vector3 startPos, Vector3 startVel, NBody central)
     {
-        // Fallback defaults
-        dt = BASE_DT;
-        steps = PREVIEW_MIN_STEPS;
-
-        if (bodyService == null || bodyService.CentralBody == null)
-            return;
-
-        var cb = bodyService.CentralBody;
-
-        Vector3 rVec = startPos - cb.transform.position;
-        float r = rVec.magnitude;
-        float v = startVel.magnitude;
-
-        if (r < 1e-3f || v < 1e-5f)
-        {
-            // Can't get a meaningful orbit; leave defaults
-            return;
-        }
-
-        // μ = G * M
-        float mu = (float)(PhysicsConstants.GDouble * cb.TotalMassKilograms);
-
-        // Specific orbital energy ε = v^2/2 - μ / r
-        float energy = 0.5f * v * v - mu / r;
-
-        float horizonSeconds;
-
-        if (energy >= 0f)
-        {
-            // Unbound / parabolic/hyperbolic – match renderer’s fallback behavior
-            horizonSeconds = Mathf.Clamp(HYPERBOLIC_FALLBACK_T, MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS);
-        }
-        else
-        {
-            // Bound: a = -μ / (2ε)
-            float a = -mu / (2f * energy);
-            if (a <= 0f)
-            {
-                horizonSeconds = Mathf.Clamp(HYPERBOLIC_FALLBACK_T, MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS);
-            }
-            else
-            {
-                // T = 2π * sqrt(a^3 / μ)
-                float T = 2f * Mathf.PI * Mathf.Sqrt(a * a * a / mu);
-
-                // Match ComputeHorizonSeconds(..., fast:false) style: ~1.25T
-                horizonSeconds = Mathf.Clamp(T * 1.25f, MIN_HORIZON_SECONDS, MAX_HORIZON_SECONDS);
-            }
-        }
-
-        float effectiveDt = BASE_DT;
-        int stepsNeeded = Mathf.CeilToInt(horizonSeconds / effectiveDt);
-
-        int clampedMaxSteps = Mathf.Max(PREVIEW_MIN_STEPS, maxSteps);
-        if (stepsNeeded > clampedMaxSteps)
-        {
-            effectiveDt = horizonSeconds / clampedMaxSteps;
-            stepsNeeded = clampedMaxSteps;
-        }
-
-        stepsNeeded = Mathf.Clamp(stepsNeeded, PREVIEW_MIN_STEPS, clampedMaxSteps);
-
-        dt = Mathf.Max(0.0001f, effectiveDt);
-        steps = stepsNeeded;
-    }
-
-    private IEnumerator QuickPreviewLoop()
-    {
-        const float tick = 0.1f;
-
-        while (true)
-        {
-            if (!previewDirty)
-            {
-                yield return new WaitForSecondsRealtime(tick);
-                continue;
-            }
-
-            previewDirty = false;
-
-            var svc = ctx.BodyService;
-            if (svc == null || svc.CentralBody == null)
-            {
-                line?.Clear();
-                ClearApsides();
-                yield return new WaitForSecondsRealtime(tick);
-                continue;
-            }
-
-            float dt;
-            int steps;
-            ComputePreviewSettings(previewPos, previewVel, svc, QUICK_PREVIEW_MAX_STEPS, out dt, out steps);
-            UpdateApsides(previewPos, previewVel, svc);
-
-            var cb = svc.CentralBody;
-            Vector3[] attractorPos = { cb.transform.position };
-            float[] attractorMass = { (float)cb.TotalMassKilograms };
-            uint requestGeneration = unchecked(++previewRequestGeneration);
-
-            ctx.TrajectoryComputeController.CalculateTrajectoryGPU_Async(
-                previewPos, previewVel, previewMass,
-                attractorPos, attractorMass,
-                dt, steps,
-                points =>
-                {
-                    if (requestGeneration != previewRequestGeneration)
-                        return;
-
-                    if (points == null || points.Length < 2)
-                    {
-                        line?.Clear();
-                        ClearApsides();
-                        return;
-                    }
-
-                    var clipped = clipper(points);
-                    line.UpdateLine(clipped);
-                },
-                coalesceKey: "ManeuverPreview", j2Scale: (float)ctx.J2Scale);
-
-            yield return new WaitForSecondsRealtime(tick);
-        }
-    }
-
-    private void UpdateApsides(Vector3 startPos, Vector3 startVel, BodyService bodyService)
-    {
-        if (bodyService == null || bodyService.CentralBody == null)
-        {
-            ClearApsides();
-            return;
-        }
-
-        NBody central = bodyService.CentralBody;
         Vector3 center = central.transform.position;
         OrbitalParameters orbit = OrbitalCalculations.CalculateOrbitalParameters(
             central.TotalMassKilograms,
-            ToDouble3(center),
-            ToDouble3(startPos),
-            ToDouble3(startVel)
+            center.ToDouble3(),
+            startPos.ToDouble3(),
+            startVel.ToDouble3()
         );
 
         if (!orbit.isValid)
@@ -375,40 +156,35 @@ public sealed class TrajectoryPreviewModule
         bool showPerigee,
         Vector3 center)
     {
-        if (apogeeLine == null || perigeeLine == null)
+        if (lines.PreviewApogee == null || lines.PreviewPerigee == null)
             return;
 
         if (showApogee)
         {
             apogeeLinePoints[0] = apogee;
             apogeeLinePoints[1] = center;
-            apogeeLine.UpdateLine(apogeeLinePoints);
+            lines.PreviewApogee.UpdateLine(apogeeLinePoints);
         }
         else
         {
-            apogeeLine.Clear();
+            lines.PreviewApogee.Clear();
         }
 
         if (showPerigee)
         {
             perigeeLinePoints[0] = perigee;
             perigeeLinePoints[1] = center;
-            perigeeLine.UpdateLine(perigeeLinePoints);
+            lines.PreviewPerigee.UpdateLine(perigeeLinePoints);
         }
         else
         {
-            perigeeLine.Clear();
+            lines.PreviewPerigee.Clear();
         }
     }
 
     private void ClearApsides()
     {
-        apogeeLine?.Clear();
-        perigeeLine?.Clear();
-    }
-
-    private static double3 ToDouble3(Vector3 value)
-    {
-        return new double3(value.x, value.y, value.z);
+        lines.PreviewApogee?.Clear();
+        lines.PreviewPerigee?.Clear();
     }
 }

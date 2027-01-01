@@ -29,7 +29,7 @@ internal sealed class OrbitEdit
         Target = target;
         Earth = ctx.BodyService.CentralBody;
         Group = group;
-        Mu = PhysicsConstants.MuMeters(Earth);
+        Mu = PhysicsConstants.MuMeters(Earth.TotalMassKilograms);
         // Orbital element inputs reference the equatorial radius at every latitude.
         RadiusKm = PhysicsConstants.EarthRadiusMeters / SimulationUnits.MetersPerKilometer;
         if (group == null) Members.Add(target);
@@ -134,7 +134,7 @@ internal sealed class OrbitEdit
     internal NBody Commit()
     {
         if (!CanApply(out string error)) throw new InvalidOperationException(error);
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         ctx.Uplinks.WithdrawForOrbitEdit(memberIds);
         ctx.Maintenance.OrbitEdited(memberIds);
         foreach (var b in Members) ctx.ManeuverNodeManager.CancelFor(b);
@@ -146,7 +146,7 @@ internal sealed class OrbitEdit
         }
         else focus = Reform();
         ctx.BodyService.InvalidateCoasts();
-        if (Members.Contains(ctx.CameraTracker.CurrentBody) || ctx.CameraTracker.CurrentBody == focus)
+        if (Members.Contains(ctx.CameraController.CurrentBody) || ctx.CameraController.CurrentBody == focus)
             ctx.TrajectoryRenderer.RefreshEditedOrbit();
         return focus;
     }
@@ -173,7 +173,7 @@ internal sealed class OrbitEdit
         for (int i = 0; i < assigned.Length && spare.Count > 0; i++)
         {
             if (assigned[i]) continue;
-            var reuse = spare.Contains(ctx.CameraTracker.CurrentBody) ? ctx.CameraTracker.CurrentBody :
+            var reuse = spare.Contains(ctx.CameraController.CurrentBody) ? ctx.CameraController.CurrentBody :
                 spare.Contains(Target) ? Target : spare[0];
             assigned[i] = reuse;
             spare.Remove(reuse);
@@ -186,7 +186,7 @@ internal sealed class OrbitEdit
         var assigned = AssignSlots(out var spare);
         // Reuse displaced members before creating anything, even at the fleet limit.
         var spawner = ctx.ObjectPlacementManager.OrbitSpawner;
-        spawner.BeginBulkSpawn();
+        ctx.BodyService.BeginBulkRegistration();
         try
         {
             foreach (var item in Draft)
@@ -202,7 +202,7 @@ internal sealed class OrbitEdit
                     meta = body.gameObject.AddComponent<ConstellationMember>();
                 meta.Configure(Group.Id, Design.NamePrefix, item.PlaneIndex, item.SlotIndex, item.MemberIndex);
             }
-            if (spare.Contains(ctx.CameraTracker.CurrentBody))
+            if (spare.Contains(ctx.CameraController.CurrentBody))
                 ctx.CameraController.TrackBodyPreservingCameraMode(assigned[0]);
             foreach (var removed in spare)
             {
@@ -211,8 +211,7 @@ internal sealed class OrbitEdit
             }
             ctx.ConstellationRegistry.RegisterConstellation(Group.Id, Design, assigned);
         }
-        finally { spawner.EndBulkSpawn(); }
-        ctx.BodyDropdownManager.RebuildOptionsAndSelection();
+        finally { ctx.BodyService.EndBulkRegistration(); }
         return spare.Contains(Target) ? assigned[0] : Target;
     }
 }

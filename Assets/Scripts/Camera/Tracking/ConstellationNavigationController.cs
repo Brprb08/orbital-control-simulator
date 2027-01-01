@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Collections.Generic;
 
 /// <summary>Cycles through the original members of the selected constellation plane.</summary>
@@ -6,7 +5,7 @@ public sealed class ConstellationNavigationController
 {
     private readonly SimContext ctx;
 
-    public ConstellationNavigationController(SimContext ctx)
+    internal ConstellationNavigationController(SimContext ctx)
     {
         this.ctx = ctx;
     }
@@ -19,12 +18,12 @@ public sealed class ConstellationNavigationController
     /// satellite. Pending removals are excluded even before Unity destroys them.
     /// Ordinary satellites retain the existing first-survivor selection behavior.
     /// </summary>
-    public NBody FindRemovalReplacement(NBody removed, ISet<NBody> pendingRemovals)
+    internal static NBody FindRemovalReplacement(BodyService bodies, ConstellationRegistry registry,
+        NBody removed, ISet<NBody> pendingRemovals)
     {
-        if (removed == null || ctx?.BodyService == null)
+        if (removed == null || bodies == null)
             return null;
 
-        ConstellationRegistry registry = ctx.ConstellationRegistry;
         ConstellationRecord originalConstellation = null;
         ConstellationPlaneRecord originalPlane = null;
         bool isConstellation = registry != null &&
@@ -32,9 +31,9 @@ public sealed class ConstellationNavigationController
 
         NBody replacement = null;
         int bestRank = int.MaxValue;
-        foreach (NBody candidate in ctx.BodyService.Bodies)
+        foreach (NBody candidate in bodies.Satellites)
         {
-            if (candidate == null || candidate == removed || !candidate.CompareTag("Satellite") ||
+            if (candidate == null || candidate == removed ||
                 (pendingRemovals != null && pendingRemovals.Contains(candidate)))
                 continue;
 
@@ -73,7 +72,7 @@ public sealed class ConstellationNavigationController
         if ((ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting == true) || ctx.ManeuverNodeManager?.LocksTracking==true)
             return;
 
-        NBody selected = CameraVisibilityPolicy.SelectedBody(ctx.CameraTracker);
+        NBody selected = CameraVisibilityPolicy.SelectedBody(ctx.CameraController);
         if (selected == null || ctx.ConstellationRegistry == null ||
             !ctx.ConstellationRegistry.TryGetPlaneForBody(selected, out _, out var plane))
             return;
@@ -98,12 +97,11 @@ public sealed class ConstellationNavigationController
             int index = (currentIndex + direction * offset + members.Count) % members.Count;
             NBody candidate = members[index];
             // Deregistration can precede Unity's deferred destruction.
-            if (candidate == null || !ctx.BodyService.Bodies.Contains(candidate))
+            if (candidate == null || !ctx.BodyService.IsRegistered(candidate))
                 continue;
 
             ctx.CameraController.TrackBodyPreservingCameraMode(candidate);
-            if (ctx.TutorialController != null && ctx.TutorialController.inTutorialMode)
-                ctx.TutorialController.hasSwitchedSatellites = true;
+            ctx.TutorialController?.Record(RequirementType.SwitchSatelliteTrack);
             return;
         }
     }

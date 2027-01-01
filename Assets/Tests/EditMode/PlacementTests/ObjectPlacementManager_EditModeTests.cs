@@ -16,6 +16,7 @@ public class ObjectPlacementManager_EditModeTests
 {
     private SimTestRig rig;
     private ObjectPlacementManager mgr;
+    private PendingVelocityPlacementController placementController;
 
     [TearDown]
     public void TearDown()
@@ -112,13 +113,13 @@ public class ObjectPlacementManager_EditModeTests
         spawner.transform.SetParent(rig.Root.transform, false);
         SetPrivateField(mgr, "_satelliteSpawner", spawner);
 
-        var placementController = new GameObject("PendingVelocityPlacementController").AddComponent<PendingVelocityPlacementController>();
+        placementController = new GameObject("PendingVelocityPlacementController").AddComponent<PendingVelocityPlacementController>();
         placementController.transform.SetParent(rig.Root.transform, false);
-        SetPrivateField(mgr, "_pendingVelocityPlacementController", placementController);
 
         rig.Ctx.ObjectPlacementManager = mgr;
 
-        mgr.Initialize(rig.Ctx);
+        mgr.Initialize(rig.Ctx, placementController);
+        placementController.Initialize(rig.Ctx, null);
 
         Object.DestroyImmediate(ghostPrefab);
     }
@@ -236,37 +237,40 @@ public class ObjectPlacementManager_EditModeTests
 
         var placed = new GameObject("Placed");
         placed.transform.SetParent(rig.Root.transform, false);
-        var pending = new PendingSatellitePlacement();
-        pending.Set(placed);
-        SetPrivateField(mgr, "_pendingPlacement", pending);
+        placed.transform.position = new Vector3(700f, 0f, 0f);
+        placementController.ConfigurePendingPlacement(placed, 1000f, Vector3.one * 20f);
+        Assert.AreSame(placed, mgr.PendingBody);
 
         var feedback = rig.UIRefs.placement.feedbackText;
         feedback.text = "hello";
 
         mgr.CancelPlacement();
 
-        Assert.IsFalse(GetPrivateField<PendingSatellitePlacement>(mgr, "_pendingPlacement").HasSatellite);
+        Assert.IsNull(mgr.PendingBody);
+        Assert.IsTrue(placed == null);
+        mgr.CancelPlacement();
         Assert.AreEqual("", feedback.text);
     }
 
     [Test]
-    public void ClearPendingPlacement_clears_pending_reference_and_feedback()
+    public void CancelPlacement_after_launch_preserves_the_registered_satellite()
     {
         BuildManager();
-
-        var pending = new PendingSatellitePlacement();
         var placed = new GameObject("Pending");
         placed.transform.SetParent(rig.Root.transform, false);
-        pending.Set(placed);
-        SetPrivateField(mgr, "_pendingPlacement", pending);
-
+        placed.transform.position = new Vector3(700f, 0f, 0f);
+        placementController.ConfigurePendingPlacement(placed, 1000f, Vector3.one * 20f);
+        Assert.AreSame(placed, mgr.PendingBody);
         var feedback = rig.UIRefs.placement.feedbackText;
         feedback.text = "pending";
 
-        mgr.ClearPendingPlacement();
-
-        Assert.IsFalse(GetPrivateField<PendingSatellitePlacement>(mgr, "_pendingPlacement").HasSatellite);
+        placementController.ApplyVelocityToPlanet(Vector3.forward);
+        Assert.IsNull(mgr.PendingBody);
         Assert.AreEqual("", feedback.text);
+
+        mgr.CancelPlacement();
+        Assert.IsTrue(placed != null);
+        Assert.IsTrue(rig.BodyService.IsRegistered(placed.GetComponent<NBody>()));
     }
 
     [Test]
@@ -288,11 +292,11 @@ public class ObjectPlacementManager_EditModeTests
         BuildManager();
 
         rig.Controller.BreakToFreeCam();
-        var pending = new PendingSatellitePlacement();
         var placed = new GameObject("PendingSat");
         placed.transform.SetParent(rig.Root.transform, false);
-        pending.Set(placed);
-        SetPrivateField(mgr, "_pendingPlacement", pending);
+        placed.transform.position = new Vector3(700f, 0f, 0f);
+        placementController.ConfigurePendingPlacement(placed, 1000f, Vector3.one * 20f);
+        Assert.AreSame(placed, mgr.PendingBody);
 
         var feedback = rig.UIRefs.placement.feedbackText;
         mgr.StartPlacement();

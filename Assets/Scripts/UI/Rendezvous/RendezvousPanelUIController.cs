@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Threading;
-using System.Threading.Tasks;
 using TMPro;
 using Unity.Mathematics;
 using UnityEngine;
@@ -19,7 +17,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 {
     private readonly ButtonBindings buttons = new();
     private readonly UIReferences.Rendezvous refs;
-    private readonly ICameraTracker tracker;
+    private readonly CameraController tracker;
     private readonly BodyService bodies;
     private readonly CameraMovement cameraMovement;
     private readonly TrajectoryRenderer trajectories;
@@ -27,7 +25,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     private readonly ManeuverNodeManager maneuvers;
     private readonly Action modeChanged;
     private readonly RendezvousPlanUIController planPanel;
-    private Task<TrajectoryMatchedPredictor.EncounterTimeline> encounterTask;
+    private readonly ForecastJob<TrajectoryMatchedPredictor.EncounterTimeline> encounterForecast = new();
     private TrajectoryMatchedPredictor.EncounterTimeline encounterTimeline;
     private ManeuverNode observedNode, firstOrder, firstTargetOrder;
     private int ownCount, targetCount;
@@ -39,8 +37,6 @@ public sealed class RendezvousPanelUIController : IDisposable
     private double planStartEpoch;
     private bool encounterIncludesNode, taskIncludesNode;
     private double encounterSearchStart, taskSearchStart;
-    private CancellationTokenSource encounterCancellation;
-    private int encounterGeneration, taskGeneration;
     private double encounterEpoch, taskEpoch;
     private float nextEncounterRefresh;
     private bool hasEncounter, showingArrival;
@@ -76,7 +72,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     internal bool HasOpenDraft => open;
     public bool IsModeActive => open && controlled != null;
 
-    public RendezvousPanelUIController(UIReferences.Rendezvous refs, ICameraTracker tracker, BodyService bodies,
+    public RendezvousPanelUIController(UIReferences.Rendezvous refs, CameraController tracker, BodyService bodies,
         CameraMovement cameraMovement = null, TrajectoryRenderer trajectories = null,
         BodyRuntimeCoordinator runtime = null, ManeuverNodeManager maneuvers = null,
         Action modeChanged = null)
@@ -123,7 +119,7 @@ public sealed class RendezvousPanelUIController : IDisposable
                 graphic.raycastTarget = false;
             refs.rendezvousTargetMarker.gameObject.SetActive(false);
         }
-        Canvas.willRenderCanvases += UpdateMarker;
+        Canvas.preWillRenderCanvases += UpdateMarker;
         buttons.Bind(refs.rendezvousPanelButton, Toggle);
         buttons.Bind(refs.rendezvousCancelTargetButton, CancelTarget);
         if (refs.rendezvousTargetDropdown != null) refs.rendezvousTargetDropdown.onValueChanged.AddListener(SelectTarget);
@@ -143,16 +139,10 @@ public sealed class RendezvousPanelUIController : IDisposable
         InvalidateEncounter();
         if (target != null) target.FlightConfigurationChanged -= OnEncounterConfigurationChanged;
         if (controlled != null) controlled.FlightConfigurationChanged -= OnEncounterConfigurationChanged;
-        if (encounterTask != null)
-        {
-            var cancellation = encounterCancellation;
-            encounterTask.ContinueWith(completed => { _ = completed.Exception; cancellation.Dispose(); });
-            encounterTask = null;
-            encounterCancellation = null;
-        }
+        encounterForecast.Cancel();
         if (target != null) target.IsRendezvousRenderTarget = false;
         trajectories?.SetRendezvousOrbit(null, false, Color.clear);
-        Canvas.willRenderCanvases -= UpdateMarker;
+        Canvas.preWillRenderCanvases -= UpdateMarker;
         cameraMovement?.ClearRendezvousFocus();
         SetMarkerVisible(false);
         if (refs.rendezvousTargetDropdown != null) refs.rendezvousTargetDropdown.onValueChanged.RemoveListener(SelectTarget);
@@ -226,6 +216,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         UpdateTargetOrbit();
         // Keep the proposal available while the pilot pauses to review it.
         planPanel.Tick(controlled, target, open);
+        UIHelpers.SetInteractable(refs.rendezvousPanelButton, CanToggle);
         UpdateEncounter();
         if (planPanel.ConsumePlanOutcome(out string outcome, out bool succeeded) && succeeded)
         {
@@ -243,18 +234,21 @@ public sealed class RendezvousPanelUIController : IDisposable
         RefreshReadouts();
     }
 
+    // Both the panel header and the other flight tabs can leave a draft.
+    // A scheduled flight, including its last coast, has explicit cancel controls.
+    private bool CanToggle => refs.rendezvousPanel != null && (!open || maneuvers?.HasRendezvousPlan != true);
+
     internal bool LeaveDraft()
     {
         if (!open) return true;
-        if (maneuvers != null && maneuvers.HasRendezvousPlan) return false;
-        Toggle(); // ClearTarget cancels the worker, invalidates its result and releases the clock.
+        Toggle();
         return !open;
     }
 
     private void Toggle()
     {
         RefreshSelection();
-        if (controlled == null || refs.rendezvousPanel == null) return;
+        if (controlled == null || !CanToggle) return;
         if (open)
         {
             ClearTarget("Rendezvous canceled. Select another satellite to begin.");
@@ -275,7 +269,7 @@ public sealed class RendezvousPanelUIController : IDisposable
     {
         if (!open)
         {
-            encounterCancellation?.Cancel();
+            encounterForecast.RequestStop();
             HideEncounterMarkers();
         }
         UpdateTargetOrbit();
@@ -286,7 +280,7 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (!available || !open) HideTargetDropdown();
         if (refs.rendezvousPanelButton != null)
         {
-            refs.rendezvousPanelButton.interactable = refs.rendezvousPanel != null;
+            refs.rendezvousPanelButton.interactable = CanToggle;
             FlightHud.Disclosure(refs.rendezvousPanelButton,"Rendezvous",available && open);
         }
     }
@@ -481,8 +475,7 @@ public sealed class RendezvousPanelUIController : IDisposable
 
     private void InvalidateEncounter()
     {
-        encounterGeneration++;
-        encounterCancellation?.Cancel();
+        encounterForecast.RequestStop();
         hasEncounter = showingArrival = false;
         approach = default;
         encounterTimeline = null;
@@ -521,36 +514,28 @@ public sealed class RendezvousPanelUIController : IDisposable
             InvalidateEncounter();
             encounterMessage = "Updating after the burn...";
         }
-        if (encounterTask != null && encounterTask.IsCompleted)
+        if (encounterForecast.TryTake(out var timeline, out var error))
         {
-            if (encounterTask.IsFaulted)
+            if (error != null)
             {
-                // Observe faults even for invalidated work; never show a result from an old selection.
-                var error = encounterTask.Exception;
-                if (taskGeneration == encounterGeneration)
-                {
-                    encounterMessage = "Encounter prediction unavailable. See the Console for details.";
-                    Debug.LogException(error);
-                }
+                encounterMessage = "Encounter prediction unavailable. See the Console for details.";
+                Debug.LogException(error);
             }
-            else if (!encounterTask.IsCanceled && taskGeneration == encounterGeneration && available && !burning)
+            else if (available && !burning)
             {
-                encounterTimeline = encounterTask.Result;
+                encounterTimeline = timeline;
                 encounterEpoch = taskEpoch;
                 encounterIncludesNode = taskIncludesNode;
                 encounterSearchStart = taskSearchStart;
                 encounterMessage = encounterTimeline.Error;
             }
-            encounterTask = null;
-            encounterCancellation.Dispose();
-            encounterCancellation = null;
-            if (taskGeneration == encounterGeneration) nextEncounterRefresh = Time.unscaledTime + 5f;
+            nextEncounterRefresh = Time.unscaledTime + 5f;
         }
         if (!available || burning || showingArrival) return;
         // Give the planner sole use of the prediction worker budget while building a proposal.
         if (planPanel.IsCalculating)
         {
-            encounterCancellation?.Cancel();
+            encounterForecast.RequestStop();
             return;
         }
         double age = runtime.SimulationTimeSeconds - encounterEpoch;
@@ -601,7 +586,7 @@ public sealed class RendezvousPanelUIController : IDisposable
                 (approach != ApproachKind.Boundary && encounter.Seconds > age + .01 && encounter.Seconds < encounterTimeline.Horizon - .01)) return;
         }
         // Keep at most one worker alive, including canceled work waiting to finish.
-        if (encounterTask != null || Time.unscaledTime < nextEncounterRefresh) return;
+        if (encounterForecast.Pending || Time.unscaledTime < nextEncounterRefresh) return;
         NBody central = bodies != null ? bodies.CentralBody : null;
         if (central == null || math.lengthsq(central.state.position) > 1e-12 ||
             math.lengthsq(central.state.velocity) > 1e-12)
@@ -611,16 +596,11 @@ public sealed class RendezvousPanelUIController : IDisposable
             nextEncounterRefresh = Time.unscaledTime + 5f;
             return;
         }
-        var request = new TrajectoryPredictionRequest(1, 0.02f, (float)runtime.SimulationTimeSeconds, 5, true,
-            TrajectoryPredictionBackend.NativeMatched, 2);
-        if (!TrajectoryMatchedPredictor.TryBuildWorkItem(controlled, bodies, request, out var a) ||
-            !TrajectoryMatchedPredictor.TryBuildWorkItem(target, bodies, request, out var b)) return;
+        if (!TrajectoryInitialState.TryCapture(controlled, bodies?.CentralBody, out var a) ||
+            !TrajectoryInitialState.TryCapture(target, bodies?.CentralBody, out var b)) return;
         // NativePhysics initializes through Unity APIs; ensure this happens on the main thread.
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(NativePhysics).TypeHandle);
         taskEpoch = runtime.SimulationTimeSeconds;
-        taskGeneration = encounterGeneration;
-        encounterCancellation = new CancellationTokenSource();
-        CancellationToken token = encounterCancellation.Token;
         double horizon = ResolveEncounterHorizon();
         var draft = observedNode != null && !observedFinalized ? observedNode : null;
         var ours = RendezvousFlightSchedule.Snapshot(controlled, taskEpoch, draft, planStartEpoch);
@@ -632,14 +612,12 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (taskSearchStart >= TrajectoryMatchedPredictor.MaxEncounterHorizonSeconds)
         {
             encounterMessage = "The maneuver ends beyond automatic prediction coverage.";
-            encounterCancellation.Dispose();
-            encounterCancellation = null;
             nextEncounterRefresh = Time.unscaledTime + 5f;
             return;
         }
         horizon = Math.Min(TrajectoryMatchedPredictor.MaxEncounterHorizonSeconds,
             Math.Max(horizon, taskSearchStart + 600));
-        encounterTask = Task.Run(() => TrajectoryMatchedPredictor.PredictFlight(a, b, horizon, token, ours, theirs, radii), token);
+        encounterForecast.Start(token => TrajectoryMatchedPredictor.PredictFlight(a, b, horizon, token, ours, theirs, radii));
         if (!hasEncounter) encounterMessage = "Calculating closest approach...";
     }
 
@@ -901,7 +879,8 @@ public sealed class RendezvousPanelUIController : IDisposable
         if (refs.rendezvousTargetMarker != null) UIHelpers.SetActive(refs.rendezvousTargetMarker.gameObject, visible);
     }
 
-    // Canvas render callback runs after the camera's LateUpdate, avoiding a one-frame marker lag.
+    // Position after the camera moves, before the canvas rebuilds TextMesh Pro.
+    // A side change must move the label and realign its glyphs in the same frame.
     private void UpdateMarker()
     {
         if (markerFrame == Time.frameCount) return;

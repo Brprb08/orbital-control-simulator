@@ -20,7 +20,10 @@ public class ManeuverPreviewController : MonoBehaviour
     private BodyService bodyService;
     private BodyRuntimeCoordinator bodyRuntimeCoordinator;
     private TrajectoryRenderer trajectoryRenderer;
-    private SimContext context;
+    private GroundUplinks uplinks;
+    // Null in direct control. Zero is a valid station revision.
+    private int? UploadRevision => uplinks?.Required == true ? uplinks.StationRevision : null;
+    private int? lastUploadRevision;
     private double lastDraftEpoch, nextTurnRefresh;
     internal string UploadHint { get; private set; }
 
@@ -40,19 +43,25 @@ public class ManeuverPreviewController : MonoBehaviour
 
     private readonly ManeuverBurnPredictor burnPredictor = new();
 
-    public void Initialize(
+    internal void Initialize(
         BodyService bodyService,
         BodyRuntimeCoordinator bodyRuntimeCoordinator,
-        TrajectoryRenderer trajectoryRenderer, SimContext context = null)
+        TrajectoryRenderer trajectoryRenderer, GroundUplinks uplinks = null)
     {
         this.bodyService = bodyService;
         this.bodyRuntimeCoordinator = bodyRuntimeCoordinator;
         this.trajectoryRenderer = trajectoryRenderer;
-        this.context = context;
+        this.uplinks = uplinks;
     }
 
-    private void LateUpdate()
+    internal void LateUpdate()
     {
+        // A station edit or control mode switch can change the available
+        // pointing time even while the simulation clock is paused.
+        if (!previewDirty && pendingPreviewNode is { isFinalized: false } draft && draft.targetBody &&
+            lastUploadRevision != UploadRevision)
+            RebuildPreviewNow(draft, false, pendingRenderLine);
+
         if (pendingPreviewNode != null && !pendingPreviewNode.isFinalized && orbitPreviewUI != null && bodyRuntimeCoordinator != null)
         {
             double now = bodyRuntimeCoordinator.SimulationTimeSeconds;
@@ -66,7 +75,7 @@ public class ManeuverPreviewController : MonoBehaviour
             {
                 nextTurnRefresh = Time.unscaledTimeAsDouble + .2;
                 if (node.ignitionErrorDegrees > 0 || left < ScheduledBurn.Lead(node.targetBody.GetComponent<AttitudeController>()) ||
-                    context?.GroundControl == true && left < 120)
+                    uplinks?.Required == true && left < 120)
                     RebuildPreviewNow(node, false, pendingRenderLine);
             }
         }
@@ -139,9 +148,10 @@ public class ManeuverPreviewController : MonoBehaviour
     {
         previewDirty = false;
         pendingPreviewNode = null;
+        UploadHint = null;
+        lastUploadRevision = null;
         nextFastPreviewTime = 0f;
         pendingRenderLine = true;
-        burnPredictor.ResetDirectionCaches();
         previewOrbitParams = new OrbitalParameters(false);
         SetAccuratePreviewLimitExceeded(false);
         orbitPreviewUI?.Clear();
@@ -149,6 +159,8 @@ public class ManeuverPreviewController : MonoBehaviour
 
     private void RebuildPreviewNow(ManeuverNode node, bool interactionActive, bool renderLine)
     {
+        lastUploadRevision = UploadRevision;
+        UploadHint = null;
         if (trajectoryRenderer == null || node == null)
             return;
         if (node.targetBody == null)
@@ -186,8 +198,7 @@ public class ManeuverPreviewController : MonoBehaviour
         lastDraftEpoch = bodyRuntimeCoordinator.SimulationTimeSeconds;
         double ignition = useSampledBurnStart ? previewBurnTime : burnStartTime;
         double pointingStart = currentTime;
-        UploadHint = null;
-        if (!node.isFinalized && context?.GroundControl == true)
+        if (!node.isFinalized && lastUploadRevision.HasValue)
         {
             double receipt = ReceiptDelay(body, ignition - lastDraftEpoch, interactionActive);
             pointingStart = System.Math.Max(pointingStart, lastDraftEpoch + receipt);
@@ -301,7 +312,7 @@ public class ManeuverPreviewController : MonoBehaviour
         if (!interacting)
         {
             double until = Time.realtimeSinceStartupAsDouble + .003;
-            var route = new GroundUplinks.Coordination(context.Uplinks, new[] { body }, delay);
+            var route = new UplinkForecast(uplinks, new[] { body }, delay);
             while (route.Step() && Time.realtimeSinceStartupAsDouble < until) { }
             if (route.Receipts.TryGetValue(body, out double seconds))
             {

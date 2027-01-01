@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using System.Linq;
 using Unity.Mathematics;
 
 public partial class ManeuverNodeManager
@@ -9,6 +10,8 @@ public partial class ManeuverNodeManager
     private double rendezvousEpoch;
     private NBody rendezvousBody;
     private NBody rendezvousTarget;
+    internal NBody RendezvousTarget => rendezvousTarget;
+    internal RendezvousPlanner.Result ActiveRendezvous => rendezvousPlan;
 
     internal bool RendezvousUses(NBody body) => HasRendezvousPlan && (rendezvousBody == body || rendezvousTarget == body);
     internal bool PlanUses(NBody body) => body && (body.NextCommand != null || draftNode?.targetBody == body ||
@@ -20,7 +23,7 @@ public partial class ManeuverNodeManager
     {
         if (!HasRendezvousPlan)
             return;
-        if (rendezvousBody) rendezvousBody.LogCommand("Rendezvous "+outcome);
+        if (rendezvousBody) rendezvousBody.Onboard.Log("Rendezvous "+outcome);
         // Suppress ClearNode's cancellation notification when reporting an actual outcome.
         HasRendezvousPlan = false;
         ClearNode();
@@ -127,7 +130,7 @@ public partial class ManeuverNodeManager
             return false;
 
         int minimumBurnCount = plan.Goal.Mode == RendezvousPlanner.ArrivalMode.Intercept ? 1 : 2;
-        if (plan.Burns.Length < minimumBurnCount || plan.Burns.Length > 4 || body.isThrusting ||
+        if (plan.Burns.Length < minimumBurnCount || plan.Burns.Length > SpacecraftPlan.Capacity || body.isThrusting ||
             !DepartureOpen(body, plan, bodyRuntimeCoordinator.SimulationTimeSeconds - epoch))
             return false;
         if (!plan.CoastReference.TrySample(bodyRuntimeCoordinator.SimulationTimeSeconds - epoch, out var current) ||
@@ -136,12 +139,16 @@ public partial class ManeuverNodeManager
 
         if (UsesGroundQueue)
             return context.Uplinks.QueueGuidance(body,target,plan,epoch,replacingPlan ? RendezvousArrivalTime : 0);
-        return InstallSchedule(body,target,plan,epoch,replacingPlan);
+        return InstallSchedule(body, target, plan, epoch, ScheduleSource.Direct);
     }
 
-    private bool InstallSchedule(NBody body,NBody target,RendezvousPlanner.Result plan,double epoch,bool replacingPlan)
+    internal enum ScheduleSource { Direct, Upload, Restore }
+
+    internal bool InstallSchedule(NBody body, NBody target, RendezvousPlanner.Result plan,
+        double epoch, ScheduleSource source)
     {
-        var nodes = new List<ManeuverNode>();
+        if (plan.Burns.Length > SpacecraftPlan.Capacity) return false;
+        var nodes = new List<ManeuverNode>(plan.Burns.Length);
         foreach (var burn in plan.Burns)
         {
             if (!plan.Prediction.TrySample(burn.Start, out var sample))
@@ -162,12 +169,13 @@ public partial class ManeuverNodeManager
         }
         // Keep the old queue intact until the replacement has been completely
         // validated and converted to executable nodes.
-        if (replacingPlan)
-            ClearNode();
+        if (source != ScheduleSource.Direct)
+            uiRoot?.FlightUI?.Rendezvous?.RestoreFlight(target, plan, epoch);
+        if (HasRendezvousPlan) ClearNode();
         thrustController?.StopForwardThrust();
-        context.Scenarios?.Modified();
         HasRendezvousPlan = true;
-        body.LogCommand($"Rendezvous scheduled / {nodes.Count} burns");
+        if (source != ScheduleSource.Restore)
+            body.Onboard.Log($"Rendezvous scheduled / {nodes.Count} burns");
         rendezvousPlan = plan;
         rendezvousEpoch = epoch;
         rendezvousBody = body;
@@ -175,7 +183,7 @@ public partial class ManeuverNodeManager
         rendezvousBody.FlightConfigurationChanged += OnRendezvousConfigurationChanged;
         rendezvousTarget.FlightConfigurationChanged += OnRendezvousConfigurationChanged;
         SetPlanBody(body);
-        foreach (var node in nodes) body.ScheduleCommand(node);
+        foreach (var node in nodes) body.Onboard.Schedule(node);
         AdvanceRendezvousPlan();
         return true;
     }

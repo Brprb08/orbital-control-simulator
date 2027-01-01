@@ -312,8 +312,7 @@ public class PlacementFieldsUI
 
         if (ParsingUtils.TryParseMass(input, out _))
         {
-            if (tutorialController != null)
-                tutorialController.hasMassBeenEnteredForSatellite = true;
+            tutorialController?.Record(RequirementType.EnterMass);
 
             SetFeedback(string.Empty);
         }
@@ -335,8 +334,7 @@ public class PlacementFieldsUI
 
         if (PlacementValidators.TryGetRadius(input, PlacementSpawnBuilder.RadiusClamp, out _, out string error))
         {
-            if (tutorialController != null)
-                tutorialController.hasRadiusBeenEnteredForSatellite = true;
+            tutorialController?.Record(RequirementType.EnterRadius);
 
             SetFeedback(string.Empty);
         }

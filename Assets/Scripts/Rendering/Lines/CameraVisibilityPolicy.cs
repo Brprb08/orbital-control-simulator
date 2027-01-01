@@ -23,6 +23,16 @@ public static class CameraVisibilityPolicy
         return body != null && registry != null && registry.TryGetPlaneForBody(body, out constellation, out plane);
     }
 
+    // Paths and member markers share the close-up cutoff and the same live
+    // selection. Camera selection events can be suppressed during placement.
+    internal static ConstellationRecord VisibleConstellation(ICameraTracker tracker, Camera camera,
+        ConstellationRegistry registry, float distance, out NBody selected)
+    {
+        selected = SelectedBody(tracker);
+        return registry && IsTrackedOrbitVisible(tracker, camera, selected, distance)
+            ? registry.GroupOf(selected) : null;
+    }
+
     public static float ProjectedRadius(Camera camera, Vector3 position, float radius)
     {
         return ProjectedRadius(camera, Vector3.Dot(position - camera.transform.position, camera.transform.forward), radius);

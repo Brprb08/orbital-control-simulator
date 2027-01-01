@@ -21,10 +21,10 @@ public class FlightUIController
 
     private ThrustUiMode thrustUiMode = ThrustUiMode.FreeThrust;
 
-    public FlightUIController(UIReferences refs, SimContext ctx, Action onRendezvousModeChanged)
+    internal FlightUIController(UIReferences refs, SimContext ctx, Action onRendezvousModeChanged)
     {
         this.refs = refs.flight;
-        tracker = ctx?.CameraTracker;
+        tracker = ctx?.CameraController;
         if (this.refs.thrustButtons)
         {
             thrust = this.refs.thrustButtons.GetComponentInChildren<UnityEngine.UI.Button>(true);
@@ -32,8 +32,8 @@ public class FlightUIController
             if (thrustLabel) thrustCaption = thrustLabel.text;
         }
         maneuverNodeManager = ctx != null ? ctx.ManeuverNodeManager : null;
-        enginePanel = new EnginePanelUIController(refs.engine, ctx?.CameraTracker, maneuverNodeManager);
-        rendezvousPanel = new RendezvousPanelUIController(refs.rendezvous, ctx?.CameraTracker, ctx?.BodyService,
+        enginePanel = new EnginePanelUIController(refs.engine, ctx?.CameraController, maneuverNodeManager);
+        rendezvousPanel = new RendezvousPanelUIController(refs.rendezvous, ctx?.CameraController, ctx?.BodyService,
             ctx?.CameraMovement, ctx?.TrajectoryRenderer, ctx?.BodyRuntimeCoordinator,
             maneuverNodeManager, onRendezvousModeChanged);
     }

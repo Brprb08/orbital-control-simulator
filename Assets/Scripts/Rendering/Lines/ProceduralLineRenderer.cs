@@ -109,6 +109,7 @@ public class ProceduralLineRenderer : MonoBehaviour
     private Material gpuMaterial;
     private ComputeBuffer pointBuffer;
     private Bounds gpuBounds;
+    private Vector3 renderOffset;
     // One immutable strip topology shared by all visible lines. Two vertices per
     // sample instead of six independent vertex invocations per segment.
     private static GraphicsBuffer stripIndices;
@@ -461,6 +462,16 @@ public class ProceduralLineRenderer : MonoBehaviour
         return Vector3.Distance(point, a + ab * t);
     }
 
+    // Translate only the draw. The samples, curve detail and camera distances
+    // stay in world space, so moving the origin needs no new GPU point upload.
+    internal void SetRenderOffset(Vector3 offset)
+    {
+        if (renderOffset == offset) return;
+        renderOffset = offset;
+        if (gpuMaterial) gpuMaterial.SetVector("_LineOffset", renderOffset);
+        meshDirty = true;
+    }
+
     public void SetVisibility(bool isVisible)
     {
         if (meshRenderer != null)
@@ -480,6 +491,7 @@ public class ProceduralLineRenderer : MonoBehaviour
             return false;
         }
         gpuMaterial = new Material(shader);
+        gpuMaterial.SetVector("_LineOffset", renderOffset);
         if (ownedMaterial.IsKeywordEnabled("DASHED_RING")) gpuMaterial.EnableKeyword("DASHED_RING");
         return true;
     }
@@ -583,9 +595,11 @@ public class ProceduralLineRenderer : MonoBehaviour
         if (gpuMaterial.renderQueue != queue) gpuMaterial.renderQueue = queue;
         gpuMaterial.color = ownedMaterial.color;
         gpuMaterial.SetFloat("_LinePixelWidth", Mathf.Max(0.1f, screenSpaceLineWidthPixels));
+        var bounds = gpuBounds;
+        bounds.center += renderOffset;
         var parameters = new RenderParams(gpuMaterial)
         {
-            worldBounds = gpuBounds,
+            worldBounds = bounds,
             layer = gameObject.layer,
             shadowCastingMode = ShadowCastingMode.Off,
             receiveShadows = false
@@ -608,7 +622,7 @@ public class ProceduralLineRenderer : MonoBehaviour
 
     private void OnDisable()
     {
-        if (!MissionSession.Suspended(gameObject.scene)) ReleasePoints();
+        if (!SceneHandoff.Suspended(gameObject.scene)) ReleasePoints();
     }
 
     private void OnDestroy()
@@ -792,6 +806,8 @@ public class ProceduralLineRenderer : MonoBehaviour
         }
     }
 
+    private Vector3 MeshLocalPoint(Vector3 world) => transform.InverseTransformPoint(world + renderOffset);
+
     private void BuildGpuBillboardVertices(
         int count,
         float invTotalLength,
@@ -805,9 +821,9 @@ public class ProceduralLineRenderer : MonoBehaviour
             Vector3 previousWorld = meshPoints[NeighborIndex(count, i - 1, closedLoop)];
             Vector3 nextWorld = meshPoints[NeighborIndex(count, i + 1, closedLoop)];
 
-            Vector3 pLocal = transform.InverseTransformPoint(pWorld);
-            Vector3 previousLocal = transform.InverseTransformPoint(previousWorld);
-            Vector3 nextLocal = transform.InverseTransformPoint(nextWorld);
+            Vector3 pLocal = MeshLocalPoint(pWorld);
+            Vector3 previousLocal = MeshLocalPoint(previousWorld);
+            Vector3 nextLocal = MeshLocalPoint(nextWorld);
 
             int v0 = i * 2;
             int v1 = v0 + 1;
@@ -896,8 +912,8 @@ public class ProceduralLineRenderer : MonoBehaviour
             int v0 = i * 2;
             int v1 = v0 + 1;
 
-            vertices[v0] = transform.InverseTransformPoint(pWorld - offsetWorld);
-            vertices[v1] = transform.InverseTransformPoint(pWorld + offsetWorld);
+            vertices[v0] = MeshLocalPoint(pWorld - offsetWorld);
+            vertices[v1] = MeshLocalPoint(pWorld + offsetWorld);
 
             if (!hasLocalMeshBounds)
             {
@@ -954,7 +970,7 @@ public class ProceduralLineRenderer : MonoBehaviour
             {
                 float angle = (Mathf.PI * 2f * s) / sides;
                 Vector3 radial = (Mathf.Cos(angle) * side + Mathf.Sin(angle) * up) * radius;
-                Vector3 localVertex = transform.InverseTransformPoint(pWorld + radial);
+                Vector3 localVertex = MeshLocalPoint(pWorld + radial);
                 int vertexIndex = ringStart + s;
 
                 vertices[vertexIndex] = localVertex;

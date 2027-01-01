@@ -26,12 +26,13 @@ public sealed partial class MissionConsole : MonoBehaviour
     private SatelliteSpawner spawner;
     private MissionDefinition definition = new(Difficulty.Easy);
     private MissionFlight flight;
+    private MissionSession session;
     private ProceduralLineRenderer ring, innerRing;
     private Vector3 ringNormal;
     private readonly Vector3[] circle = new Vector3[257];
     private float refreshAt, hideNotice;
     private int hintStep;
-    private bool transitioning, cameraEnabled, freeEnabled, restoreTracker;
+    private bool transitioning, restoreTracker;
     private bool bestDeltaV;
     private MissionPicker picker;
     private Canvas overlayCanvas;
@@ -51,7 +52,6 @@ public sealed partial class MissionConsole : MonoBehaviour
         spawner = satelliteSpawner;
         watch = ctx.Approaches;
         overlayCanvas = modal.GetComponentInParent<Canvas>(true).rootCanvas;
-        if (ctx.IsMission) MissionSession.Bind(this);
         missions.onClick.AddListener(Browse);
         fold.onClick.AddListener(() =>
         {
@@ -70,7 +70,7 @@ public sealed partial class MissionConsole : MonoBehaviour
 
     internal void Browse()
     {
-        if (ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive)
+        if (ctx.ObjectPlacementManager?.PendingBody != null)
             Notify("Choose Set Velocity to launch or Edit inputs to return to placement.");
         else if (ctx.BodyRuntimeCoordinator.IsTrackedSpacecraftThrusting)
             Notify("Wait for thrust to stop first.");
@@ -116,7 +116,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         else if (!transitioning)
         {
             transitioning = true;
-            MissionSession.Leave(null, returnToSandbox: true);
+            session.Leave(null, returnToSandbox: true);
         }
     }
 
@@ -164,11 +164,12 @@ public sealed partial class MissionConsole : MonoBehaviour
         if (gameObject.scene.buildIndex < 0) { footer.text = "Add the simulation scene to Build Settings to start missions."; return; }
         transitioning = true;
         if (flight == null) MissionSession.Start(this, definition);
-        else MissionSession.Leave(definition);
+        else session.Leave(definition);
     }
 
-    internal void Begin(MissionDefinition mission)
+    internal void Begin(MissionDefinition mission, MissionSession session)
     {
+        this.session = session;
         definition = mission;
         levels.SetActive(false);
         diagram.Show(mission);
@@ -588,9 +589,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         notice.gameObject.SetActive(false);
         restoreTracker = tracker.activeSelf;
         if (restoreTracker) tracker.SetActive(false);
-        cameraEnabled = ctx.CameraMovement.enabled;
-        freeEnabled = ctx.FreeCamera.enabled;
-        ctx.CameraMovement.enabled = ctx.FreeCamera.enabled = false;
+        ctx.CameraController.SuspendInput();
         ctx.TimeController.BeginPlanningHold();
         EventSystem.current?.SetSelectedGameObject(null);
         modal.SetActive(true);
@@ -605,8 +604,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         if (restoreTracker) tracker.SetActive(true);
         RefreshRingVisibility();
         restoreTracker = false;
-        ctx.CameraMovement.enabled = cameraEnabled;
-        ctx.FreeCamera.enabled = freeEnabled;
+        ctx.CameraController.ResumeInput();
         ctx.TimeController.EndPlanningHold();
         EventSystem.current?.SetSelectedGameObject(null);
     }
@@ -615,7 +613,7 @@ public sealed partial class MissionConsole : MonoBehaviour
     {
         if (transitioning) return;
         transitioning = true;
-        MissionSession.Leave(retry ? flight.Mission : null);
+        session.Leave(retry ? flight.Mission : null);
     }
 
     internal void Notify(string message)

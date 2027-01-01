@@ -104,9 +104,9 @@ public class TrajectoryRenderer_EditModeTests
         Assert.AreEqual(TrajectoryPredictionBackend.NativeMatched,
             request.Backend);
         double mu = PhysicsConstants.GDouble * rig.Earth.TotalMassKilograms;
-        var work = new TrajectoryMatchedPredictionWorkItem(body.state.position, body.state.velocity,
-            600, 2.2f, 2e-8f, mu, 20000, 1, samples, PhysicsConstants.EarthJ2Scale);
-        var preview = TrajectoryMatchedPredictor.Predict(work);
+        var work = new TrajectoryInitialState(body.state.position, body.state.velocity,
+            600, 2.2f, 2e-8f, mu, PhysicsConstants.EarthJ2Scale);
+        var preview = TrajectoryMatchedPredictor.Predict(work, 20000, 1, samples);
         var r = new[] { work.StartPosition };
         var v = new[] { work.StartVelocity };
         var mass = new[] { work.Mass };
@@ -156,15 +156,7 @@ public class TrajectoryRenderer_EditModeTests
         rig.Earth.trueMass = 5.972e24;
         rig.Earth.mass = 5.972e24f;
         rig.Earth.radius = 637f;
-        rig.Earth.state = new NBody.OrbitalState(
-            position: double3.zero,
-            velocity: double3.zero,
-            centralBodyMass: 0f,
-            mass: rig.Earth.trueMass,
-            radius: rig.Earth.radius,
-            dragCoefficient: 0f,
-            force: Vector3.zero
-        );
+        rig.Earth.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         var go = new GameObject(name);
         go.transform.SetParent(rig.Root.transform, false);
@@ -174,15 +166,7 @@ public class TrajectoryRenderer_EditModeTests
         body.radius = 1f;
         body.dragCoefficient = dragCoefficient;
         body.atmosphericDensity0 = atmosphericDensity0;
-        body.state = new NBody.OrbitalState(
-            position: position,
-            velocity: velocity,
-            centralBodyMass: (float)rig.Earth.trueMass,
-            mass: body.trueMass,
-            radius: body.radius,
-            dragCoefficient: body.dragCoefficient,
-            force: Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(position, velocity);
         body.transform.position = position.ToVector3();
         body.velocity = velocity.ToVector3();
         return body;
@@ -229,9 +213,9 @@ public class TrajectoryRenderer_EditModeTests
     {
         var body = SetUpDescendingOrbit();
         tr.QuickPreviewOnceLong(body.transform.position, body.velocity, body.mass);
-        AssertEndsAtEarth(tr.previewLine);
+        AssertEndsAtEarth(tr.Lines.Preview);
         tr.CommitPreviewAsPlannedManeuver();
-        AssertEndsAtEarth(tr.plannedManeuverLine);
+        AssertEndsAtEarth(tr.Lines.PlannedManeuver);
     }
 
     [Test]
@@ -239,7 +223,7 @@ public class TrajectoryRenderer_EditModeTests
     {
         SetUpDescendingOrbit();
         InvokePrivateMethod(tr, "HandleThrustStopped");
-        AssertEndsAtEarth(tr.predictionLine);
+        AssertEndsAtEarth(tr.Lines.Prediction);
     }
 
     [Test]
@@ -247,7 +231,7 @@ public class TrajectoryRenderer_EditModeTests
     {
         var body = SetUpDescendingOrbit(670);
         InvokePrivateMethod(tr, "HandleThrustStopped");
-        var orbit = tr.predictionLine.GetWorldPointsCopy();
+        var orbit = tr.Lines.Prediction.GetWorldPointsCopy();
         Assert.Greater(orbit.Length, 2);
         Assert.AreEqual(orbit[0], orbit[^1]);
         var timed = new[] { new Vector3(650, 0, 10) };
@@ -255,7 +239,7 @@ public class TrajectoryRenderer_EditModeTests
         var request = new TrajectoryPredictionRequest(2, 5, 0, 1, false,
             TrajectoryPredictionBackend.NativeMatched, 2);
         InvokePrivateMethod(tr, "ApplyPredictionResult", body, timed, request, 5f, display);
-        AssertEndsAtEarth(tr.predictionLine);
+        AssertEndsAtEarth(tr.Lines.Prediction);
         CollectionAssert.AreEqual(timed, tr.latestPrediction);
     }
 
@@ -264,7 +248,7 @@ public class TrajectoryRenderer_EditModeTests
     {
         var body = SetUpDescendingOrbit(670);
         tr.QuickPreviewOnceLong(body.transform.position, body.velocity, body.mass);
-        var points = tr.previewLine.GetWorldPointsCopy();
+        var points = tr.Lines.Preview.GetWorldPointsCopy();
         Assert.Greater(points.Length, 2);
         Assert.AreEqual(points[0], points[^1]);
     }
@@ -350,7 +334,7 @@ public class TrajectoryRenderer_EditModeTests
     public void SatelliteImpact_cannot_assume_a_coast_beyond_either_ships_next_burn(int index)
     {
         double mu = SetUpCrossing(.01);
-        rig.Satellites[index].Onboard.Enqueue(new ManeuverNode { burnTime = 2 });
+        rig.Satellites[index].Onboard.Schedule(new ManeuverNode { targetBody = rig.Satellites[index], isFinalized = true, burnTime = 2 });
         var result = SatelliteContactForecast.Predict(CoastOf(rig.Satellites[0]),
             new[] { CoastOf(rig.Satellites[1]) }, double3.zero, mu, rig.Earth.radius, 60, default);
         Assert.IsNull(result.Points);
@@ -372,30 +356,32 @@ public class TrajectoryRenderer_EditModeTests
             var display = new[] { ship.state.position.ToVector3(), points[0], points[1], points[2] };
             InvokePrivateMethod(tr, "ApplyPredictionResult", ship, points, request, 5f, display);
         }
-        var original = tr.predictionLine.GetWorldPointsCopy();
+        var original = tr.Lines.Prediction.GetWorldPointsCopy();
         var guidance = tr.latestPrediction.ToArray();
-        var forecast = GetPrivateField<SatelliteContactForecast>(tr, "contacts");
+        Assert.IsNotEmpty(original);
+        Vector3[] visible = null;
         Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
         {
             InvokePrivateMethod(tr, "UpdateSatelliteContacts");
-            return forecast.Line != null;
+            visible = tr.Lines.Prediction.GetWorldPointsCopy();
+            return visible.Length > 0 && visible[^1] != original[^1];
         }, 3000));
-        var visible = tr.predictionLine.GetWorldPointsCopy();
         Assert.AreEqual(3.49899f, visible[^1].z, .0001f);
         CollectionAssert.AreEqual(guidance, tr.latestPrediction);
         rig.Satellites[1].isThrusting = true;
         InvokePrivateMethod(tr, "UpdateSatelliteContacts");
-        CollectionAssert.AreEqual(original, tr.predictionLine.GetWorldPointsCopy());
+        CollectionAssert.AreEqual(original, tr.Lines.Prediction.GetWorldPointsCopy());
     }
 
     [Test]
     public void SatelliteImpact_clears_a_published_orbit_while_removal_is_pending()
     {
         SetUpCrossing(.01);
-        tr.predictionLine.UpdateLine(new[] { Vector3.right * 700, Vector3.forward * 700 });
-        rig.Ctx.BodyRuntimeCoordinator.HandleSatelliteCollision(rig.Satellites[0], rig.Satellites[1], double3.zero);
+        tr.Lines.Prediction.UpdateLine(new[] { Vector3.right * 700, Vector3.forward * 700 });
+        var runtime = rig.Ctx.BodyRuntimeCoordinator;
+        runtime.ResolveCollision(rig.Satellites[0], rig.Satellites[1], double3.zero, runtime.SimulationTimeSeconds, 0);
         InvokePrivateMethod(tr, "Update");
-        Assert.IsFalse(tr.predictionLine.HasPoints);
+        Assert.IsFalse(tr.Lines.Prediction.HasPoints);
     }
 
     [Test]
@@ -452,16 +438,77 @@ public class TrajectoryRenderer_EditModeTests
     {
         BuildRenderer();
 
-        Assert.NotNull(tr.predictionLine);
-        Assert.NotNull(tr.originLine);
-        Assert.NotNull(tr.apogeeLine);
-        Assert.NotNull(tr.perigeeLine);
-        Assert.NotNull(tr.preManeuverLine);
-        Assert.NotNull(tr.previewLine);
-        Assert.NotNull(tr.previewApogeeLine);
-        Assert.NotNull(tr.previewPerigeeLine);
-        Assert.NotNull(tr.plannedManeuverLine);
-        Assert.NotNull(tr.burnLine);
+        Assert.NotNull(tr.Lines.Prediction);
+        Assert.NotNull(tr.Lines.Origin);
+        Assert.NotNull(tr.Lines.Apogee);
+        Assert.NotNull(tr.Lines.Perigee);
+        Assert.NotNull(tr.Lines.PreManeuver);
+        Assert.NotNull(tr.Lines.Preview);
+        Assert.NotNull(tr.Lines.PreviewApogee);
+        Assert.NotNull(tr.Lines.PreviewPerigee);
+        Assert.NotNull(tr.Lines.PlannedManeuver);
+        Assert.NotNull(tr.Lines.Burn);
+    }
+
+    // With no attractors the GPU path synchronously queues an empty result.
+    private void BufferPrediction(NBody satellite)
+    {
+        var request = new TrajectoryPredictionRequest(512, 2f, 6f, 1f, true,
+            TrajectoryPredictionBackend.GpuGravity, 128);
+        Assert.IsTrue(PredictionRunner.Begin(satellite, null, null, request, null));
+        Assert.IsTrue(PredictionRunner.HasBufferedResult);
+        Assert.IsTrue(PredictionRunner.IsComputing);
+    }
+
+    [Test]
+    public void Reinitializing_the_renderer_releases_the_previous_lines_and_results()
+    {
+        BuildRenderer();
+        var previous = tr.Lines;
+        previous.Preview.UpdateLine(new[] { Vector3.zero, Vector3.one });
+        tr.latestPrediction.Add(Vector3.up);
+        BufferPrediction(rig.Satellites[0]);
+        tr.Initialize(rig.Ctx);
+        Assert.IsNull(previous.Root);
+        Assert.AreNotSame(previous, tr.Lines);
+        Assert.IsFalse(tr.Lines.Preview.HasPoints);
+        Assert.IsEmpty(tr.latestPrediction);
+        Assert.IsFalse(PredictionRunner.IsComputing);
+        Assert.IsFalse(PredictionRunner.TryTakeCompletedResult(out _));
+    }
+
+    [Test]
+    public void Retiring_the_owner_drops_the_prediction_without_leaving_the_runner_busy()
+    {
+        BuildRenderer();
+        var request = new TrajectoryPredictionRequest(512, 2f, 6f, 1f, true,
+            TrajectoryPredictionBackend.GpuGravity, 128);
+        Assert.IsTrue(PredictionRunner.Begin(rig.Satellites[0], null, null, request, () => false));
+        Assert.IsFalse(PredictionRunner.IsComputing);
+        Assert.IsFalse(PredictionRunner.TryTakeCompletedResult(out _));
+    }
+
+    [Test]
+    public void Clearing_the_target_drops_a_buffered_orbit()
+    {
+        BuildRenderer();
+        BufferPrediction(rig.Satellites[0]);
+        Assert.IsFalse(PredictionRunner.Begin(null, null, null, default, null));
+        Assert.IsFalse(PredictionRunner.IsComputing);
+        Assert.IsFalse(PredictionRunner.TryTakeCompletedResult(out _));
+    }
+
+    [Test]
+    public void Failed_replacement_cannot_publish_the_previous_orbit()
+    {
+        BuildRenderer();
+        BufferPrediction(rig.Satellites[0]);
+        var replacement = new TrajectoryPredictionRequest(512, 2f, 6f, 1f, true,
+            TrajectoryPredictionBackend.NativeMatched, 128);
+        // Without Earth, capturing the requested trajectory must fail.
+        Assert.IsFalse(PredictionRunner.Begin(rig.Satellites[1], null, null, replacement, null));
+        Assert.IsFalse(PredictionRunner.IsComputing);
+        Assert.IsFalse(PredictionRunner.TryTakeCompletedResult(out _));
     }
 
     [Test]
@@ -567,22 +614,22 @@ public class TrajectoryRenderer_EditModeTests
     {
         BuildRenderer();
         var trace = GetPrivateField<BurnTraceModule>(tr, "burnTrace");
-        SetPrivateField(tr, "preManeuverSnapshot", new List<Vector3> { Vector3.zero, Vector3.one });
+        tr.Lines.PreManeuver.UpdateLine(new[] { Vector3.zero, Vector3.one });
         SetPrivateField(tr, "isThrusting", true);
         trace.Update(true, tr.transform, 0);
         tr.transform.position = Vector3.right * 100;
         trace.Update(true, tr.transform, 10);
         if (removeDuringBurn)
             InvokePrivateMethod(tr, "OnClearPreManeuverClicked");
-        Assert.IsTrue(tr.burnLine.HasPoints);
+        Assert.IsTrue(tr.Lines.Burn.HasPoints);
 
         SetPrivateField(tr, "isThrusting", false);
         InvokePrivateMethod(tr, "HandleThrustStopped");
         tr.transform.position = Vector3.right * 200;
         trace.Update(false, tr.transform, 20);
-        Assert.AreEqual(!removeDuringBurn, tr.burnLine.HasPoints);
+        Assert.AreEqual(!removeDuringBurn, tr.Lines.Burn.HasPoints);
         InvokePrivateMethod(tr, "OnClearPreManeuverClicked");
-        Assert.IsFalse(tr.burnLine.HasPoints);
+        Assert.IsFalse(tr.Lines.Burn.HasPoints);
     }
 
     [Test]
@@ -599,11 +646,26 @@ public class TrajectoryRenderer_EditModeTests
     }
 
     [Test]
-    public void RequestFullOrbitPass_does_not_throw()
+    public void Only_the_outer_registration_batch_requests_a_new_orbit_pass()
     {
         BuildRenderer();
+        var bodies = rig.BodyService;
+        var tracked = rig.Controller.CurrentBody;
+        var other = rig.Satellites[1];
+        Assert.AreNotSame(tracked, other);
+        SetPrivateField(tr, "fullPassRequested", false);
 
-        Assert.DoesNotThrow(() => tr.RequestFullOrbitPass());
+        bodies.BeginBulkRegistration();
+        bodies.BeginBulkRegistration();
+        bodies.Deregister(other);
+        bodies.EndBulkRegistration();
+        Assert.IsFalse(GetPrivateField<bool>(tr, "fullPassRequested"));
+        bodies.Register(other);
+        Assert.IsFalse(GetPrivateField<bool>(tr, "fullPassRequested"));
+        bodies.EndBulkRegistration();
+
+        Assert.IsTrue(GetPrivateField<bool>(tr, "fullPassRequested"));
+        Assert.AreSame(tracked, rig.Controller.CurrentBody);
     }
 
     [Test]
@@ -842,21 +904,7 @@ public class TrajectoryRenderer_EditModeTests
         tr.SetTrackedBody(sat);
 
         SetPrivateField(tr, "trackedPredictionOwnershipActive", true);
-        SetPrivateField(PredictionRunner, "<IsComputing>k__BackingField", true);
-        InvokePrivateMethod(
-            PredictionRunner,
-            "QueueResult",
-            sat,
-            new[] { sat.transform.position, sat.transform.position + Vector3.forward },
-            new TrajectoryPredictionRequest(
-                steps: 512,
-                deltaTime: 2f,
-                epoch: 6f,
-                refreshInterval: 1f,
-                requiresContinuousRefresh: true,
-                backend: TrajectoryPredictionBackend.NativeMatched,
-                maxOutputPoints: 128),
-            2f, null);
+        BufferPrediction(sat);
         PredictionState.CacheSourceState(
             sat,
             new TrajectoryPredictionRequest(
@@ -887,21 +935,15 @@ public class TrajectoryRenderer_EditModeTests
         tr.SetTrackedBody(sat);
 
         SetPrivateField(tr, "trackedPredictionOwnershipActive", true);
-        SetPrivateField(tr, "preManeuverSnapshot", new List<Vector3>
-        {
-            sat.transform.position,
-            sat.transform.position + Vector3.forward
-        });
-        tr.preManeuverLine.UpdateLine(new[]
+        tr.Lines.PreManeuver.UpdateLine(new[]
         {
             sat.transform.position,
             sat.transform.position + Vector3.forward
         });
 
+        Assert.IsTrue(tr.Lines.PreManeuver.HasPoints);
         InvokePrivateMethod(tr, "UpdateTrackedPredictionOwnership", false);
-
-        Assert.IsNull(GetPrivateField<List<Vector3>>(tr, "preManeuverSnapshot"));
-        Assert.IsFalse(tr.preManeuverLine.HasPoints);
+        Assert.IsFalse(tr.Lines.PreManeuver.HasPoints);
     }
 
     [Test]

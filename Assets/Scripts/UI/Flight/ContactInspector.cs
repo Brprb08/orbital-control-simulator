@@ -2,8 +2,9 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using static FlightControls;
 
-internal sealed partial class GroundTrackMap
+internal sealed partial class GroundTrackAnalysis
 {
     private PassGraphic strip, graphs;
     private RectTransform banner, passCard, nowLine, chartLine, timeLine, passMap;
@@ -39,7 +40,7 @@ internal sealed partial class GroundTrackMap
             Text(passCard, "", 0, y, 524, size, TextAlignmentOptions.MidlineLeft);
         passName = Text(passCard, "", -80, 208, 364, 22, TextAlignmentOptions.MidlineLeft);
         passName.richText = false;
-        unpin = Button("Back to stats", 183, 207, 158, ClearPass, passCard).GetComponentInParent<Button>();
+        unpin = MakeButton("Back to stats", 183, 207, 158, ClearPass, passCard).GetComponentInParent<Button>();
         passBounds = Label(143, 20);
         passBounds.rectTransform.sizeDelta = new Vector2(524, 74);
         graphs = Box(passCard, "Pass charts", 0, -30, 524, 200).gameObject.AddComponent<PassGraphic>();
@@ -68,10 +69,7 @@ internal sealed partial class GroundTrackMap
         passCard.gameObject.SetActive(false);
         timeLine.gameObject.SetActive(false);
         if (passMap) passMap.gameObject.SetActive(false);
-        if (telemetry) telemetry.enabled = true;
-        if (station) station.enabled = true;
-        if (legend) legend.enabled = true;
-        if (previewStatus) previewStatus.enabled = true;
+        showMapLabels(true);
     }
 
     private void PositionNow(double age)
@@ -143,8 +141,7 @@ internal sealed partial class GroundTrackMap
             banner.gameObject.AddComponent<Image>().color = new Color32(4, 20, 35, 250);
             previewBanner = Text(banner, "", 0, 0, 810, 22);
         }
-        telemetry.enabled = station.enabled = legend.enabled = false;
-        if (previewStatus) previewStatus.enabled = false;
+        showMapLabels(false);
         passMap.SetParent(analysis.parent, false);
         passMap.gameObject.SetActive(true);
         analysis.SetAsLastSibling();

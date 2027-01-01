@@ -53,18 +53,6 @@ public class TrajectoryRenderer : MonoBehaviour
     private TrajectoryUI ui;
     private Camera mainCamera;
 
-    [Header("Lines")]
-    [NonSerialized] public ProceduralLineRenderer predictionLine;
-    [NonSerialized] public ProceduralLineRenderer originLine;
-    [NonSerialized] public ProceduralLineRenderer apogeeLine;
-    [NonSerialized] public ProceduralLineRenderer perigeeLine;
-    [NonSerialized] public ProceduralLineRenderer preManeuverLine;
-    [NonSerialized] public ProceduralLineRenderer previewLine;
-    [NonSerialized] public ProceduralLineRenderer previewApogeeLine;
-    [NonSerialized] public ProceduralLineRenderer previewPerigeeLine;
-    [NonSerialized] public ProceduralLineRenderer plannedManeuverLine;
-    [NonSerialized] public ProceduralLineRenderer burnLine;
-
     [Header("Appearance")]
     public Color predictionColor = new Color32(0x29, 0x78, 0xFF, 255);
     public Color originColor = Color.white;
@@ -77,9 +65,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     [Header("State")]
     private bool isThrusting;
-    private bool savedOriginalOrbit;
     private bool fullPassRequested;
-    private bool wasThrusting;
     private bool nodeFinished;
     private bool ballisticOrbitDisplayPreferred;
 
@@ -109,23 +95,23 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private SimContext ctx;
     private BurnTraceModule burnTrace;
+    private TrajectoryComputeController compute;
     private TrajectoryPreviewModule previewModule;
-    private TrajectoryLineSet lines;
+    internal TrajectoryLineSet Lines { get; private set; }
     private TrajectoryCentralBodyCache centralBodyCache;
     private readonly TrajectoryPredictionState predictionState = new();
     private readonly TrajectoryPredictionRunner predictionRunner = new();
-    private readonly SatelliteContactForecast contacts = new();
+    private readonly TrackedOrbitContacts contacts = new();
     private Vector3[] normalOrbit;
     private bool smoothOrbit;
 
-    private List<Vector3> preManeuverSnapshot;
     private float uiNextTick;
     private bool uiWasPaused;
     private float earliestFinalPassTime;
     private bool forceFastSwitchPreview;
     private bool trackedPredictionOwnershipActive;
 
-    public void Initialize(SimContext simContext)
+    internal void Initialize(SimContext simContext, TrajectoryComputeController compute = null)
     {
         UnbindListeners();
         DisposeLineSet();
@@ -133,6 +119,7 @@ public class TrajectoryRenderer : MonoBehaviour
             dragRefreshPolicy = new TrajectoryDragRefreshPolicy();
 
         ctx = simContext;
+        this.compute = compute;
         bodyRuntimeCoordinator = ctx.BodyRuntimeCoordinator;
         cameraController = ctx.CameraController;
         cameraMovement = ctx.CameraMovement;
@@ -142,7 +129,7 @@ public class TrajectoryRenderer : MonoBehaviour
         mainCamera = Camera.main;
         RefreshCentralBodyCache(force: true);
 
-        lines = TrajectoryLineSet.Create(
+        Lines = TrajectoryLineSet.Create(
             transform,
             gameObject.layer,
             predictionColor,
@@ -154,24 +141,15 @@ public class TrajectoryRenderer : MonoBehaviour
             burnColor
         );
 
-        BindLineRefs();
-
         burnTrace = new BurnTraceModule(
-            burnLine,
+            Lines.Burn,
             burnSampleInterval,
             burnMinDistance,
             burnMaxPoints
         );
 
-        previewModule = new TrajectoryPreviewModule(
-            owner: this,
-            previewLine: previewLine,
-            previewApogeeLine: previewApogeeLine,
-            previewPerigeeLine: previewPerigeeLine,
-            ctx: ctx,
-            clipper: ClipTrajectorySphere,
-            singleOrbitClipper: ClipPreviewToSingleOrbit
-        );
+        previewModule = new TrajectoryPreviewModule(Lines, bodyService, compute,
+            ClipTrajectorySphere, ClipPreviewToSingleOrbit);
 
         ValidateReferences();
         BindListeners();
@@ -179,14 +157,12 @@ public class TrajectoryRenderer : MonoBehaviour
         if (cameraController != null)
         {
             NBody current = cameraController.CurrentBody;
-            if (current != null && current != trackedBody)
-                SetTrackedBody(current);
+            if (current != null) SetTrackedBody(current);
         }
     }
 
     private void OnDestroy()
     {
-        InvalidatePredictionWork();
         UnbindListeners();
         DisposeLineSet();
     }
@@ -201,60 +177,36 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void BindListeners()
     {
+        if (bodyService != null)
+            bodyService.MembershipChanged += RequestFullOrbitPass;
         if (cameraController != null)
-        {
-            cameraController.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
             cameraController.OnTrackedBodyChanged += HandleTrackedBodyChanged;
-        }
-
         if (ui != null)
-        {
-            ui.ClearPreManeuverClicked -= OnClearPreManeuverClicked;
             ui.ClearPreManeuverClicked += OnClearPreManeuverClicked;
-        }
     }
 
     private void UnbindListeners()
     {
+        if (bodyService != null)
+            bodyService.MembershipChanged -= RequestFullOrbitPass;
         if (cameraController != null)
             cameraController.OnTrackedBodyChanged -= HandleTrackedBodyChanged;
-
         if (ui != null)
             ui.ClearPreManeuverClicked -= OnClearPreManeuverClicked;
     }
 
     private void DisposeLineSet()
     {
-        if (lines == null)
-            return;
-
-        lines.Dispose();
-        lines = null;
-
-        predictionLine = null;
-        originLine = null;
-        apogeeLine = null;
-        perigeeLine = null;
-        preManeuverLine = null;
-        previewLine = null;
-        previewApogeeLine = null;
-        previewPerigeeLine = null;
-        plannedManeuverLine = null;
-        burnLine = null;
-    }
-
-    private void BindLineRefs()
-    {
-        predictionLine = lines?.Prediction;
-        originLine = lines?.Origin;
-        apogeeLine = lines?.Apogee;
-        perigeeLine = lines?.Perigee;
-        preManeuverLine = lines?.PreManeuver;
-        previewLine = lines?.Preview;
-        previewApogeeLine = lines?.PreviewApogee;
-        previewPerigeeLine = lines?.PreviewPerigee;
-        plannedManeuverLine = lines?.PlannedManeuver;
-        burnLine = lines?.Burn;
+        if (Lines == null) return;
+        InvalidatePredictionWork();
+        ResetContinuousRefreshState();
+        ClearLatestPrediction();
+        ResetTrackedBodyRuntimeState();
+        previewModule?.Reset();
+        previewModule = null;
+        burnTrace = null;
+        Lines?.Dispose();
+        Lines = null;
     }
 
     public void SetTrackedBody(NBody body)
@@ -270,7 +222,6 @@ public class TrajectoryRenderer : MonoBehaviour
         NBody previousBody = trackedBody;
 
         InvalidatePredictionWork();
-        ClearPreManeuverSnapshot();
         ClearAllLines();
 
         trackedBody = body;
@@ -306,7 +257,7 @@ public class TrajectoryRenderer : MonoBehaviour
         RequestPredictionRefresh();
     }
 
-    public void RequestFullOrbitPass()
+    private void RequestFullOrbitPass()
     {
         fullPassRequested = true;
         earliestFinalPassTime = Time.unscaledTime + finalPassSettleDelay;
@@ -325,7 +276,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void ClearReferenceOrbit()
     {
-        ClearPreManeuverSnapshot();
+        Lines?.PreManeuver?.Clear();
         if (referenceOrbitBody != null)
         {
 #if UNITY_EDITOR
@@ -347,7 +298,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearAllLines()
     {
-        lines?.ClearAll();
+        Lines?.ClearAll();
         ResetRenderedTrajectoryState();
     }
 
@@ -368,17 +319,17 @@ public class TrajectoryRenderer : MonoBehaviour
 
     public void ClearPreview()
     {
-        previewModule?.ClearPreview();
+        previewModule?.Reset();
     }
 
     public void CommitPreviewAsPlannedManeuver()
     {
-        lines?.CopyPreviewToPlannedManeuver();
+        Lines?.CopyPreviewToPlannedManeuver();
     }
 
     public void ClearPlannedManeuver()
     {
-        lines?.ClearPlan();
+        Lines?.ClearPlan();
     }
 
     public void QuickPreviewOnceLong(
@@ -402,16 +353,7 @@ public class TrajectoryRenderer : MonoBehaviour
         );
     }
 
-    private void EnsurePreviewLinesVisible()
-    {
-        if (lines == null)
-            return;
-
-        bool visible = IsManeuverOrbitRuntimeVisible();
-        previewLine?.SetVisibility(visible);
-        previewApogeeLine?.SetVisibility(visible);
-        previewPerigeeLine?.SetVisibility(visible);
-    }
+    private void EnsurePreviewLinesVisible() => Lines?.SetPreviewVisibility(IsManeuverOrbitRuntimeVisible());
 
     public bool HasFreshPredictionFor(NBody body)
     {
@@ -428,6 +370,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void Update()
     {
+        previewModule?.Tick();
         UpdateDirtyDebounce();
         PumpPredictionResults();
 
@@ -498,7 +441,7 @@ public class TrajectoryRenderer : MonoBehaviour
     public void ShowRendezvousPlan(RendezvousPlanner.Result plan, int first)
     {
         ClearPlannedManeuver();
-        if (lines == null || plan?.Prediction == null || !plan.Success) return;
+        if (Lines == null || plan?.Prediction == null || !plan.Success) return;
         int index = 0;
         foreach (var (start, end) in TransferArcs(plan, first))
         {
@@ -509,7 +452,7 @@ public class TrajectoryRenderer : MonoBehaviour
                 if (!plan.Prediction.TrySample(at, out var sample)) { ClearPlannedManeuver(); return; }
                 points[i] = sample.A.ToVector3();
             }
-            var arc = lines.TransferArc(index++);
+            var arc = Lines.TransferArc(index++);
             arc.UpdateLine(points);
             arc.SetVisibility(true);
         }
@@ -582,7 +525,11 @@ public class TrajectoryRenderer : MonoBehaviour
                 RendezvousOrbitStatus = "Target orbit: current two-body geometry, not a timed rendezvous prediction.";
             }
         }
-        rendezvousOrbitLine?.SetVisibility(rendezvousOrbitLine.HasPoints);
+        if (!rendezvousOrbitLine) return;
+        // The target can still be far enough to draw when the camera shifts
+        // the scene origin to our ship. Move its orbit with Earth.
+        rendezvousOrbitLine.SetRenderOffset(cameraMovement ? cameraMovement.CloseUp.Relative(double3.zero) : Vector3.zero);
+        rendezvousOrbitLine.SetVisibility(rendezvousOrbitLine.HasPoints);
     }
 
     private void UpdateDirtyDebounce()
@@ -602,10 +549,8 @@ public class TrajectoryRenderer : MonoBehaviour
     private void ResetTrackedBodyRuntimeState()
     {
         isThrusting = false;
-        wasThrusting = false;
         nodeFinished = false;
         ballisticOrbitDisplayPreferred = false;
-        savedOriginalOrbit = false;
         fullPassRequested = false;
         trackedPredictionOwnershipActive = false;
         dragRefreshPolicy.Reset();
@@ -641,7 +586,7 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         InvalidatePredictionWork();
 
-        if (IsManualVelocityPlacementActive())
+        if (PendingBody)
         {
             HideTrackedOrbitUi();
             return;
@@ -675,16 +620,16 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void ApplyEffectiveLineVisibility()
     {
-        if (lines == null || trackedBody == null)
+        if (Lines == null || trackedBody == null)
             return;
 
         if (ctx?.UIRoot?.HideCurrentOrbit == true || (bodyRuntimeCoordinator != null && bodyRuntimeCoordinator.IsPendingRemoval(trackedBody)))
         {
-            lines.ApplyEffectiveVisibility(false, false, false, false, false);
+            Lines.ApplyEffectiveVisibility(false, false, false, false, false);
             return;
         }
 
-        lines.ApplyEffectiveVisibility(
+        Lines.ApplyEffectiveVisibility(
             IsTrackedOrbitRuntimeVisible(),
             IsManeuverOrbitRuntimeVisible(),
             showPredictionUser,
@@ -704,10 +649,10 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private bool IsManeuverOrbitRuntimeVisible()
     {
-        if (IsManualVelocityPlacementActive())
+        var pendingBody = PendingBody;
+        if (pendingBody)
         {
-            GameObject pendingBody = GetPendingManualPlacementBody();
-            if (mainCamera == null || pendingBody == null)
+            if (mainCamera == null)
                 return true;
 
             return CameraVisibilityPolicy.IsOutsideCloseUp(mainCamera, pendingBody.transform.position, lineDisableDistance);
@@ -756,25 +701,15 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void UpdateThrustState()
     {
-        bool nowThrusting = trackedBody != null && trackedBody.isThrusting;
-
-        if (nowThrusting && !savedOriginalOrbit)
+        bool wasThrusting = isThrusting;
+        isThrusting = trackedBody != null && trackedBody.isThrusting;
+        if (isThrusting && !wasThrusting)
         {
             ballisticOrbitDisplayPreferred = false;
             CapturePreManeuverFromLatest();
-            savedOriginalOrbit = true;
         }
-        else if (!nowThrusting)
-        {
-            savedOriginalOrbit = false;
-        }
-
-        isThrusting = nowThrusting;
-
-        if ((wasThrusting || nodeFinished) && !isThrusting)
+        else if (!isThrusting && (wasThrusting || nodeFinished))
             HandleThrustStopped();
-
-        wasThrusting = isThrusting;
     }
 
     // Physics can execute an entire short node between two rendered frames.
@@ -850,18 +785,7 @@ public class TrajectoryRenderer : MonoBehaviour
     private bool IsCameraOnTrackedBody()
         => CameraVisibilityPolicy.IsSelectedBody(cameraController, trackedBody);
 
-    private bool IsManualVelocityPlacementActive()
-    {
-        return ctx?.PendingVelocityPlacementController != null &&
-               ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive;
-    }
-
-    private GameObject GetPendingManualPlacementBody()
-    {
-        return ctx?.PendingVelocityPlacementController != null
-            ? ctx.PendingVelocityPlacementController.planet
-            : null;
-    }
+    private GameObject PendingBody => ctx?.ObjectPlacementManager?.PendingBody;
 
     private void UpdateTrackedPredictionOwnership(bool cameraOnTrackedBody)
     {
@@ -994,7 +918,7 @@ public class TrajectoryRenderer : MonoBehaviour
         if (TryDisplayKeplerOrbit(body, request)) return;
         predictionSteps = request.Steps;
         predictionOrigin = body.state.position.ToVector3();
-        predictionRunner.Begin(body, bodyService, request, () => this && gameObject);
+        predictionRunner.Begin(body, bodyService, compute, request, () => this && gameObject);
     }
 
     private bool TryDisplayKeplerOrbit(NBody body, TrajectoryPredictionRequest request)
@@ -1007,9 +931,8 @@ public class TrajectoryRenderer : MonoBehaviour
 
         var central = bodyService.CentralBody;
         // Respect the same extra attractors as the numerical prediction.
-        foreach (var other in bodyService.Bodies)
-            if (other != null && other != body && other != central &&
-                BodyService.IsPredictionSource(other)) return false;
+        foreach (var other in bodyService.PredictionSources)
+            if (other != null && other != body && other != central) return false;
 
         double radius = Math.Max(central.radius, centralBodyCache?.RadiusWorld ?? 0f);
         if (body.EffectiveDrag > 0)
@@ -1044,7 +967,7 @@ public class TrajectoryRenderer : MonoBehaviour
     {
         normalOrbit = points;
         smoothOrbit = smooth;
-        if (contacts.Line == null) predictionLine?.UpdateLine(points, smooth);
+        if (contacts.Line == null) Lines?.Prediction?.UpdateLine(points, smooth);
     }
 
     private void UpdateSatelliteContacts()
@@ -1054,9 +977,9 @@ public class TrajectoryRenderer : MonoBehaviour
             predictionState.LastRequest, clipToSingleOrbit);
         if (ReferenceEquals(previous, contacts.Line)) return;
         if (contacts.Line != null)
-            predictionLine?.UpdateLine(ClipTrajectorySphere(contacts.Line));
+            Lines?.Prediction?.UpdateLine(ClipTrajectorySphere(contacts.Line));
         else
-            predictionLine?.UpdateLine(normalOrbit, smoothOrbit);
+            Lines?.Prediction?.UpdateLine(normalOrbit, smoothOrbit);
     }
 
     private void ApplyPredictionResult(
@@ -1114,13 +1037,13 @@ public class TrajectoryRenderer : MonoBehaviour
         if (!trackedBody || bodyRuntimeCoordinator?.IsPendingRemoval(trackedBody) == true) return;
         uiWasPaused = Time.timeScale == 0f;
 
-        OrbitalParameters orbitalParameters = OrbitalCalculations.TryParams(trackedBody, bodyService);
+        OrbitalParameters orbitalParameters = BodyOrbit.Parameters(trackedBody, bodyService);
 
         if (orbitalParameters.isValid)
             ShowApogeePerigeeLines(orbitalParameters);
         else
         {
-            lines?.ClearApsides();
+            Lines?.ClearApsides();
             ui?.ClearOrbitalElements();
         }
 
@@ -1129,36 +1052,28 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void DrawOriginLine()
     {
-        if (trackedBody == null || lines == null || centralBodyCache == null || !centralBodyCache.IsReady)
+        if (trackedBody == null || Lines == null || centralBodyCache == null || !centralBodyCache.IsReady)
             return;
 
-        lines.DrawOrigin(trackedBody.RenderPosition, centralBodyCache.CenterPosition);
+        Lines.DrawOrigin(trackedBody.RenderPosition, centralBodyCache.CenterPosition);
     }
 
     private void CapturePreManeuverFromLatest()
     {
         if (latestPrediction != null && latestPrediction.Count > 1)
         {
-            preManeuverSnapshot = new List<Vector3>(latestPrediction);
-
-            var snapshot = preManeuverSnapshot.ToArray();
-            preManeuverLine?.UpdateLine(ShowingKeplerOrbit ? snapshot : ClipTrackedPrediction(snapshot), true);
+            var snapshot = latestPrediction.ToArray();
+            Lines?.PreManeuver?.UpdateLine(ShowingKeplerOrbit ? snapshot : ClipTrackedPrediction(snapshot), true);
         }
         else
         {
-            ClearPreManeuverSnapshot();
+            Lines?.PreManeuver?.Clear();
         }
 
         SetPreManeuverButtonVisible(HasPreManeuverSnapshot);
     }
 
-    private bool HasPreManeuverSnapshot => preManeuverSnapshot != null;
-
-    private void ClearPreManeuverSnapshot()
-    {
-        preManeuverSnapshot = null;
-        preManeuverLine?.Clear();
-    }
+    private bool HasPreManeuverSnapshot => Lines?.PreManeuver?.HasPoints == true;
 
     private void SetPreManeuverButtonVisible(bool visible)
     {
@@ -1232,7 +1147,7 @@ public class TrajectoryRenderer : MonoBehaviour
 
     private void ShowApogeePerigeeLines(OrbitalParameters orbitalParameters)
     {
-        if (lines == null)
+        if (Lines == null)
             return;
 
         bool showDirection = ResolveDisplayApsides(trackedBody, bodyService?.CentralBody, ref orbitalParameters);
@@ -1242,7 +1157,7 @@ public class TrajectoryRenderer : MonoBehaviour
             ? centralBodyCache.CenterPosition
             : Vector3.zero;
 
-        lines.DrawApsides(
+        Lines.DrawApsides(
             orbitalParameters.apogeePosition,
             orbitalParameters.perigeePosition,
             center,

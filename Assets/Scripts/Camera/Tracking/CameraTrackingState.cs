@@ -65,10 +65,13 @@ internal sealed class CameraTrackingState
         CurrentPlaceholder = placeholder;
     }
 
-    public void ClearCurrentTarget()
+    // A deregistered body can stay alive after removal. Forget it in every mode.
+    public void Forget(NBody body)
     {
-        CurrentBody = null;
-        CurrentPlaceholder = null;
+        if (LastTrackedBeforePlaceholder == body) LastTrackedBeforePlaceholder = null;
+        if (LastTrackedBeforeEarth == body) LastTrackedBeforeEarth = null;
+        if (LastTrackedBeforeFree == body) LastTrackedBeforeFree = null;
+        if (CurrentBody == body) CurrentBody = null;
     }
 
     public void BreakToFree()
@@ -102,8 +105,6 @@ internal sealed class CameraTrackingState
         LastTrackedBeforeFree = null;
         return body;
     }
-
-    public void ClearLastTrackedBeforeFree() => LastTrackedBeforeFree = null;
 
     public NBody ConsumeLastTrackedBeforeEarth()
     {

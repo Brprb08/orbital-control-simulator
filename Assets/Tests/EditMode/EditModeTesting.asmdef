@@ -5,6 +5,7 @@
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "CoreRuntime",
+        "OrbitalMath",
         "Unity.Mathematics",
         "Unity.TextMeshPro",
         "UnityEngine"

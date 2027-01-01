@@ -36,15 +36,6 @@ public class ManeuverNode
     internal string batch;
     internal int leg;
     internal bool moreInBatch;
-    internal void RecordCompletion()
-    {
-        if (!targetBody) return;
-        if (batch!=null) targetBody.CompleteBatch(this);
-        string label=usesVectorDirection ? "Vector" : burnType.ToDisplayName();
-        string reason = targetBody.HasUsableThrust ? "" :
-            targetBody.EffectiveThrustNewtons <= 0 ? " / no thrust" : " / tank empty";
-        targetBody.LogCommand($"{label} ended / {deliveredMps:N3} m/s delivered" + reason, CompletionTime);
-    }
     public double predictedFuelUsedKg;
     public bool insufficientPropellant;
 

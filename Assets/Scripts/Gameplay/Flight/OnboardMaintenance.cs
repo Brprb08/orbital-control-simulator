@@ -64,11 +64,11 @@ internal sealed class OnboardMaintenance
     internal bool Accept(GroundUplinks.Ticket ticket)
     {
         var p = ticket.Data;
-        var row = ctx.Uplinks.Journal.Find(p.batch, p.body);
+        var row = ctx.Journal.Find(p.batch, p.body);
         var b = ticket.Body;
         if (row?.Pending != true || row.reference != p.partner || Busy(b)) return false;
         var leader = ctx.BodyService.Bodies.FirstOrDefault(x => x && x.ScenarioId == p.partner);
-        if (!FormationTransfer.Shared(ctx, leader, b, out _)) return false;
+        if (!FormationTransfer.Shared(ctx.ConstellationRegistry, leader, b, out _)) return false;
         var data = new Objective {
             body = p.body, reference = p.partner, batch = p.batch, nextAttempt = Now,
             delay = p.delay, wholePlane = p.wholePlane, preferEarlier = p.preferEarlier,
@@ -88,7 +88,7 @@ internal sealed class OnboardMaintenance
         foreach (var d in saved)
         {
             if (d?.body == null || d.reference == null) continue;
-            var row = ctx.Uplinks.Journal.Find(d.batch, d.body);
+            var row = ctx.Journal.Find(d.batch, d.body);
             if (row?.Planning != true || row.reference != d.reference ||
                 !byId.TryGetValue(d.body, out var body) || !byId.TryGetValue(d.reference, out var leader) ||
                 jobs.ContainsKey(body)) continue;
@@ -130,8 +130,8 @@ internal sealed class OnboardMaintenance
         j.Row.state = state;
         j.Row.reason = reason;
         if (!j.Row.Active) j.Row.ended = Now;
-        if (state == FleetState.Applied) ctx.Uplinks.Complete(j.Data.batch);
-        ctx.Scenarios?.Modified();
+        if (state == FleetState.Applied) ctx.Journal.Complete(j.Data.batch);
+        ctx.Changes.Modified();
     }
 
     private void Retry(Job j, string reason)
@@ -144,7 +144,7 @@ internal sealed class OnboardMaintenance
         j.Data.nextAttempt = Now + 60 * (1 << (j.Data.attempts - 1));
         j.Row.state = FleetState.Deferred;
         j.Row.reason = reason;
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
     }
 
     internal void Tick(float dt)
@@ -196,7 +196,7 @@ internal sealed class OnboardMaintenance
             End(j, FleetState.Blocked, "No finite fuel limit was approved. Review the correction again with finite fuel.");
             return false;
         }
-        if (FormationTransfer.Shared(ctx, leader, b, out _) && b.isActiveAndEnabled && leader.isActiveAndEnabled &&
+        if (FormationTransfer.Shared(ctx.ConstellationRegistry, leader, b, out _) && b.isActiveAndEnabled && leader.isActiveAndEnabled &&
             !b.GetComponent<ConstellationMember>().MaintenanceExcluded &&
             !leader.GetComponent<ConstellationMember>().MaintenanceExcluded &&
             !ctx.ManeuverNodeManager.PlanUses(b) && !ctx.ManeuverNodeManager.PlanUses(leader)) return true;
@@ -223,13 +223,12 @@ internal sealed class OnboardMaintenance
     // unscheduled change of velocity invalidates the old prediction.
     private Func<bool> WatchFlight()
     {
-        var manager = ctx.ManeuverNodeManager;
         var checks = new List<Func<bool>>();
         var revision = orbitRevision;
         foreach (var b in ctx.BodyService.Bodies)
         {
             if (!b || !b.isActiveAndEnabled || b.isReferenceOrbit || b.isCentralBody) continue;
-            var orders = manager.OrdersFor(b).ToArray();
+            var orders = b.Onboard.ToArray();
             var delivered = b.cumulativeDeltaVUsed;
             var fuel = b.FuelMassKilograms;
             var member = b.GetComponent<ConstellationMember>();
@@ -241,9 +240,9 @@ internal sealed class OnboardMaintenance
                     ctx.BodyRuntimeCoordinator.IsPendingRemoval(b) || Settings(b) != config ||
                     excluded != (member && member.MaintenanceExcluded)) return false;
                 if (orders.Length == 0)
-                    return manager.NextFor(b) == null && !b.isThrusting && b.cumulativeDeltaVUsed == delivered &&
+                    return b.NextCommand == null && !b.isThrusting && b.cumulativeDeltaVUsed == delivered &&
                            b.FuelMassKilograms == fuel;
-                return manager.OrdersFor(b).SequenceEqual(orders.Where(n => ManeuverBurnMath.GetBurnEndTime(n) > Now));
+                return b.Onboard.SequenceEqual(orders.Where(n => ManeuverBurnMath.GetBurnEndTime(n) > Now));
             });
         }
         return () => revision == orbitRevision && checks.All(check => check()) &&
@@ -276,7 +275,7 @@ internal sealed class OnboardMaintenance
             if (!Seed(j, Math.Max(start + .02, earliest), arcs))
             {
                 earliest = start + Math.Max(d.delay, lead);
-                FormationTransfer.Shared(ctx, j.Leader, b, out var group);
+                FormationTransfer.Shared(ctx.ConstellationRegistry, j.Leader, b, out var group);
                 var transfer = new FormationTransfer(j.Leader, b, ctx.BodyService.CentralBody, start, group.Definition, true);
                 foreach (var step in transfer.SearchSteps(b.state.position, b.state.velocity, start, earliest,
                              b.TotalMassKilograms, b.FuelMassKilograms, d.preferEarlier, arcs))

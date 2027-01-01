@@ -15,9 +15,9 @@ public class CameraInfoUIController : MonoBehaviour
     private double nextRefresh;
     private bool wasPaused;
 
-    public void Initialize(SimContext ctx)
+    public void Initialize(ICameraTracker tracker)
     {
-        cameraTracker = ctx?.CameraTracker;
+        cameraTracker = tracker;
         Refresh();
     }
 

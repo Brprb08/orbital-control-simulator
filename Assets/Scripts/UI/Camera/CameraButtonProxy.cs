@@ -7,18 +7,15 @@ using UnityEngine;
 /// </summary>
 public class CameraButtonProxy : MonoBehaviour
 {
-    private ICameraTracker cameraTracker;
-    private SimContext ctx;
+    private CameraController controller;
+    private UIRoot ui;
     private ConstellationNavigationController constellationNavigation;
 
-    /// <summary>
-    /// Initializes the proxy with the active simulation context and retrieves camera tracker reference.
-    /// </summary>
-    public void Initialize(SimContext ctx)
+    public void Initialize(CameraController controller, UIRoot ui, ConstellationNavigationController navigation)
     {
-        this.ctx = ctx;
-        this.cameraTracker = ctx.CameraTracker;
-        constellationNavigation = new ConstellationNavigationController(ctx);
+        this.controller = controller;
+        this.ui = ui;
+        constellationNavigation = navigation;
     }
 
     /// <summary>
@@ -33,13 +30,10 @@ public class CameraButtonProxy : MonoBehaviour
 
     private void SwitchEarthView(float? defaultDistanceOverride)
     {
-        if (ctx?.CameraController != null)
-            ctx.CameraController.SwitchToEarthCam(defaultDistanceOverride);
-        else
-            cameraTracker?.SwitchToEarthCam();
+        controller.SwitchToEarthCam(defaultDistanceOverride);
 
         // Placeholder Earth view keeps CameraMode.Free and emits no mode change.
-        if (cameraTracker?.Mode == CameraMode.Free) ctx?.UIRoot?.RefreshAllUi();
+        if (controller.Mode == CameraMode.Free) ui?.RefreshAllUi();
     }
 
     /// <summary>
@@ -47,7 +41,7 @@ public class CameraButtonProxy : MonoBehaviour
     /// </summary>
     public void FreeCam()
     {
-        cameraTracker.BreakToFreeCam();
+        controller.BreakToFreeCam();
     }
 
     /// <summary>Tracks the next surviving member of the current constellation plane.</summary>
@@ -59,7 +53,7 @@ public class CameraButtonProxy : MonoBehaviour
     /// <summary>Returns the camera to tracking its current target body.</summary>
     public void ReturnToTracking()
     {
-        cameraTracker.ReturnToTracking();
+        controller.ReturnToTracking();
     }
 }
 

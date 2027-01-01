@@ -53,17 +53,73 @@ public class CameraController_EditModeTests
         Assert.That(rig.Controller.CurrentBody.isCentralBody, Is.True);
     }
 
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    public void A_menu_restores_the_exact_camera_inputs_it_suspended(bool tracking, bool free)
+    {
+        rig = SimTestBootstrap.CreateBasic(satelliteCount: 1);
+        rig.CamMove.enabled = tracking;
+        rig.FreeCam.enabled = free;
+        rig.Controller.SuspendInput();
+        rig.Controller.SuspendInput();
+        Assert.IsFalse(rig.CamMove.enabled);
+        Assert.IsFalse(rig.FreeCam.enabled);
+
+        rig.Controller.ResumeInput();
+        rig.Controller.ResumeInput();
+        Assert.AreEqual(tracking, rig.CamMove.enabled);
+        Assert.AreEqual(free, rig.FreeCam.enabled);
+    }
+
     [Test]
-    public void RefreshBodiesList_contains_only_satellites()
+    public void Initial_tracking_follows_registered_satellite_order()
     {
         rig = SimTestBootstrap.CreateBasic(satelliteCount: 2);
 
-        rig.Controller.RefreshBodiesList();
+        CollectionAssert.AreEqual(rig.Satellites, rig.BodyService.Satellites);
+        Assert.AreSame(rig.Satellites[0], rig.Controller.CurrentBody);
+    }
 
-        Assert.That(rig.Controller.Bodies.Count, Is.EqualTo(2));
-        Assert.That(rig.Controller.Bodies[0].name, Is.EqualTo("Sat1"));
-        Assert.That(rig.Controller.Bodies[1].name, Is.EqualTo("Sat2"));
-        Assert.That(rig.Controller.Bodies, Has.None.Matches<NBody>(b => b.isCentralBody));
+    [Test]
+    public void Losing_an_Earth_view_selection_while_free_returns_to_its_vacated_slot()
+    {
+        rig = SimTestBootstrap.CreateBasic(satelliteCount: 3);
+        var camera = rig.Controller;
+        camera.SwitchToEarthCam();
+        camera.TrackBodyPreservingCameraMode(rig.Satellites[1]);
+        camera.BreakToFreeCam();
+        rig.BodyService.Deregister(rig.Satellites[1]);
+
+        camera.ReturnToTracking();
+        Assert.AreSame(rig.Satellites[2], camera.CurrentBody);
+    }
+
+    [TestCase(CameraMode.Track)]
+    [TestCase(CameraMode.Free)]
+    [TestCase(CameraMode.Earth)]
+    public void Returning_from_a_preview_or_camera_switch_never_restores_a_deregistered_body(CameraMode mode)
+    {
+        rig = SimTestBootstrap.CreateBasic(satelliteCount: 2);
+        var camera = rig.Controller;
+        var removed = rig.Satellites[1];
+        camera.TrackBody(removed);
+        if (mode == CameraMode.Track)
+        {
+            var preview = new GameObject("Preview").transform;
+            preview.SetParent(rig.Root.transform, false);
+            camera.TrackPlaceholder(preview);
+        }
+        else if (mode == CameraMode.Free) camera.BreakToFreeCam();
+        else camera.SwitchToEarthCam();
+
+        rig.BodyService.Deregister(removed);
+        Assert.IsTrue(removed, "Deregistration can leave a spacecraft alive for reuse.");
+        camera.ReturnToTracking();
+
+        Assert.AreSame(rig.Satellites[0], camera.CurrentBody);
+        Assert.AreEqual(CameraMode.Track, camera.Mode);
     }
 
     [UnityTest]
@@ -175,7 +231,7 @@ public class CameraController_EditModeTests
         rig.Controller.ReturnToTracking();
         yield return null;
 
-        if (rig.BodyService.GetSatellites().Count == 0)
+        if (rig.BodyService.Satellites.Count == 0)
         {
             Assert.That(rig.Controller.Mode, Is.EqualTo(CameraMode.Free));
             Assert.IsNull(rig.Controller.CurrentBody);
@@ -418,7 +474,7 @@ public class CameraController_EditModeTests
     }
 
     [UnityTest]
-    public IEnumerator Adding_non_satellite_does_not_enter_satellite_list()
+    public IEnumerator Free_camera_skips_untagged_bodies_when_looking_for_a_target()
     {
         rig = SimTestBootstrap.CreateBasic(satelliteCount: 0);
         yield return null;
@@ -430,7 +486,12 @@ public class CameraController_EditModeTests
         rig.BodyService.Register(body);
         yield return null;
 
-        Assert.That(rig.Controller.Bodies.Count, Is.EqualTo(0));
+        rig.Controller.BreakToFreeCam();
+        rig.Controller.ReturnToTracking();
+
+        Assert.IsEmpty(rig.BodyService.Satellites);
+        Assert.IsNull(rig.Controller.CurrentBody);
+        Assert.AreEqual(CameraMode.Free, rig.Controller.Mode);
     }
 
     [UnityTest]

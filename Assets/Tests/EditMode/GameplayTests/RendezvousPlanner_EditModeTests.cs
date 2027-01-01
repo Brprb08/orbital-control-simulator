@@ -9,16 +9,42 @@ using Burn = TrajectoryMatchedPredictor.EncounterBurn;
 public class RendezvousPlanner_EditModeTests
 {
     [Test]
+    public void Concurrent_searches_keep_their_own_arrival_goal_and_burn_count()
+    {
+        var chaser = CircularOrbit(700, 0, 0);
+        var engine = new RendezvousPlanner.Propulsion(10000, 600, 400, 350, true);
+        var center = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Center,
+            RendezvousPlanner.WaypointDirection.Retrograde, 0, 2);
+        var intercept = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Intercept,
+            RendezvousPlanner.WaypointDirection.Retrograde, 0, 2);
+        var first = System.Threading.Tasks.Task.Run(() => RendezvousPlanner.Solve(
+            chaser, CircularOrbit(750, .2, 0), engine, default, burnCount: 3,
+            timingPreference: RendezvousPlanner.TimingPreference.Balanced,
+            settings: RendezvousPlanner.Settings.Default.WithGoal(center)));
+        var second = System.Threading.Tasks.Task.Run(() => RendezvousPlanner.Solve(
+            chaser, CircularOrbit(735, .2, .05), engine, default, burnCount: 1,
+            settings: RendezvousPlanner.Settings.Default.WithGoal(intercept)));
+        System.Threading.Tasks.Task.WaitAll(first, second);
+
+        Assert.IsTrue(first.Result.Success, first.Result.Message);
+        Assert.IsTrue(second.Result.Success, second.Result.Message);
+        Assert.AreEqual(center.Mode, first.Result.Goal.Mode);
+        Assert.AreEqual(intercept.Mode, second.Result.Goal.Mode);
+        Assert.AreEqual(3, first.Result.Burns.Length);
+        Assert.AreEqual(1, second.Result.Burns.Length);
+    }
+
+    [Test]
     public void Nearby_orbits_use_low_cost_phasing_and_offer_an_earlier_arrival()
     {
         const double r = 677.8137, mu = 398.600408824;
         double angle = 52 * Math.PI / 180;
         var x = new double3(1, 0, 0);
         var t = new double3(0, Math.Sin(angle), Math.Cos(angle));
-        TrajectoryMatchedPredictionWorkItem At(double u) => new(
+        TrajectoryInitialState At(double u) => new(
             r * (x * Math.Cos(u) + t * Math.Sin(u)),
             Math.Sqrt(mu / r) * (t * Math.Cos(u) - x * Math.Sin(u)),
-            1000, 2.2f, 4e-8f, mu, 1, .02f, 2, PhysicsConstants.EarthJ2Scale);
+            1000, 2.2f, 4e-8f, mu, PhysicsConstants.EarthJ2Scale);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
             RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
         var settings = RendezvousPlanner.Settings.Default.WithGoal(goal);
@@ -89,10 +115,10 @@ public class RendezvousPlanner_EditModeTests
         double inclination = 52 * Math.PI / 180;
         var axis = new double3(1, 0, 0);
         var tangent = new double3(0, Math.Sin(inclination), Math.Cos(inclination));
-        TrajectoryMatchedPredictionWorkItem At(double u) => new(
+        TrajectoryInitialState At(double u) => new(
             r * (axis * Math.Cos(u) + tangent * Math.Sin(u)),
             Math.Sqrt(mu / r) * (tangent * Math.Cos(u) - axis * Math.Sin(u)),
-            1000, 0, 0, mu, 1, .02f, 2, PhysicsConstants.EarthJ2Scale);
+            1000, 0, 0, mu, PhysicsConstants.EarthJ2Scale);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
             RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
         var plan = RendezvousPlanner.Solve(At(0), At(.65),
@@ -137,17 +163,17 @@ public class RendezvousPlanner_EditModeTests
             var second = new ManeuverNode { burnTime = 20, duration = 3, isFinalized = true };
             var body = owner.AddComponent<NBody>();
             first.targetBody = second.targetBody = body;
-            body.ScheduleCommand(first);
-            body.ScheduleCommand(second);
+            body.Onboard.Schedule(first);
+            body.Onboard.Schedule(second);
             manager.AttachSchedule(body);
             typeof(ManeuverNodeManager).GetProperty("HasRendezvousPlan").SetValue(manager, true);
             typeof(ManeuverNodeManager).GetField("rendezvousPlan", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(manager, new RendezvousPlanner.Result { ArrivalSeconds = 40 });
 
-            body.CompleteCommand(first);
+            body.Onboard.Complete(first);
             Assert.AreSame(second, manager.CurrentNode);
             Assert.AreEqual(1, manager.GetRendezvousSchedule().Length);
-            body.CompleteCommand(second);
+            body.Onboard.Complete(second);
             Assert.IsNull(manager.CurrentNode);
             Assert.IsTrue(manager.HasRendezvousPlan, "Arrival must still be verified after the final burn.");
             Assert.IsEmpty(manager.GetRendezvousSchedule());
@@ -295,8 +321,8 @@ public class RendezvousPlanner_EditModeTests
     public void Fastest_arrival_requires_unlimited_fuel_and_can_exceed_the_normal_budget()
     {
         const double mu = PhysicsConstants.EarthMuMeters / 1e12;
-        var a = new TrajectoryMatchedPredictionWorkItem(new double3(700, 0, 0),
-            new double3(0, 1.18 * Math.Sqrt(mu / 700), 0), 1000, 0, 0, mu, 1, .02f, 2);
+        var a = new TrajectoryInitialState(new double3(700, 0, 0),
+            new double3(0, 1.18 * Math.Sqrt(mu / 700), 0), 1000, 0, 0, mu);
         var b = CircularOrbit(678, .5, 1.4);
         var goal = new RendezvousPlanner.ArrivalGoal(RendezvousPlanner.ArrivalMode.Safe,
             RendezvousPlanner.WaypointDirection.Retrograde, 102, 2);
@@ -380,17 +406,17 @@ public class RendezvousPlanner_EditModeTests
         Assert.IsEmpty(failures, "Failed intercept cases");
     }
 
-    private static TrajectoryMatchedPredictionWorkItem CircularOrbit(double r, double angle, double inclination)
+    private static TrajectoryInitialState CircularOrbit(double r, double angle, double inclination)
         => PeriapsisOrbit(r, angle, inclination, 0);
 
-    private static TrajectoryMatchedPredictionWorkItem PeriapsisOrbit(double r, double angle, double inclination, double eccentricity)
+    private static TrajectoryInitialState PeriapsisOrbit(double r, double angle, double inclination, double eccentricity)
     {
         const double mu = PhysicsConstants.EarthMuMeters / 1e12;
         double3 tangent = new double3(0, Math.Cos(inclination), Math.Sin(inclination));
         double3 radial = new double3(1, 0, 0);
         double c = Math.Cos(angle), s = Math.Sin(angle);
-        return new TrajectoryMatchedPredictionWorkItem((radial * c + tangent * s) * r,
-            (tangent * c - radial * s) * Math.Sqrt(mu * (1 + eccentricity) / r), 1000, 0, 0, mu, 1, .02f, 2);
+        return new TrajectoryInitialState((radial * c + tangent * s) * r,
+            (tangent * c - radial * s) * Math.Sqrt(mu * (1 + eccentricity) / r), 1000, 0, 0, mu);
     }
 
     private static RendezvousPlanner.Result Plan(double deltaV, double start) =>

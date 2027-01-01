@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using UnityEngine;
+using System.Linq;
 using Unity.Mathematics;
 using Burn = TrajectoryMatchedPredictor.EncounterBurn;
 
@@ -55,7 +55,7 @@ public sealed class ScenarioPlan
     {
         static bool Positive(double x) => x>0 && double.IsFinite(x);
         static bool Triple(float[] a) => a?.Length==3 && float.IsFinite(ScenarioSnapshot.Vec(a).sqrMagnitude);
-        if (!ids.Contains(body) || burns==null || completed<0 || completed>4 || burns.Length+completed>4) return false;
+        if (!ids.Contains(body) || burns==null || completed<0 || completed>SpacecraftPlan.Capacity || burns.Length+completed>SpacecraftPlan.Capacity) return false;
         if (target==null && burns.Length==0) return false;
         double end=now;
         foreach (var b in burns)
@@ -75,74 +75,63 @@ public sealed class ScenarioPlan
             distanceM>=0 && distanceM<=100000 && contactM>=0 && double.IsFinite(contactM) &&
             Positive(arrivalM) && Positive(arrivalMps) && Positive(flightM) && Positive(flightMps);
     }
-}
 
-public partial class ManeuverNodeManager
-{
-    internal ScenarioPlan CapturePlan()
+    // Both the radio packet and the save file carry the same encounter geometry.
+    // Only a save can contain a partially executed plan.
+    private static ScenarioPlan Encounter(string body, string target, RendezvousPlanner.Result plan,
+        double arrival, Command[] remaining)
     {
-        if (bodyRuntimeCoordinator.AnySpacecraftThrusting)
+        int offset = plan.Burns.Length - remaining.Length;
+        for (int i = 0; i < remaining.Length; i++)
+            remaining[i].deltaVMps = plan.BurnDeltaVs[offset + i];
+
+        return new ScenarioPlan
+        {
+            body = body, target = target, arrival = arrival, burns = remaining,
+            completed = plan.CompletedBeforeLoad + offset,
+            mode = (int)plan.Goal.Mode, direction = (int)plan.Goal.Direction,
+            distanceM = plan.Goal.DistanceMeters, contactM = plan.Goal.ContactDistanceMeters,
+            flightM = plan.FlightPositionTolerance, flightMps = plan.FlightSpeedTolerance,
+            arrivalM = plan.ArrivalDistanceTolerance, arrivalMps = plan.ArrivalSpeedTolerance
+        };
+    }
+
+    internal static ScenarioPlan ForUpload(string body, string target, RendezvousPlanner.Result plan, double epoch)
+    {
+        var commands = plan.Burns.Select(b => new Command
+        {
+            start = epoch + b.Start, duration = b.Duration, type = (int)b.Type, marker = new float[3],
+            vector = b.UsesVectorDirection ? ScenarioSnapshot.Vec(b.VectorDirectionWorld.ToVector3()) : null
+        }).ToArray();
+        return Encounter(body, target, plan, epoch + plan.ArrivalSeconds, commands);
+    }
+
+    internal static ScenarioPlan Capture(ManeuverNodeManager manager)
+    {
+        if (manager.bodyRuntimeCoordinator.AnySpacecraftThrusting)
             throw new InvalidOperationException("Finish thrusting before saving.");
-        if (!HasRendezvousPlan && CurrentNode?.isFinalized!=true) return null;
-        var p=new ScenarioPlan { body=planBody.ScenarioId,
-            burns=planBody.CaptureOnboard() ?? Array.Empty<ScenarioPlan.Command>() };
-        if (HasRendezvousPlan)
-        {
-            p.target=rendezvousTarget.ScenarioId;
-            p.arrival=RendezvousArrivalTime;
-            var r=rendezvousPlan;
-            int offset=r.Burns.Length-p.burns.Length;
-            p.completed=r.CompletedBeforeLoad+offset;
-            for(int i=0;i<p.burns.Length;i++) p.burns[i].deltaVMps=r.BurnDeltaVs[offset+i];
-            p.mode=(int)r.Goal.Mode;
-            p.direction=(int)r.Goal.Direction;
-            p.distanceM=r.Goal.DistanceMeters;
-            p.contactM=r.Goal.ContactDistanceMeters;
-            p.arrivalM=r.ArrivalDistanceTolerance;
-            p.arrivalMps=r.ArrivalSpeedTolerance;
-            p.flightM=r.FlightPositionTolerance;
-            p.flightMps=r.FlightSpeedTolerance;
-        }
-        return p;
+        if (!manager.HasRendezvousPlan && manager.CurrentNode?.isFinalized != true) return null;
+
+        var selected = manager.PlanBody;
+        var commands = ScenarioSnapshot.CaptureOrders(selected) ?? Array.Empty<Command>();
+        if (!manager.HasRendezvousPlan)
+            return new ScenarioPlan { body = selected.ScenarioId, burns = commands };
+
+        return Encounter(selected.ScenarioId, manager.RendezvousTarget.ScenarioId,
+            manager.ActiveRendezvous, manager.RendezvousArrivalTime, commands);
     }
 
-    internal void RestorePlan(ScenarioPlan p, Dictionary<string,NBody> bodies)
+    // Rebuild from the current epoch without rerunning the optimizer.
+    internal RendezvousPlanner.Result RebuildEncounter(NBody body, NBody target, BodyService bodyService, double now)
     {
-        var body=bodies[p.body];
-        if (context.CameraTracker.CurrentBody!=body) context.CameraController.TrackBody(body);
-        if (p.target!=null)
-        {
-            RestoreEncounter(p,body,bodies[p.target]);
-            return;
-        }
-        foreach (var b in p.burns) body.ScheduleCommand(ScenarioPlan.ManualNode(body,b));
-        AttachSchedule(body);
-    }
-
-    // Rebuild the prediction from the restored epoch. Never run the optimizer again.
-    internal bool ReceiveGuidance(ScenarioData.Upload packet, NBody body, NBody target, out string failure)
-    {
-        failure = null;
-        try
-        {
-            RestoreEncounter(packet.guided,body,target,packet);
-            return true;
-        }
-        catch (InvalidDataException error) { failure = error.Message; return false; }
-    }
-
-    private void RestoreEncounter(ScenarioPlan p,NBody body,NBody target,ScenarioData.Upload packet=null)
-    {
-        double now=bodyRuntimeCoordinator.SimulationTimeSeconds;
-        var request=new TrajectoryPredictionRequest(1,.02f,(float)now,5,true,TrajectoryPredictionBackend.NativeMatched,2);
-        if (!TrajectoryMatchedPredictor.TryBuildWorkItem(body,bodyService,request,out var a) ||
-            !TrajectoryMatchedPredictor.TryBuildWorkItem(target,bodyService,request,out var b))
+        if (!TrajectoryInitialState.TryCapture(body, bodyService?.CentralBody, out var a) ||
+            !TrajectoryInitialState.TryCapture(target, bodyService?.CentralBody, out var b))
             throw new InvalidDataException("Could not rebuild the rendezvous trajectory.");
-        var burns=new Burn[p.burns.Length];
+        var burns=new Burn[this.burns.Length];
         var costs=new double[burns.Length];
         for (int i=0;i<burns.Length;i++)
         {
-            var c=p.burns[i];
+            var c=this.burns[i];
             costs[i]=c.deltaVMps;
             burns[i]=c.vector==null
                 ? new Burn(c.start-now,c.duration,(BurnType)c.type,body.EffectiveThrustNewtons,
@@ -150,30 +139,16 @@ public partial class ManeuverNodeManager
                 : new Burn(c.start-now,c.duration,new double3(c.vector[0],c.vector[1],c.vector[2]),body.EffectiveThrustNewtons,
                     body.DryMassKilograms,body.FuelMassKilograms,body.SpecificImpulseSeconds,!body.UnlimitedPropellant);
         }
-        var timeline=TrajectoryMatchedPredictor.PredictEncounterTimeline(a,b,Math.Max(60,p.arrival-now),default,sequence:burns);
-        if (!timeline.IsValid || !timeline.TrySample(p.arrival-now,out _))
+        var timeline=TrajectoryMatchedPredictor.PredictEncounterTimeline(a,b,Math.Max(60,arrival-now),default,sequence:burns);
+        if (!timeline.IsValid || !timeline.TrySample(arrival-now,out _))
             throw new InvalidDataException("Could not verify the saved rendezvous timeline.");
-        var result=new RendezvousPlanner.Result {
-            Goal=new RendezvousPlanner.ArrivalGoal((RendezvousPlanner.ArrivalMode)p.mode,
-                (RendezvousPlanner.WaypointDirection)p.direction,p.distanceM,p.contactM),
+        return new RendezvousPlanner.Result {
+            Goal=new RendezvousPlanner.ArrivalGoal((RendezvousPlanner.ArrivalMode)mode,
+                (RendezvousPlanner.WaypointDirection)direction,distanceM,contactM),
             Mu=PhysicsConstants.GDouble*bodyService.CentralBody.TotalMassKilograms,
-            ArrivalSeconds=p.arrival-now, ArrivalDistanceTolerance=p.arrivalM, ArrivalSpeedTolerance=p.arrivalMps,
-            FlightPositionTolerance=p.flightM, FlightSpeedTolerance=p.flightMps,
-            CompletedBeforeLoad=p.completed, Prediction=timeline, CoastReference=timeline, Burns=burns, BurnDeltaVs=costs
+            ArrivalSeconds=arrival-now, ArrivalDistanceTolerance=arrivalM, ArrivalSpeedTolerance=arrivalMps,
+            FlightPositionTolerance=flightM, FlightSpeedTolerance=flightMps,
+            CompletedBeforeLoad=completed, Prediction=timeline, CoastReference=timeline, Burns=burns, BurnDeltaVs=costs
         };
-        if (packet!=null)
-        {
-            if (!DepartureOpen(body, result, 0))
-                throw new InvalidDataException("Not enough time to point for the departure burn. Plan a later transfer.");
-            var d=packet.departure;
-            double3 At(int i)=>new double3(d[i],d[i+1],d[i+2]);
-            if (!timeline.TrySample(burns[0].Start,out var actual) ||
-                !result.MatchesFlight(actual,At(0),At(6),At(3),At(9)))
-                throw new InvalidDataException("Departure state changed during upload.");
-        }
-        var panel=uiRoot.FlightUI.Rendezvous;
-        panel.RestoreFlight(target,result,now);
-        if (!InstallSchedule(body,target,result,now,packet?.replacesArrival>0))
-            throw new InvalidDataException("Could not restore the scheduled rendezvous burns.");
     }
 }

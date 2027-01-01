@@ -5,11 +5,12 @@ using System.Linq;
 using Unity.Mathematics;
 using Timeline = TrajectoryMatchedPredictor.EncounterTimeline;
 
-public static partial class RendezvousPlanner
+public sealed partial class RendezvousPlanner
 {
-    private static double HohmannReference(TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b)
+    private static double HohmannReference(TrajectoryInitialState a, TrajectoryInitialState b)
     {
-        if (!Orbit(a, out double ra, out _, out double ea) || !Orbit(b, out double rb, out _, out double eb) || ea > 0.02 || eb > 0.02 || Math.Abs(ra - rb) / Math.Min(ra, rb) < 0.01)
+        if (!Orbit(a, out double ra, out _, out double ea) || !Orbit(b, out double rb, out _, out double eb) ||
+            ea > 0.02 || eb > 0.02 || Math.Abs(ra - rb) / Math.Min(ra, rb) < 0.01)
             return double.NaN;
         double3 na = math.normalizesafe(math.cross(a.StartPosition, a.StartVelocity));
         double3 nb = math.normalizesafe(math.cross(b.StartPosition, b.StartVelocity));
@@ -18,17 +19,21 @@ public static partial class RendezvousPlanner
         double axis = (ra + rb) * 0.5;
         double first = Math.Abs(Math.Sqrt(a.Mu * (2 / ra - 1 / axis)) - Math.Sqrt(a.Mu / ra));
         double second = Math.Abs(Math.Sqrt(a.Mu / rb) - Math.Sqrt(a.Mu * (2 / rb - 1 / axis)));
-        return (first + second) * 10000.0;
+        return (first + second) * SimulationUnits.MetersPerUnit;
     }
 
-    private static List<double[]> DiverseSeeds(List<double[]> sortedSeeds, int family, int limit, bool vector)
+    private static List<double[]> DiverseSeeds(List<double[]> sortedSeeds, int family, int limit, SearchKind kind)
     {
+        bool vector = kind == SearchKind.Vector;
         var familySeeds = new List<double[]>();
         foreach (var seed in sortedSeeds)
             if ((vector ? (seed.Length - 1) / 4 : seed.Length / 2) == family)
                 familySeeds.Add(seed);
+        if (familySeeds.Count == 0) return familySeeds;
         int departureIndex = vector ? family * 3 : family;
-        int arrivalIndex = vector ? (familySeeds.Count > 0 && familySeeds[0].Length % 4 == 2 ? family * 4 : family * 4 - 1) : family * 2 - 1;
+        // The final vector parameter is a route tag. The preceding time is
+        // the intercept time or, for a rendezvous, the last burn center.
+        int arrivalIndex = familySeeds[0].Length - (vector ? 2 : 1);
         var byDeparture = new List<double[]>(familySeeds);
         var byArrival = new List<double[]>(familySeeds);
         int CompareTime(double[] x, double[] y, int index)
@@ -69,13 +74,7 @@ public static partial class RendezvousPlanner
             Add(seed, true);
         }
 
-        foreach (var ordering in new[]
-        {
-            byDeparture,
-            byArrival
-        }
-
-        )
+        foreach (var ordering in new[] { byDeparture, byArrival })
         {
             int before = selected.Count;
             foreach (var seed in ordering)
@@ -105,8 +104,8 @@ public static partial class RendezvousPlanner
     }
 
     private static Result ValidatedResult(
-        TrajectoryMatchedPredictionWorkItem a,
-        TrajectoryMatchedPredictionWorkItem b,
+        TrajectoryInitialState a,
+        TrajectoryInitialState b,
         Trial trial,
         Timeline path,
         TrajectoryMatchedPredictor.EncounterSample arrival,
@@ -124,8 +123,8 @@ public static partial class RendezvousPlanner
             Prediction = path,
             CoastReference = path,
             ArrivalSeconds = trial.End,
-            SeparationMeters = math.distance(arrival.A, arrival.B) * 10000,
-            RelativeSpeed = math.distance(arrival.VA, arrival.VB) * 10000,
+            SeparationMeters = math.distance(arrival.A, arrival.B) * SimulationUnits.MetersPerUnit,
+            RelativeSpeed = math.distance(arrival.VA, arrival.VB) * SimulationUnits.MetersPerUnit,
             FuelKg = trial.Fuel,
             DeltaV = trial.Dv,
             Goal = settings.Goal,
@@ -156,36 +155,7 @@ public static partial class RendezvousPlanner
         new[] { dr.x, dr.y, dr.z, dv.x * VelocityResidualScaleSeconds,
             dv.y * VelocityResidualScaleSeconds, dv.z * VelocityResidualScaleSeconds };
 
-    private static Trial ApplyResidualBias(Trial trial, double[] bias)
-    {
-        if (trial == null || bias == null)
-            return trial;
-        trial.Cost = 0;
-        for (int i = 0; i < trial.Residual.Length; i++)
-        {
-            if (i < bias.Length)
-                trial.Residual[i] += bias[i];
-            trial.Cost += trial.Residual[i] * trial.Residual[i];
-        }
-
-        return trial;
-    }
-
-    private static Result FinishSearch(
-        TrajectoryMatchedPredictionWorkItem a,
-        TrajectoryMatchedPredictionWorkItem b,
-        CancellationToken cancel,
-        List<Trial> candidates,
-        TimingPreference preference,
-        Settings settings,
-        Func<double[],
-        Trial> evaluate,
-        Func<double[],
-        double[],
-        Trial> correct,
-        bool vector,
-        Progress progress,
-        out string failure)
+    private Result FinishSearch(List<Trial> candidates, SearchKind kind, out string failure)
     {
         failure = "No physically valid burn sequence survived correction.";
         if (candidates.Count == 0)
@@ -197,12 +167,12 @@ public static partial class RendezvousPlanner
         // little from another numerical optimization of every burn family.
         bool intercept = settings.Goal.Mode == ArrivalMode.Intercept;
         bool refine = intercept
-            ? preference != TimingPreference.FastestArrival
+            ? timingPreference != TimingPreference.FastestArrival
             : !double.IsFinite(reference) || cheapest != null && cheapest.Dv > reference + Math.Max(5, reference * .01);
         if (cheapest != null && refine && settings.FuelIterations > 0)
         {
             progress?.SetStage("Refining fuel");
-            Trial refined = RefineFuel(cheapest, cheapest.Burns.Length * (vector ? 3 : 1), evaluate, x => correct(x, null), settings.FuelIterations, settings);
+            Trial refined = RefineFuel(cheapest, kind);
             if (!ReferenceEquals(refined, cheapest))
                 candidates.Add(refined);
         }
@@ -246,7 +216,7 @@ public static partial class RendezvousPlanner
         // Start with each preference winner, then retain the closest endpoint
         // from each burn family. Agreement between preferences must not shrink
         // the recovery pool down to two nearly identical failed candidates.
-        if (preference == TimingPreference.FastestArrival)
+        if (timingPreference == TimingPreference.FastestArrival)
             Add(candidates.FindAll(t => WithinValidationTolerance(t, settings))
                 .OrderBy(t => RapidArrivalScore(t.End, t.Dv)).FirstOrDefault());
         foreach (var ordering in orderings)
@@ -270,14 +240,12 @@ public static partial class RendezvousPlanner
         for (int rank = 1; rank < candidates.Count && shortlist.Count < 9; rank++)
             foreach (var ordering in orderings)
                 Add(ordering[rank]);
-        return ValidateTrials(a, b, cancel, shortlist, preference, settings, progress, out failure, evaluate, correct);
+        return ValidateTrials(shortlist, kind, out failure);
     }
 
-    private static Result ValidateTrials(TrajectoryMatchedPredictionWorkItem a, TrajectoryMatchedPredictionWorkItem b,
-        CancellationToken cancel, List<Trial> shortlist, TimingPreference preference, Settings settings,
-        Progress progress, out string failure, Func<double[], Trial> evaluate = null,
-        Func<double[], double[], Trial> correct = null, bool phasing = false)
+    private Result ValidateTrials(List<Trial> shortlist, SearchKind kind, out string failure)
     {
+        bool phasing = kind == SearchKind.Phasing;
         failure = "No physically valid burn sequence survived correction.";
         bool unsafeCoast = false;
         var validated = new List<Result>();
@@ -323,7 +291,9 @@ public static partial class RendezvousPlanner
                 if (fullCost < bestError)
                 {
                     bestError = fullCost;
-                    failure = $"Closest checked arrival: {math.length(dr):F1} m and {math.length(dv):F3} m/s; " + $"requires <= {settings.Goal.PositionTolerance(settings.ValidationDistance):F0} m" + (settings.Goal.Mode == ArrivalMode.Intercept ? "." : $" and <= {settings.ValidationSpeed:F3} m/s.");
+                    failure = $"Closest checked arrival: {math.length(dr):F1} m and {math.length(dv):F3} m/s; " +
+                        $"requires <= {settings.Goal.PositionTolerance(settings.ValidationDistance):F0} m" +
+                        (settings.Goal.Mode == ArrivalMode.Intercept ? "." : $" and <= {settings.ValidationSpeed:F3} m/s.");
                 }
 
                 if (math.length(dr) <= settings.Goal.PositionTolerance(settings.ValidationDistance) &&
@@ -346,16 +316,16 @@ public static partial class RendezvousPlanner
                     break;
                 }
 
-                if (evaluate == null || pass == 2 || recoveryReplays == 0 || !(fullCost < previousCost))
+                if (phasing || pass == 2 || recoveryReplays == 0 || !(fullCost < previousCost))
                     break;
                 previousCost = fullCost;
-                Trial coarse = evaluate(candidate.Parameters);
+                Trial coarse = Evaluate(candidate.Parameters, kind);
                 if (coarse == null)
                     break;
                 double[] bias = Residual(dr, dv);
                 for (int i = 0; i < bias.Length; i++)
                     bias[i] -= coarse.Residual[i];
-                candidate = correct(candidate.Parameters, bias);
+                candidate = Correct(candidate.Parameters, kind, bias);
                 if (candidate == null || !HasMeaningfulBurns(candidate))
                     break;
                 recoveryReplays--;
@@ -364,15 +334,15 @@ public static partial class RendezvousPlanner
 
         if (validated.Count == 0 && unsafeCoast)
             failure = "No safe approach maintained target clearance for 24 h after arrival.";
-        return validated.Count == 0 ? null : RankPlans(validated.ToArray(), preference, settings);
+        return validated.Count == 0 ? null : RankPlans(validated.ToArray(), timingPreference, settings);
     }
 
     // A small closing rate can still cause a collision hours later. Screen a
     // separate coast so near-horizon arrivals get the same check and so the
     // displayed transfer and execution clocks still end at arrival.
     internal const int SafeCoastSeconds = 24 * 60 * 60;
-    internal static bool ClearAfterArrival(TrajectoryMatchedPredictionWorkItem a,
-        TrajectoryMatchedPredictionWorkItem b, TrajectoryMatchedPredictor.EncounterSample arrival,
+    internal static bool ClearAfterArrival(TrajectoryInitialState a,
+        TrajectoryInitialState b, TrajectoryMatchedPredictor.EncounterSample arrival,
         double consumedKg, double clearanceMeters, CancellationToken cancel)
     {
         double3 p = arrival.A, v = arrival.VA, q = arrival.B, w = arrival.VB;
@@ -391,118 +361,6 @@ public static partial class RendezvousPlanner
                     clearanceMeters / SimulationUnits.MetersPerUnit, 0)) return false;
         }
         return true;
-    }
-
-    // Reduce dV along the directions left free by the active encounter constraints.
-    // The corrector restores the nonlinear encounter after each proposed step;
-    // a cheaper candidate is retained only if it still satisfies the constraints.
-    private static Trial RefineFuel(
-        Trial initial,
-        int burnParameters,
-        Func<double[],
-        Trial> evaluate,
-        Func<double[],
-        Trial> correct,
-        int iterationLimit,
-        Settings settings)
-    {
-        if (iterationLimit == 0)
-            return initial;
-        // Derivatives and the base residual must use the same propagation accuracy.
-        Trial current = evaluate(initial.Parameters);
-        if (current == null)
-            return initial;
-        if (!Accept(current, settings))
-            current = correct(initial.Parameters);
-        if (current == null || !Accept(current, settings) || !HasMeaningfulBurns(current))
-            return initial;
-        // Intercepts have an independent coast endpoint after the last burn.
-        // Only position is constrained; matching velocity would prevent contact
-        // trajectories from using the extra timing freedom.
-        bool intercept = settings.Goal.Mode == ArrivalMode.Intercept;
-        int dimension = burnParameters + initial.Burns.Length + (intercept ? 1 : 0);
-        int constraints = intercept ? 3 : 6;
-        for (int iteration = 0; iteration < iterationLimit; iteration++)
-        {
-            var jacobian = new double[constraints, dimension];
-            var gradient = new double[dimension];
-            var scales = new double[dimension];
-            for (int j = 0; j < dimension; j++)
-            {
-                scales[j] = j < burnParameters ? 20 : 120;
-                double h = j < burnParameters ? .5 : 2;
-                var shifted = (double[])current.Parameters.Clone();
-                shifted[j] += h;
-                Trial perturbed = evaluate(shifted);
-                if (perturbed == null)
-                {
-                    shifted[j] -= 2 * h;
-                    h = -h;
-                    perturbed = evaluate(shifted);
-                }
-
-                if (perturbed == null)
-                    return current;
-                for (int row = 0; row < constraints; row++)
-                    jacobian[row, j] = (perturbed.Residual[row] - current.Residual[row]) / h * scales[j];
-                gradient[j] = (perturbed.Dv - current.Dv) / h * scales[j];
-            }
-
-            // Normalize constraint rows so meters and velocity weighting do not
-            // set the regularization strength or hide nearly coplanar directions.
-            for (int row = 0; row < constraints; row++)
-            {
-                double norm = 0;
-                for (int j = 0; j < dimension; j++)
-                    norm += jacobian[row, j] * jacobian[row, j];
-                norm = Math.Sqrt(Math.Max(norm, 1e-20));
-                for (int j = 0; j < dimension; j++)
-                    jacobian[row, j] /= norm;
-            }
-
-            var system = new double[constraints, constraints + 1];
-            for (int row = 0; row < constraints; row++)
-            {
-                for (int col = 0; col < constraints; col++)
-                    for (int j = 0; j < dimension; j++)
-                        system[row, col] += jacobian[row, j] * jacobian[col, j];
-                system[row, row] += 1e-8;
-                for (int j = 0; j < dimension; j++)
-                    system[row, constraints] += jacobian[row, j] * gradient[j];
-            }
-
-            if (!SolveLinear(system, out var multiplier))
-                break;
-            double largest = 0;
-            for (int j = 0; j < dimension; j++)
-            {
-                for (int row = 0; row < constraints; row++)
-                    gradient[j] -= jacobian[row, j] * multiplier[row];
-                largest = Math.Max(largest, Math.Abs(gradient[j]));
-            }
-
-            if (largest < 1e-5)
-                break;
-            Trial improvement = null;
-            for (double step = 1; step >= .25; step *= .5)
-            {
-                var proposal = (double[])current.Parameters.Clone();
-                for (int j = 0; j < dimension; j++)
-                    proposal[j] -= step * scales[j] * gradient[j] / largest;
-                Trial candidate = correct(proposal);
-                if (candidate != null && Accept(candidate, settings) && HasMeaningfulBurns(candidate) && candidate.Dv < current.Dv - .1)
-                {
-                    improvement = candidate;
-                    break;
-                }
-            }
-
-            if (improvement == null)
-                break;
-            current = improvement;
-        }
-
-        return current.Dv < initial.Dv ? current : initial;
     }
 
     private static bool RouteSatisfied(Trial trial)

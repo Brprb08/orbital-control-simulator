@@ -5,6 +5,7 @@ using Unity.Mathematics;
 public class TrajectoryUI
 {
     private readonly UIReferences.Trajectory refs;
+    private ToggleButton[] toggles = Array.Empty<ToggleButton>();
 
     public event Action ClearPreManeuverClicked;
 
@@ -13,8 +14,12 @@ public class TrajectoryUI
         this.refs = refs;
     }
 
-    public void Initialize()
+    internal void Initialize(LineVisibilityController lines, ScenarioChanges changes)
     {
+        if (refs.toggleOptionsPanel)
+            toggles = refs.toggleOptionsPanel.GetComponentsInChildren<ToggleButton>(true);
+        foreach (var toggle in toggles) toggle.Initialize(lines, changes);
+
         if (refs.removePreManeuverLineButton != null)
         {
             refs.removePreManeuverLineButton.onClick.RemoveListener(OnClearPreManeuverPressed);
@@ -24,6 +29,11 @@ public class TrajectoryUI
 
         SetApogeePerigeePanelVisible(false);
         UpdateDeltaV(0f);
+    }
+
+    internal void RefreshVisibility()
+    {
+        foreach (var toggle in toggles) toggle.RefreshVisibility();
     }
 
     public void Dispose()

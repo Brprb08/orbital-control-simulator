@@ -14,6 +14,47 @@ public class OrbitalCalculationsTests
         rig = null;
     }
 
+    [Test]
+    public void Orbital_frame_reuses_previous_axes_when_stationary_or_moving_radially()
+    {
+        var velocity = Vector3.zero;
+        var momentum = Vector3.zero;
+        var empty = new OrbitalFrame(Vector3.zero, Vector3.zero, ref velocity, ref momentum);
+        Assert.AreEqual(Vector3.up, empty.RadialOut);
+        Assert.AreEqual(Vector3.right, empty.Prograde);
+        Assert.AreEqual(Vector3.down, empty.Normal);
+        Assert.IsFalse(empty.HasNormal);
+
+        var orbit = new OrbitalFrame(Vector3.right, Vector3.up, ref velocity, ref momentum);
+        Assert.IsTrue(orbit.HasNormal);
+        Assert.AreEqual(Vector3.back, orbit.Normal);
+        var stopped = new OrbitalFrame(Vector3.right, Vector3.zero, ref velocity, ref momentum);
+        Assert.IsFalse(stopped.HasNormal);
+        Assert.AreEqual(orbit.Prograde, stopped.Prograde);
+        Assert.AreEqual(orbit.Normal, stopped.Normal);
+
+        var radial = new OrbitalFrame(Vector3.right, Vector3.left, ref velocity, ref momentum);
+        Assert.IsFalse(radial.HasNormal);
+        Assert.AreEqual(Vector3.left, radial.Prograde);
+        Assert.AreEqual(orbit.Normal, radial.Normal);
+    }
+
+    [TestCase(BurnType.Prograde, 0, 1, 0)]
+    [TestCase(BurnType.Retrograde, 0, -1, 0)]
+    [TestCase(BurnType.RadialIn, -1, 0, 0)]
+    [TestCase(BurnType.RadialOut, 1, 0, 0)]
+    [TestCase(BurnType.Normal, 0, 0, -1)]
+    [TestCase(BurnType.AntiNormal, 0, 0, 1)]
+    public void Burn_directions_follow_the_orbital_frame_at_a_translated_center(BurnType direction, int x, int y, int z)
+    {
+        var center = new Vector3(80, -32, 12);
+        var velocity = Vector3.zero;
+        var momentum = Vector3.zero;
+        Assert.True(ManeuverBurnMath.TryBuildBurnCommand(direction, center + Vector3.right * 700,
+            Vector3.up, center, SimulationUnits.MetersPerUnit, ref velocity, ref momentum, out var force, out _));
+        Assert.AreEqual(new Vector3(x, y, z), force);
+    }
+
     private static double EarthMass => 5.972e24;
     private static double Mu => PhysicsConstants.G * EarthMass;
 
@@ -48,15 +89,7 @@ public class OrbitalCalculationsTests
         var body = go.AddComponent<NBody>();
         body.trueMass = trueMass;
         body.mass = (float)trueMass;
-        body.state = new NBody.OrbitalState(
-            pos,
-            vel,
-            0f,
-            trueMass,
-            body.radius,
-            body.dragCoefficient,
-            Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(pos, vel);
 
         return body;
     }
@@ -321,7 +354,7 @@ public class OrbitalCalculationsTests
     [Test]
     public void TryParams_ReturnsDefault_WhenBodyIsNull()
     {
-        var result = OrbitalCalculations.TryParams(null, null);
+        var result = BodyOrbit.Parameters(null, null);
 
         Assert.That(result.isValid, Is.False);
     }
@@ -333,7 +366,7 @@ public class OrbitalCalculationsTests
 
         var sat = CreateBody("Sat", rig.Root.transform, D3(700, 0, 0), D3(0, 0, 10));
 
-        var result = OrbitalCalculations.TryParams(sat, null);
+        var result = BodyOrbit.Parameters(sat, null);
 
         Assert.That(result.isValid, Is.False);
     }
@@ -350,7 +383,7 @@ public class OrbitalCalculationsTests
 
         try
         {
-            var result = OrbitalCalculations.TryParams(sat, svc);
+            var result = BodyOrbit.Parameters(sat, svc);
             Assert.That(result.isValid, Is.False);
         }
         finally
@@ -366,15 +399,7 @@ public class OrbitalCalculationsTests
 
         rig.Earth.trueMass = EarthMass;
         rig.Earth.mass = (float)EarthMass;
-        rig.Earth.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            EarthMass,
-            rig.Earth.radius,
-            rig.Earth.dragCoefficient,
-            Vector3.zero
-        );
+        rig.Earth.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         var go = new GameObject("Sat");
         go.transform.SetParent(rig.Root.transform, false);
@@ -383,17 +408,9 @@ public class OrbitalCalculationsTests
         var sat = go.AddComponent<NBody>();
         sat.trueMass = 1000.0;
         sat.mass = 1000.0f;
-        sat.state = new NBody.OrbitalState(
-            new double3(double.NaN, 0.0, 0.0), // invalid sim-state only
-            new double3(0.0, 0.0, 10.0),
-            0f,
-            sat.trueMass,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(new double3(double.NaN, 0.0, 0.0), new double3(0.0, 0.0, 10.0));
 
-        var result = OrbitalCalculations.TryParams(sat, rig.BodyService);
+        var result = BodyOrbit.Parameters(sat, rig.BodyService);
 
         Assert.That(result.isValid, Is.False);
     }
@@ -405,15 +422,7 @@ public class OrbitalCalculationsTests
 
         rig.Earth.trueMass = EarthMass;
         rig.Earth.mass = (float)EarthMass;
-        rig.Earth.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            EarthMass,
-            rig.Earth.radius,
-            rig.Earth.dragCoefficient,
-            Vector3.zero
-        );
+        rig.Earth.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         var sat = CreateBody(
             "Sat",
@@ -422,7 +431,7 @@ public class OrbitalCalculationsTests
             D3(0, 0, 1e-8)
         );
 
-        var result = OrbitalCalculations.TryParams(sat, rig.BodyService);
+        var result = BodyOrbit.Parameters(sat, rig.BodyService);
 
         Assert.That(result.isValid, Is.False);
     }
@@ -434,15 +443,7 @@ public class OrbitalCalculationsTests
 
         rig.Earth.trueMass = EarthMass;
         rig.Earth.mass = (float)EarthMass;
-        rig.Earth.state = new NBody.OrbitalState(
-            double3.zero,
-            double3.zero,
-            0f,
-            EarthMass,
-            rig.Earth.radius,
-            rig.Earth.dragCoefficient,
-            Vector3.zero
-        );
+        rig.Earth.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         double radius = 700.0;
         var sat = CreateBody(
@@ -454,7 +455,7 @@ public class OrbitalCalculationsTests
 
         rig.BodyService.Register(sat);
 
-        var result = OrbitalCalculations.TryParams(sat, rig.BodyService);
+        var result = BodyOrbit.Parameters(sat, rig.BodyService);
 
         Assert.That(result.isValid, Is.True);
         Assert.That(result.eccentricity, Is.LessThan(1e-3f));
@@ -464,7 +465,7 @@ public class OrbitalCalculationsTests
     [Test]
     public void GetInvariantDebug_Invalid_WhenBodyIsNull()
     {
-        var dbg = OrbitalCalculations.GetInvariantDebug(null, null);
+        var dbg = BodyOrbit.GetInvariantDebug(null, null);
 
         Assert.That(dbg.valid, Is.False);
     }
@@ -477,19 +478,11 @@ public class OrbitalCalculationsTests
 
         var satGo = new GameObject("Sat");
         var sat = satGo.AddComponent<NBody>();
-        sat.state = new NBody.OrbitalState(
-            D3(700, 0, 0),
-            D3(0, 0, 10),
-            0f,
-            1000,
-            sat.radius,
-            sat.dragCoefficient,
-            Vector3.zero
-        );
+        sat.state = new NBody.OrbitalState(D3(700, 0, 0), D3(0, 0, 10));
 
         try
         {
-            var dbg = OrbitalCalculations.GetInvariantDebug(sat, svc);
+            var dbg = BodyOrbit.GetInvariantDebug(sat, svc);
             Assert.That(dbg.valid, Is.False);
         }
         finally
@@ -510,7 +503,7 @@ public class OrbitalCalculationsTests
         var sat = CreateBody("Sat", rig.Root.transform, double3.zero, D3(0, 0, 10));
         rig.BodyService.Register(sat);
 
-        var dbg = OrbitalCalculations.GetInvariantDebug(sat, rig.BodyService);
+        var dbg = BodyOrbit.GetInvariantDebug(sat, rig.BodyService);
 
         Assert.That(dbg.valid, Is.False);
     }
@@ -533,7 +526,7 @@ public class OrbitalCalculationsTests
         );
         rig.BodyService.Register(sat);
 
-        var dbg = OrbitalCalculations.GetInvariantDebug(sat, rig.BodyService);
+        var dbg = BodyOrbit.GetInvariantDebug(sat, rig.BodyService);
 
         Assert.That(dbg.valid, Is.True);
         Assert.That(dbg.radius, Is.EqualTo(radius).Within(1e-6));
@@ -563,7 +556,7 @@ public class OrbitalCalculationsTests
         );
         rig.BodyService.Register(sat);
 
-        var dbg = OrbitalCalculations.GetInvariantDebug(sat, rig.BodyService);
+        var dbg = BodyOrbit.GetInvariantDebug(sat, rig.BodyService);
 
         Assert.That(dbg.valid, Is.True);
         Assert.That(dbg.eccentricity, Is.GreaterThanOrEqualTo(1.0));
@@ -590,7 +583,7 @@ public class OrbitalCalculationsTests
         );
         rig.BodyService.Register(sat);
 
-        var dbg = OrbitalCalculations.GetInvariantDebug(sat, rig.BodyService);
+        var dbg = BodyOrbit.GetInvariantDebug(sat, rig.BodyService);
 
         Assert.That(dbg.valid, Is.True);
         Assert.That(dbg.specificEnergy, Is.LessThan(0.0));

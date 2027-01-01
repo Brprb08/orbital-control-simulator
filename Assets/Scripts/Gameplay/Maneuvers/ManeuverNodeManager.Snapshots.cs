@@ -21,7 +21,10 @@ public partial class ManeuverNodeManager
             return;
         }
 
-        body.ComputePredictionForNodes(steps, dt, onComplete);
+        double epoch = bodyRuntimeCoordinator?.SimulationTimeSeconds ?? 0;
+        float sampleInterval = dt * TrajectoryPredictionPlanner.GpuSampleStride(steps);
+        TrajectoryPredictionRunner.RequestGpu(body, bodyService?.PredictionSources, compute,
+            steps, dt, "ManeuverNodeSnapshot", points => onComplete?.Invoke(new List<Vector3>(points), epoch, sampleInterval));
     }
 
     private static bool RequiresNumericalCoast(NBody body) =>

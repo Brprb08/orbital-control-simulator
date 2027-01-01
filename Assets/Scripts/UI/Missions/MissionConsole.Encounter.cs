@@ -9,8 +9,8 @@ public sealed partial class MissionConsole
 
     private void UpdateApproaches()
     {
-        if (ctx.Scenarios?.Open == true || ctx.TutorialController?.IsOpen == true ||
-            ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive || ctx.TimeController.IsPlanningHeld)
+        if (ctx.UIRoot.Scenarios?.Open == true || ctx.TutorialController?.IsOpen == true ||
+            ctx.ObjectPlacementManager?.PendingBody != null || ctx.TimeController.IsPlanningHeld)
         {
             approach?.Hide();
             return;

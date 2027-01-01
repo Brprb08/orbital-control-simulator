@@ -7,9 +7,13 @@ public partial class UIRoot : MonoBehaviour
     [SerializeField] private NBodyVectorOverlayController vectorOverlayController;
 
     private SimContext ctx;
-    private ICameraTracker cameraTracker;
+    private CameraController cameraTracker;
     private ObjectPlacementManager objectPlacementManager;
+    private bool PendingManualPlacement => objectPlacementManager && objectPlacementManager.PendingBody;
     private TutorialController tutorialController;
+    private CameraInfoUIController cameraInfo;
+    private LineVisibilityController lineVisibility;
+    private ManualVelocityPlacementUIController velocityUI;
 
     private TimeUI timeUI;
     private TrajectoryUI trajectoryUI;
@@ -73,6 +77,7 @@ public partial class UIRoot : MonoBehaviour
     }
     [SerializeField] private UnityEngine.UI.Button commsButton, findMember;
     private GlobeComms comms;
+    internal ScenarioMenu Scenarios { get; set; }
     internal bool ApproachPending => refs && refs.Missions && refs.Missions.ApproachPending;
     internal bool ViewingFleetNodes => groundTrack?.ViewingFleetNodes == true;
     internal bool FleetOpen => groundTrack?.FleetOpen == true;
@@ -82,7 +87,7 @@ public partial class UIRoot : MonoBehaviour
     internal void InvalidateForecast() => groundTrack?.InvalidateAnalysis();
     public bool GroundTrackOpen => groundTrack != null && groundTrack.IsOpen;
     internal bool FlightViewCovered => GroundTrackOpen || (FleetOpen && !ViewingFleetNodes) ||
-        (refs && refs.Missions && refs.Missions.Browsing) || ctx?.Scenarios?.Open == true;
+        (refs && refs.Missions && refs.Missions.Browsing) || Scenarios?.Open == true;
     private bool displayExpanded;
     private FlightUIController flightUI;
     private CameraModeUIController cameraModeUI;
@@ -116,23 +121,27 @@ public partial class UIRoot : MonoBehaviour
         }
     }
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(SimContext ctx, CameraInfoUIController cameraInfo,
+        LineVisibilityController lineVisibility, ManualVelocityPlacementUIController velocityUI)
     {
         if (initialized) return;
         initialized = true;
 
         this.ctx = ctx;
-        cameraTracker = ctx.CameraTracker;
+        this.cameraInfo = cameraInfo;
+        this.lineVisibility = lineVisibility;
+        this.velocityUI = velocityUI;
+        cameraTracker = ctx.CameraController;
         objectPlacementManager = ctx.ObjectPlacementManager;
         tutorialController = ctx.TutorialController;
 
         timeUI = new TimeUI(refs.timeControls);
 
         trajectoryUI = new TrajectoryUI(refs.trajectory);
-        trajectoryUI.Initialize();
+        trajectoryUI.Initialize(lineVisibility, ctx.Changes);
 
         vectorUI = new VectorOverlayUIController(refs.trajectory, vectorOverlayController);
-        vectorUI.Initialize();
+        vectorUI.RefreshLabel();
 
         tutorialUI = new TutorialUIController(refs.tutorial, tutorialController);
         tutorialUI.Initialize(ctx.IsMission);
@@ -173,18 +182,18 @@ public partial class UIRoot : MonoBehaviour
         buttons.Bind(displayButton, () =>
         {
             displayExpanded = !displayExpanded;
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
             ApplyDisplayControls(CurrentView());
             EventSystem.current?.SetSelectedGameObject(null);
         });
         buttons.Bind(attitudeTab, () =>
         {
             flightUI.SelectPanel(FlightUIController.ThrustUiMode.FreeThrust);
-            ctx.Scenarios?.Modified();
+            ctx.Changes.Modified();
             RefreshFlightUi();
             EventSystem.current?.SetSelectedGameObject(null);
         });
-        buttons.Bind(refs.engine.enginePanelButton, () => { RefreshFlightUi(); ctx.Scenarios?.Modified(); });
+        buttons.Bind(refs.engine.enginePanelButton, () => { RefreshFlightUi(); ctx.Changes.Modified(); });
         BindWorkspace();
         cameraModeUI = new CameraModeUIController(refs);
 
@@ -202,7 +211,7 @@ public partial class UIRoot : MonoBehaviour
     {
         if (!ctx.CanCommandFleet || ctx.TimeController.IsPlanningHeld || ctx.BodyRuntimeCoordinator?.IsTrackedSpacecraftThrusting == true ||
             FlightPickerOpen || GroundTrackOpen || !mapButton || !mapButton.gameObject.activeInHierarchy ||
-            ctx.BodyService.SatelliteCount == 0 || ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true) return;
+            ctx.BodyService.SatelliteCount == 0 || PendingManualPlacement) return;
         EnsureMap();
         groundTrack.OpenFleet();
     }
@@ -218,7 +227,7 @@ public partial class UIRoot : MonoBehaviour
         // The fleet console handles its own stack of commands during Tick.
         if (FleetOpen) return true;
         if (groundTrack?.Back() == true) return true;
-        var removal = ctx.BodyRuntimeCoordinator?.confirmDialog;
+        var removal = refs.navigation.removalDialog;
         if (removal && removal.panel && removal.panel.activeInHierarchy)
         {
             removal.Cancel();
@@ -229,7 +238,7 @@ public partial class UIRoot : MonoBehaviour
             tutorialUI.MinimizeTutorial();
             return true;
         }
-        if (ctx.PendingVelocityPlacementController?.IsManualVelocityPlacementActive == true)
+        if (PendingManualPlacement)
         {
             objectPlacementManager.CancelPlacement();
             return true;
@@ -301,8 +310,8 @@ public partial class UIRoot : MonoBehaviour
         if (sampleAfterWarp)
         {
             sampleAfterWarp = false;
-            ctx.Scenarios?.RefreshUtcLabel(immediate: true);
-            ctx.CameraInfoUIController?.Refresh(immediate: true);
+            Scenarios?.RefreshUtcLabel(immediate: true);
+            cameraInfo?.Refresh(immediate: true);
             ctx.TrajectoryRenderer?.RefreshFlightReadouts();
             nextFleetStatus = 0;
         }
@@ -313,7 +322,7 @@ public partial class UIRoot : MonoBehaviour
         if (!ViewingFleetNodes)
             Reveal(flightHud, !covered && groundTrack?.Editing != true && ctx?.CameraMovement?.ShowingImpact != true);
         if (flightUI != null) flightUI.Rendezvous.MarkersCovered = covered;
-        if (ctx?.Scenarios?.Open == true)
+        if (Scenarios?.Open == true)
         {
             groundTrack?.TickTransfer(false);
             return;
@@ -384,7 +393,9 @@ public partial class UIRoot : MonoBehaviour
     private void BindButtons()
     {
         buttons.Bind(refs.navigation.freeCamButton, OnFreeCamPressed);
-        buttons.Bind(refs.navigation.trackCamButton, OnTrackCamPressed);
+        buttons.Bind(refs.navigation.trackCamButton, EnterTrackingMode);
+        buttons.Bind(refs.navigation.removeSatellite, () => refs.navigation.removalDialog.Show(
+            cameraTracker.CurrentBody, ctx.BodyRuntimeCoordinator, ctx.ConstellationRegistry, ctx.TimeController));
         buttons.Bind(refs.tutorial.instructionsButton, OnInstructionsPressed);
         if (refs.placement.placementModeDropdown)
             refs.placement.placementModeDropdown.onValueChanged.AddListener(OnPlacementModeChanged);
@@ -417,8 +428,7 @@ public partial class UIRoot : MonoBehaviour
     {
         // A return to Free Cam starts a fresh placement session. Clear stale
         // results once on the transition, not on ordinary UI refreshes/errors.
-        bool manualPlacementActive = ctx?.PendingVelocityPlacementController != null &&
-                                     ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive;
+        bool manualPlacementActive = PendingManualPlacement;
         if (mode == CameraMode.Free && !manualPlacementActive)
             objectPlacementManager?.SetFeedback(string.Empty);
 
@@ -437,7 +447,7 @@ public partial class UIRoot : MonoBehaviour
     }
 
     private Visibility CurrentView() => new Visibility(cameraTracker.Mode,
-        ctx.PendingVelocityPlacementController != null && ctx.PendingVelocityPlacementController.IsManualVelocityPlacementActive,
+        PendingManualPlacement,
         ctx.TimeController?.Paused != true, flightUI.Rendezvous.IsModeActive,
         ctx.BodyRuntimeCoordinator?.IsTrackedBurnInProgress == true, ctx.IsMissionReview, ctx.ManeuverNodeManager.HasRendezvousPlan,
         refs.Missions?.Passive == true);
@@ -450,7 +460,7 @@ public partial class UIRoot : MonoBehaviour
         cameraModeUI.Apply(cameraTracker, view, ctx.ConstellationRegistry);
         inspectorLayout=-1;
         placementUI.Apply(view);
-        ctx.ManualVelocityPlacementUIController?.SetVelocityControlsVisible(view.Placement && view.Manual);
+        velocityUI?.SetVelocityControlsVisible(view.Placement && view.Manual);
         tutorialUI.Apply();
         vectorUI.RefreshLabel();
         ApplyDisplayControls(view);
@@ -506,7 +516,7 @@ public partial class UIRoot : MonoBehaviour
         UIHelpers.SetInteractable(refs.navigation.freeCamButton, view.FlightTabs && !view.BurnActive);
         UIHelpers.SetInteractable(refs.navigation.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
         timeUI.SetPauseButtonInteractable(ctx.TimeController?.CanTogglePause ?? !view.BurnActive);
-        ctx.BodyDropdownManager?.SetInteractable(!view.BurnActive);
+        UIHelpers.SetInteractable(refs.navigation.trackedSatellites, !view.BurnActive);
         ctx.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!view.BurnActive);
     }
 
@@ -529,12 +539,6 @@ public partial class UIRoot : MonoBehaviour
 
         if (!flightUI.Rendezvous.LeaveDraft()) return;
         cameraTracker?.BreakToFreeCam();
-        EventSystem.current?.SetSelectedGameObject(null);
-    }
-
-    private void OnTrackCamPressed()
-    {
-        cameraTracker?.ReturnToTracking();
         EventSystem.current?.SetSelectedGameObject(null);
     }
 
@@ -562,7 +566,7 @@ public partial class UIRoot : MonoBehaviour
     private void OnBurnModePressed()
     {
         flightUI?.SelectPanel(FlightUIController.ThrustUiMode.ManeuverNodes);
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         RefreshFlightUi();
         EventSystem.current?.SetSelectedGameObject(null);
     }
@@ -570,7 +574,7 @@ public partial class UIRoot : MonoBehaviour
     private void OnVectorTogglePressed()
     {
         vectorUI?.Toggle();
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         EventSystem.current?.SetSelectedGameObject(null);
     }
 

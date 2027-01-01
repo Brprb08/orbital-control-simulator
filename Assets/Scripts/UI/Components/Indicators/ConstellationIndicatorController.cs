@@ -12,20 +12,22 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
 
     private readonly Matrix4x4[] memberMatrices = new Matrix4x4[MaxInstancesPerBatch];
 
-    private SimContext simulation;
+    private UIRoot hud;
+    private TrajectoryRenderer orbits;
     private ConstellationRegistry registry;
-    private CameraController cameraController;
+    private ICameraTracker tracker;
     private Camera mainCamera;
 
     private Mesh markerMesh;
     private Material memberMaterial, firingMaterial;
     private readonly Matrix4x4[] firingMatrices = new Matrix4x4[MaxInstancesPerBatch];
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(ICameraTracker tracker, ConstellationRegistry registry, UIRoot hud, TrajectoryRenderer orbits)
     {
-        simulation = ctx;
-        registry = ctx.ConstellationRegistry;
-        cameraController = ctx.CameraController;
+        this.tracker = tracker;
+        this.registry = registry;
+        this.hud = hud;
+        this.orbits = orbits;
         mainCamera = Camera.main;
 
         EnsureRenderResources();
@@ -41,24 +43,17 @@ public sealed class ConstellationIndicatorController : MonoBehaviour
         if (mainCamera == null)
             mainCamera = Camera.main;
 
-        // Resolve against the same live camera selection as the coverage cones.
-        // Tracking changes can suppress UI notifications during placement.
-        if (simulation?.UIRoot?.FlightViewCovered == true || simulation?.UIRoot?.HideCurrentOrbit == true ||
-            mainCamera == null ||
-            !CameraVisibilityPolicy.TryGetSelectedConstellation(cameraController, registry, out var activeConstellation, out _) ||
-            !simulation.TrajectoryRenderer ||
-            !CameraVisibilityPolicy.IsTrackedOrbitVisible(cameraController, mainCamera,
-                CameraVisibilityPolicy.SelectedBody(cameraController), simulation.TrajectoryRenderer.lineDisableDistance))
-            return;
-
+        if (hud?.FlightViewCovered == true || hud?.HideCurrentOrbit == true || !orbits) return;
+        var group = CameraVisibilityPolicy.VisibleConstellation(tracker, mainCamera, registry,
+            orbits.lineDisableDistance, out var tracked);
+        if (group == null) return;
         EnsureRenderResources();
-        DrawActiveConstellationMarkers(activeConstellation);
+        DrawActiveConstellationMarkers(group, tracked);
     }
 
-    private void DrawActiveConstellationMarkers(ConstellationRecord activeConstellation)
+    private void DrawActiveConstellationMarkers(ConstellationRecord activeConstellation, NBody tracked)
     {
         int memberCount = 0, firingCount = 0;
-        NBody tracked = CameraVisibilityPolicy.SelectedBody(cameraController);
         var planes = activeConstellation.Planes;
 
         for (int p = 0; p < planes.Count; p++)

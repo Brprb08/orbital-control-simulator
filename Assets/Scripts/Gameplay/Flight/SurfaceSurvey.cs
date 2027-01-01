@@ -284,7 +284,7 @@ internal sealed class SurfaceSurvey : IDisposable
         foreach (var recorder in recorders)
         {
             var body = recorder.Body;
-            double3 p = BodyPhysicsStepper.Hermite(recorder.Position, recorder.Velocity,
+            double3 p = ContactGeometry.Hermite(recorder.Position, recorder.Velocity,
                 body.state.position, body.state.velocity, dt, u);
             recorder.FixedPosition = (local * (p - earth.state.position).ToVector3()).ToDouble3();
         }

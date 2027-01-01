@@ -6,20 +6,49 @@ public class TrajectoryPredictionPlanner_EditModeTests
 {
     private SimTestRig rig;
 
+    [TestCase(false, 12286, 7f)]
+    [TestCase(true, 6000, 14.333333f)]
+    public void Preview_caps_quick_work_but_keeps_the_full_period(bool quick, int steps, float dt)
+    {
+        const double mass = 5.972e24;
+        // Select a circular orbit with a period of 68,800 seconds.
+        double mu = PhysicsConstants.GDouble * mass;
+        float radius = (float)System.Math.Pow(mu * System.Math.Pow(68800 / (2 * System.Math.PI), 2), 1.0 / 3);
+        var sample = TrajectoryPredictionPlanner.PreviewSampling(Vector3.right * radius,
+            Vector3.forward * ComputeCircularSpeed(radius), mass, quick);
+        Assert.AreEqual(steps, sample.steps);
+        Assert.AreEqual(dt, sample.dt, .0001f);
+        Assert.AreEqual(86000, sample.steps * sample.dt, 7f);
+    }
+
+    [Test]
+    public void Preview_uses_the_existing_minimum_and_open_orbit_horizons()
+    {
+        const double mass = 5.972e24;
+        var position = Vector3.right * 677;
+        var bound = TrajectoryPredictionPlanner.PreviewSampling(position,
+            Vector3.forward * ComputeCircularSpeed(677), mass, false);
+        Assert.AreEqual((2858, 7f), bound);
+        var escape = TrajectoryPredictionPlanner.PreviewSampling(position, Vector3.forward * 2, mass, false);
+        Assert.AreEqual((8572, 7f), escape);
+        Assert.AreEqual((500, 7f),
+            TrajectoryPredictionPlanner.PreviewSampling(position, Vector3.zero, mass, true));
+    }
+
     [Test]
     public void LongInboundPass_refines_the_line_without_changing_timed_samples()
     {
         rig = SimTestBootstrap.CreateBasic(0);
         rig.Earth.radius = 637.8137f;
         // 200 km perigee altitude, 399,900 km apogee radius, inbound at 310 degrees.
-        var work = new TrajectoryMatchedPredictionWorkItem(
+        var work = new TrajectoryInitialState(
             new double3(512.9421264767049, -178.72700495850307, -584.5896921623478),
             new double3(.42510799734599863, .2612883845324254, .8546357967273746),
-            1000, 2.2f, 4e-8f, 398.600408824, 100000, 11.398083f, 2200, PhysicsConstants.EarthJ2Scale);
-        var result = TrajectoryMatchedPredictor.Predict(work);
+            1000, 2.2f, 4e-8f, 398.600408824, PhysicsConstants.EarthJ2Scale);
+        var result = TrajectoryMatchedPredictor.Predict(work, 100000, 11.398083f, 2200);
         var earth = new TrajectoryCentralBodyCache(rig.Earth);
         Assert.AreEqual(2200, result.Points.Length);
-        Assert.AreEqual(work.Steps * (double)work.DeltaTime, result.SampleDeltaTime * 2200d, .1);
+        Assert.AreEqual(100000 * (double)11.398083f, result.SampleDeltaTime * 2200d, .1);
         Assert.Less(earth.ClipTrajectorySphere(result.Points).Length, result.Points.Length);
         Assert.Greater(result.DisplayPoints.Length, result.Points.Length);
         Assert.AreSame(result.DisplayPoints, earth.ClipTrajectorySphere(result.DisplayPoints));
@@ -31,8 +60,8 @@ public class TrajectoryPredictionPlanner_EditModeTests
         rig = SimTestBootstrap.CreateBasic(0);
         rig.Earth.radius = 637.8137f;
         var earth = new TrajectoryCentralBodyCache(rig.Earth);
-        var result = TrajectoryMatchedPredictor.Predict(new TrajectoryMatchedPredictionWorkItem(
-            new double3(660, 0, 0), new double3(-.1, 0, 0), 1000, 0, 0, 398.600408824, 4, 500, 4));
+        var result = TrajectoryMatchedPredictor.Predict(new TrajectoryInitialState(
+            new double3(660, 0, 0), new double3(-.1, 0, 0), 1000, 0, 0, 398.600408824), 4, 500, 4);
         Assert.IsEmpty(result.Points);
         var line = earth.ClipTrajectorySphere(result.DisplayPoints);
         Assert.Greater(line.Length, 1);
@@ -123,15 +152,7 @@ public class TrajectoryPredictionPlanner_EditModeTests
         rig.Earth.trueMass = 5.972e24;
         rig.Earth.mass = 5.972e24f;
         rig.Earth.radius = 637f;
-        rig.Earth.state = new NBody.OrbitalState(
-            position: double3.zero,
-            velocity: double3.zero,
-            centralBodyMass: 0f,
-            mass: rig.Earth.trueMass,
-            radius: rig.Earth.radius,
-            dragCoefficient: 0f,
-            force: Vector3.zero
-        );
+        rig.Earth.state = new NBody.OrbitalState(double3.zero, double3.zero);
 
         var go = new GameObject(name);
         go.transform.SetParent(rig.Root.transform, false);
@@ -141,15 +162,7 @@ public class TrajectoryPredictionPlanner_EditModeTests
         body.radius = radiusUnits;
         body.dragCoefficient = dragCoefficient;
         body.atmosphericDensity0 = atmosphericDensity0;
-        body.state = new NBody.OrbitalState(
-            position: position,
-            velocity: velocity,
-            centralBodyMass: (float)rig.Earth.trueMass,
-            mass: body.trueMass,
-            radius: body.radius,
-            dragCoefficient: body.dragCoefficient,
-            force: Vector3.zero
-        );
+        body.state = new NBody.OrbitalState(position, velocity);
 
         return body;
     }

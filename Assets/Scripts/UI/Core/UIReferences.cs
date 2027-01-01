@@ -28,7 +28,7 @@ public sealed class UIReferences : MonoBehaviour
         public GameObject dropdown;
         [Tooltip("Parent object containing the constellation plane next/previous buttons.")]
         public GameObject constellationNavigationPanel;
-        public GameObject confirmRemoveSatPanel;
+        public ConfirmDialog removalDialog;
     }
 
     [System.Serializable]

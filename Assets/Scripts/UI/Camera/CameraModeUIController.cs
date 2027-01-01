@@ -39,14 +39,14 @@ public class CameraModeUIController
         SetActive(refs.navigation.earthView?.gameObject, earthButton);
         SetActive(refs.navigation.trackedSatellites?.gameObject, view.Flight);
         SetActive(refs.navigation.removeSatellite?.gameObject, view.Flight);
-        if (!view.Flight) SetActive(refs.navigation.confirmRemoveSatPanel, false);
+        if (!view.Flight) refs.navigation.removalDialog?.Cancel();
 
     }
 
     public void HandleTrackedBodyChanged(ICameraTracker tracker)
     {
-        SetActive(refs.navigation.confirmRemoveSatPanel, false);
-        if (!tracker.switchedToPrevTrackedSat)
+        refs.navigation.removalDialog?.Cancel();
+        if (!tracker.HasPreviousEarthTarget)
             SetActive(refs.trajectory.removePreManeuverLineButton?.gameObject, false);
     }
 

@@ -38,7 +38,7 @@ public sealed class GlobeComms : MonoBehaviour
 
     internal void Cycle()
     {
-        ctx.Scenarios?.Modified();
+        ctx.Changes.Modified();
         display = display == Display.Links ? Display.Stations :
             display == Display.Stations ? Display.Off : Display.Links;
         limited = false;
@@ -59,7 +59,7 @@ public sealed class GlobeComms : MonoBehaviour
     // Sample one camera-selected set of live render positions for both 3D overlays.
     internal System.ReadOnlySpan<Vector3> CollectEndpoints(Vector3 origin, bool includeGroup, out int primary)
     {
-        var tracker = ctx.CameraTracker;
+        var tracker = ctx.CameraController;
         var tracked = CameraVisibilityPolicy.SelectedBody(tracker);
         int count = 0, selectedIndex = -1;
         void Add(NBody body)

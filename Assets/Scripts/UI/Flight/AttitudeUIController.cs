@@ -31,13 +31,16 @@ public class AttitudeUIController : MonoBehaviour
     private bool _haveMirror = false;
     private bool _lastNodeBurnLock;
 
-    private SimContext scenarioContext;
+    private BodyRuntimeCoordinator runtime;
+    private ScenarioChanges changes;
 
-    public void Initialize(SimContext ctx)
+    internal void Initialize(ICameraTracker tracker, ManeuverNodeManager nodes,
+        BodyRuntimeCoordinator runtime, ScenarioChanges changes)
     {
-        scenarioContext = ctx;
-        this.cameraTracker = ctx.CameraTracker;
-        maneuverNodes = ctx.ManeuverNodeManager;
+        this.runtime = runtime;
+        this.changes = changes;
+        cameraTracker = tracker;
+        maneuverNodes = nodes;
     }
 
     void Awake()
@@ -217,7 +220,7 @@ public class AttitudeUIController : MonoBehaviour
         {
             att.snapAttitude = snap;
             maneuverNodes?.PointingChanged();
-            scenarioContext?.Scenarios?.Modified();
+            changes?.Modified();
         }
     }
 
@@ -232,7 +235,7 @@ public class AttitudeUIController : MonoBehaviour
             att.maxSlewRateDegPerSec = degs;
             maneuverNodes?.PointingChanged();
             ShowSlewRate(degs);
-            scenarioContext?.Scenarios?.Modified();
+            changes?.Modified();
         }
     }
 
@@ -253,8 +256,8 @@ public class AttitudeUIController : MonoBehaviour
     private bool IsLockedByNodeBurn()
     {
         var body = cameraTracker?.CurrentBody;
-        return maneuverNodes?.TrackedBurnInProgress == true || (body && scenarioContext?.BodyRuntimeCoordinator &&
-            ScheduledBurn.ControlsAttitude(body.NextCommand, scenarioContext.BodyRuntimeCoordinator.SimulationTimeSeconds));
+        return maneuverNodes?.TrackedBurnInProgress == true || (body && runtime &&
+            ScheduledBurn.ControlsAttitude(body.NextCommand, runtime.SimulationTimeSeconds));
     }
 
     private void RefreshAuxiliaryControls()

@@ -69,8 +69,11 @@ def package(player, target, label, release):
     if target == "macos":
         info = plistlib.loads((entry / "Contents/Info.plist").read_bytes())
         exe = entry / "Contents/MacOS" / info["CFBundleExecutable"]
-    if not exe.is_file() or not list(player.rglob("CoreRuntime.dll")):
-        raise RuntimeError(f"Missing executable or simulation assembly in {player}")
+    if not exe.is_file():
+        raise RuntimeError(f"Missing executable in {player}")
+    for assembly in ("CoreRuntime.dll", "OrbitalMath.dll"):
+        if not any(player.rglob(assembly)):
+            raise RuntimeError(f"Missing {assembly} in {player}")
     # The DLL can be present even if Unity dropped the scene's script references.
     assets = list(player.rglob("globalgamemanagers.assets"))
     if len(assets) != 1 or b"SimulationBootstrap" not in assets[0].read_bytes():
