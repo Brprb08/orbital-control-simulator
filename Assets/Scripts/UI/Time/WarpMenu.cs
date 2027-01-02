@@ -92,8 +92,8 @@ internal sealed class WarpMenu
         // Keep the choices and outside-click target together above them.
         trigger.transform.parent.SetAsLastSibling();
         dismiss.gameObject.SetActive(true);
-        trigger.image.color = FlightTheme.Active;
-        title.text = $"<b><color=#67D5F0>WARP TO</color></b>     /     <noparse>{body.name}</noparse>";
+        FlightHud.SetToolbarActive(trigger, true);
+        title.text = $"<b><color=#62EED8>WARP TO</color></b>     /     <noparse>{body.name}</noparse>";
         foreach (var choice in choices)
         {
             if (choice.kind == StopEvent.Contact) continue;
@@ -183,7 +183,7 @@ internal sealed class WarpMenu
             shown = stop;
             shownSeconds = -1;
             caption.text = stop == null ? "Warp to" : "Stop warp";
-            trigger.image.color = stop == null ? FlightTheme.Shelf : FlightTheme.Active;
+            FlightHud.SetToolbarActive(trigger, open || stop != null);
         }
         double now = ctx.BodyRuntimeCoordinator.SimulationTimeSeconds;
         if (approach != null && (stop != null || !approach.StillValid(ctx) ||
@@ -218,7 +218,7 @@ internal sealed class WarpMenu
         phase = heading;
         shownSeconds = left;
         string prefix = heading != null ? "T−" : shown.Kind == StopEvent.Upload ? "≤" : "";
-        countdown.text = $"{heading ?? Name(shown.Kind)}     <color=#67D5F0>{prefix}{UIHelpers.FormatCountdown(left)}</color>";
+        countdown.text = $"{heading ?? Name(shown.Kind)}     <color=#62EED8>{prefix}{UIHelpers.FormatCountdown(left)}</color>";
     }
 
     private void OnArrival(CoastStop stop)
@@ -242,7 +242,7 @@ internal sealed class WarpMenu
             arrivalBody = stop.Body;
             arrivalUntil = Time.unscaledTimeAsDouble + ArrivalDisplaySeconds;
             shownSeconds = -1;
-            countdown.text = $"{Name(stop.Kind)}     <color=#67D5F0>1×</color>";
+            countdown.text = $"{Name(stop.Kind)}     <color=#62EED8>1×</color>";
         }
     }
 
@@ -254,7 +254,7 @@ internal sealed class WarpMenu
         tracked = null;
         foreach (var choice in choices) choice.stop = null;
         dismiss.gameObject.SetActive(false);
-        trigger.image.color = FlightTheme.Shelf;
+        FlightHud.SetToolbarActive(trigger, false);
         ctx.TimeController.EndPlanningHold();
         return true;
     }

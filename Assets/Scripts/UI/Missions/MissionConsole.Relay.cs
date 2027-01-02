@@ -51,7 +51,7 @@ public sealed partial class MissionConsole
             string range = pass.Meters / 1000 <= definition.Tolerance ? Good : "#FFFFFF";
             string speed = pass.Speed <= definition.SpeedLimit ? Good : "#FFFFFF";
             string label = predictedHold ? "Hold ends in" : pass.ClosingAtEnd ? "Still closing at" : "Pass in";
-            return $"<color=#FFC166>{label}</color>   {time}    /    <color={range}>{pass.Meters/1000:N2} km</color>" +
+            return $"<color=#FFC570>{label}</color>   {time}    /    <color={range}>{pass.Meters/1000:N2} km</color>" +
                 $"    /    <color={speed}>{pass.Speed:N2} m/s</color>";
         }
 
@@ -63,6 +63,6 @@ public sealed partial class MissionConsole
         string phase = Math.Abs(angle) < .005 ? "Aligned" : $"{Math.Abs(angle):F2}° {(angle > 0 ? "ahead" : "behind")}";
         string motion = Math.Abs(rate) < .005 ? "Steady range" :
             $"{(rate < 0 ? "Closing" : "Separating")}  {Math.Abs(rate):N2} m/s";
-        return $"<color=#FFC166>Relay</color>   {phase}    /    {motion}";
+        return $"<color=#FFC570>Relay</color>   {phase}    /    {motion}";
     }
 }

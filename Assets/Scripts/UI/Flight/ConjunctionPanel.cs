@@ -177,7 +177,7 @@ internal sealed class ConjunctionPanel
             var next = Estimate(node, other);
             result = next.HasValue ? "Draft  " + Range(next.Value.Meters) : "Draft unavailable";
         }
-        warning.text = $"<color=#FFC166>{result}</color>  /  {Range(alert.Pass.Meters)} in {Clock(alert.When - Now)}\n{alert.A.name}    /    {alert.B.name}";
+        warning.text = $"<color=#FFC570>{result}</color>  /  {Range(alert.Pass.Meters)} in {Clock(alert.When - Now)}\n{alert.A.name}    /    {alert.B.name}";
     }
 
     private void Inspect()
@@ -225,7 +225,7 @@ internal sealed class ConjunctionPanel
             }
         }
         var next = Estimate(review.Node, Other);
-        title.text = $"<color=#67D5F0>{Ship.name}</color>    /    <color=#FFC166>{Other.name}</color>";
+        title.text = $"<color=#62EED8>{Ship.name}</color>    /    <color=#FFC570>{Other.name}</color>";
         subtitle.text = $"Closest in {Clock(alert.When - Now)}     /     {alert.Pass.Speed:N1} m/s relative     /     Forecast ends in {Clock(alert.ReviewSeconds(Now))}";
         original.text = Range(alert.Pass.Meters);
         double contact = ((double)Ship.radius + Other.radius) * SimulationUnits.MetersPerUnit;
@@ -300,7 +300,7 @@ internal sealed class ConjunctionPanel
         status.text = review.Error ?? (!next.HasValue ? "Burn must finish before the pass."
             : overBudget ? "Over budget. Reduce delta-v or change direction."
             : !ready ? "No delivery before ignition."
-            : review.Node.ignitionErrorDegrees >= .05 ? $"<color=#FFC166>{review.Node.ignitionErrorDegrees:0.#}° off at ignition. Try a later burn.</color>"
+            : review.Node.ignitionErrorDegrees >= .05 ? $"<color=#FFC570>{review.Node.ignitionErrorDegrees:0.#}° off at ignition. Try a later burn.</color>"
             : impact ? "<color=#FF978D>Collision still predicted.</color>"
             : closing ? "Still closing at forecast end. Recheck the pass."
             : Margin(next.Value.Meters, limit, clear));

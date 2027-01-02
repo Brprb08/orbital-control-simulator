@@ -116,7 +116,7 @@ internal sealed class FleetCommandPanel
             (row.Estimated ? "~" : "")+IgnitionTime(row.Node)+(row.Second!=null ? " & "+IgnitionTime(row.Second) : "");
         double error = Math.Max(row.Node.ignitionErrorDegrees, row.Second?.ignitionErrorDegrees ?? 0);
         if (error >= .05 && !row.AwaitPass)
-            burnCells[i,1].text = $"<color=#FFC166>{IgnitionTime(row.Node)}  /  {error:0.#}° off</color>";
+            burnCells[i,1].text = $"<color=#FFC570>{IgnitionTime(row.Node)}  /  {error:0.#}° off</color>";
         burnCells[i,2].text=$"{row.Node.duration+(row.Second?.duration ?? 0):0.0###} s";
         burnCells[i,3].text=$"{row.Cost:N3} m/s";
         burnCells[i,4].text=row.Body && row.Body.UnlimitedPropellant ? "Unlimited" : $"{row.Fuel:N3} kg";
@@ -170,7 +170,7 @@ internal sealed class FleetCommandPanel
         commandPanel=Box(board,"Command review",0,0,6000,4000);
         commandPanel.gameObject.AddComponent<Image>().color=new Color32(1,9,19,233);
         var card=Box(commandPanel,"Review",0,0,1430,870);
-        card.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(card);
         commandTitle=LeftLabel("",-664,375,1110,28,card);
         commandTitle.color=FlightTheme.Accent;
         commandInfo=LeftLabel("",-664,319,1328,19,card);

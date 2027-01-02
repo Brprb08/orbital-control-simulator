@@ -9,7 +9,7 @@ internal sealed class FlightGlyph : MaskableGraphic
     internal enum Symbol
     {
         Orbit, Book, Flag, Globe, Data, Fit, Fleet, Camera, Radio, Layers, Trash, Arrow, Chart,
-        Up, Down, Pause, Play
+        Up, Down, Pause, Play, Hide
     }
     [SerializeField] private Symbol symbol;
 
@@ -20,7 +20,7 @@ internal sealed class FlightGlyph : MaskableGraphic
         SetVerticesDirty();
     }
 
-    internal static void Add(Transform parent, Symbol symbol, float x, float size, Color32 color)
+    internal static void Add(Transform parent, Symbol symbol, float x, float size, Color32 color, float y = 0)
     {
         var glyph = new GameObject(symbol.ToString(), typeof(RectTransform), typeof(FlightGlyph)).GetComponent<FlightGlyph>();
         glyph.symbol = symbol;
@@ -29,7 +29,7 @@ internal sealed class FlightGlyph : MaskableGraphic
         var r = glyph.rectTransform;
         r.SetParent(parent, false);
         r.anchorMin = r.anchorMax = new Vector2(x > 0 ? 0 : 1, .5f);
-        r.anchoredPosition = new Vector2(x, 0);
+        r.anchoredPosition = new Vector2(x, y);
         r.sizeDelta = Vector2.one * size;
     }
 
@@ -155,6 +155,11 @@ internal sealed class FlightGlyph : MaskableGraphic
                 break;
             case Symbol.Play:
                 Path(-5,-8, -5,8, 8,0, -5,-8);
+                break;
+            case Symbol.Hide:
+                Path(-10,0, -6,5, -3,6, 0,6.5f, 3,6, 6,5, 10,0, 6,-5, 3,-6, 0,-6.5f, -3,-6, -6,-5, -10,0);
+                Ring(3, 3);
+                Path(-9,9, 9,-9);
                 break;
             case Symbol.Chart:
                 // Graticule and flight paths on the title screen, same axis as the globe.

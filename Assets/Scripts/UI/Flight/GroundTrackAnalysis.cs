@@ -49,7 +49,7 @@ internal sealed partial class GroundTrackAnalysis
     private void BuildAnalysis(RectTransform frame)
     {
         analysis = Box(frame, "Coverage analysis", 470, 0, 574, 748);
-        analysis.gameObject.AddComponent<Image>().color = new Color32(4, 20, 35, 253);
+        FlightTheme.Panel(analysis);
         TMP_Text Row(float y, float size, float height, string value = "")
         {
             var row = Text(analysis, value, 0, y, 526, size, TextAlignmentOptions.MidlineLeft);

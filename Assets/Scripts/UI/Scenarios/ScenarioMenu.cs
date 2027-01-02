@@ -47,7 +47,7 @@ public sealed partial class ScenarioMenu : MonoBehaviour
         if (startup < 0 || startup >= startChoices.Length) startup=Application.isEditor ? 1 : 0;
         if (Array.IndexOf(intervalChoices,minutes)<0) minutes=0;
         if (Array.IndexOf(slotChoices,slots)<0) slots=3;
-        Build();
+        BindView();
         BindAstronomyControls();
         this.restoring = restoring;
         ctx.Changes.Saved(ctx.Changes.Revision, ctx.BodyRuntimeCoordinator.SimulationTimeSeconds);

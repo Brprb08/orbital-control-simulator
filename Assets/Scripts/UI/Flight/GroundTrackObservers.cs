@@ -73,7 +73,7 @@ internal sealed partial class GroundTrackMap
             : $"{Cyan}Priority</color>    {SurveyName(priority.Body.name)}\nNext available five-second slot.\nFlight commands still go first.";
         bool ready = observer is { Pending: true, Station: 0 };
         surveyDetail.text = confirmRelease
-            ? "<color=#FFC166>Remove this satellite from the survey?</color>\nUnsent images on this recorder are lost.\nReceived data stays on the ground."
+            ? "<color=#FFC570>Remove this satellite from the survey?</color>\nUnsent images on this recorder are lost.\nReceived data stays on the ground."
             : observer == null ? "Assign this satellite to collect data\nfrom the next observation onward.\nIts orbit and commands stay the same."
             : ready ? "Send next gives this satellite one turn\nahead of the normal queue. It needs\ncontinuous contact for five seconds."
             : observer.Station != 0 ? "This packet contains the latest images\nfrom the start of the link. A lost link\nleaves those images aboard."

@@ -169,7 +169,7 @@ internal sealed class MissionPicker
     {
         var rect = Box(parent, name, x, y, width, height);
         var image = rect.gameObject.AddComponent<Image>();
-        image.color = FlightTheme.Shelf;
+        FlightTheme.Finish(image, FlightTheme.Shelf);
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         FlightTheme.Feedback(button);

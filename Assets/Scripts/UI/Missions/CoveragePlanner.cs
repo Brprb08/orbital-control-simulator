@@ -30,7 +30,7 @@ internal sealed class CoveragePlanner
     private float due;
     private int hour, selected;
     private bool reviewing, inspectingContact;
-    private const string Good = "#77E6AE", Warning = "#FF997D";
+    private const string Good = "#7DEEB2", Warning = "#FF997D";
     internal bool Visible => root.gameObject.activeSelf;
     internal MissionRules Rules { get; private set; }
 
@@ -260,7 +260,7 @@ internal sealed class CoveragePlanner
         caption.text = "FLEET AT LAUNCH";
         changeView.GetComponentInChildren<TMP_Text>().text = "Coverage map";
         hourLabel.text = "Drag to rotate    /    Click a satellite to highlight its plane";
-        legend.text = "<color=#FFC166>Selected</color>    /    Hollow markers are behind Earth    /    <color=#77E6AE>+ Ground stations</color>    /    Pick an hour below";
+        legend.text = "<color=#FFC570>Selected</color>    /    Hollow markers are behind Earth    /    <color=#7DEEB2>+ Ground stations</color>    /    Pick an hour below";
         SelectMember(selected);
     }
 
@@ -353,9 +353,9 @@ internal sealed class CoveragePlanner
         hourLabel.text = passes ? (outage ? "01:00–02:30" : "00:00–01:30") + "     /     Ground contact" :
             $"{Interval(hour)}     /     {score.Percent(hour):F1}% visited";
         legend.text = outage ? (passes ? "Cyan track    /    Fairbanks and Tromsø only    /    Yakutsk offline" :
-            "<color=#77E6AE>Visited</color>     <color=#FF997D>Missed</color>     /     Yakutsk goes dark at 01:00") :
+            "<color=#7DEEB2>Visited</color>     <color=#FF997D>Missed</color>     /     Yakutsk goes dark at 01:00") :
             passes ? "Cyan track    /    First 90 minutes     •     +  Fairbanks, Tromsø, Yakutsk" :
-            "<color=#77E6AE>Visited</color>     <color=#FF997D>Missed</color>     /     +  Fairbanks, Tromsø, Yakutsk     /     Select an hour below";
+            "<color=#7DEEB2>Visited</color>     <color=#FF997D>Missed</color>     /     +  Fairbanks, Tromsø, Yakutsk     /     Select an hour below";
         SelectMember(selected);
     }
 

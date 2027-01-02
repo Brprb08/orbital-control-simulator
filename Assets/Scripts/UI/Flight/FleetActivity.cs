@@ -25,8 +25,7 @@ internal sealed partial class FleetOperations
 
     private void BuildActivity()
     {
-        var layer=Box(board,"Activity",0,-55,1640,930);
-        layer.gameObject.AddComponent<Image>().color=FlightTheme.Canvas;
+        var layer = OperationsLayer(board, "Activity", -55, 1640, 930);
         activity=Box(layer,"Fleet matrix",0,55,1640,1040);
         Button Make(string name,float x,float y,float w,Action onClick)
         {
@@ -105,7 +104,7 @@ internal sealed partial class FleetOperations
             grid.FocusId = grid.NextPage?.Id;
             DrawActivity();
         });
-        Box(activity,"Spacecraft details",534,-42,516,854).gameObject.AddComponent<Image>().color=FlightTheme.Shelf;
+        FlightTheme.Panel(Box(activity, "Spacecraft details", 534, -42, 516, 854));
         cellName=Label("",312,325,448,28,activity);
         cellLocation=Label("",312,279,448,19,activity);
         cellLocation.color=Muted;
@@ -127,6 +126,7 @@ internal sealed partial class FleetOperations
         activity.parent.gameObject.SetActive(false);
         activity.gameObject.SetActive(false);
         Caption(activityButton).text="Activity";
+        FlightHud.SetToolbarActive(activityButton, false);
         operation=null;
         grid.Clear();
     }
@@ -144,6 +144,7 @@ internal sealed partial class FleetOperations
         activity.parent.gameObject.SetActive(true);
         activity.gameObject.SetActive(true);
         Caption(activityButton).text="Back to fleet";
+        FlightHud.SetToolbarActive(activityButton, true);
         ShowOperation(op);
     }
 

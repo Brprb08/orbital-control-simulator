@@ -41,7 +41,7 @@ internal sealed partial class FleetNodeEditor
         symbol.color=new Color32(255,185,64,255);
         nodeBar=Box(nodeLayer,"Preview controls",0,0,1320,336);
         nodeBar.anchorMin=nodeBar.anchorMax=new Vector2(.5f,0);
-        nodeBar.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(nodeBar);
         BuildNodeEditor();
         nodeLayer.gameObject.SetActive(false);
     }
@@ -71,9 +71,7 @@ internal sealed partial class FleetNodeEditor
         }
         BuildOrbitList();
         EventSystem.current?.SetSelectedGameObject(null);
-        var backdrop=shade.GetComponent<Image>();
-        backdrop.color=Color.clear;
-        backdrop.raycastTarget=false;
+        shade.GetComponent<RawImage>().enabled = false;
         board.gameObject.SetActive(false);
         HideFlightHud();
         nodeLayer.gameObject.SetActive(true);
@@ -147,9 +145,7 @@ internal sealed partial class FleetNodeEditor
         comparisonRows.Clear();
         nodeLayer.gameObject.SetActive(false);
         RestoreFlightHud();
-        var backdrop=shade.GetComponent<Image>();
-        backdrop.color=FlightTheme.Canvas;
-        backdrop.raycastTarget=true;
+        shade.GetComponent<RawImage>().enabled = true;
         board.gameObject.SetActive(true);
         proposedNodes.Clear();
         original = nodeDraft = null;

@@ -45,7 +45,7 @@ public sealed class SimulationBootstrap : MonoBehaviour
         }
         else
         {
-            hud.Scenarios = gameObject.AddComponent<ScenarioMenu>();
+            hud.Scenarios = Instantiate(hud.References.simulationMenu, transform, false);
             hud.Scenarios.Initialize(ctx, references.satelliteSpawner, restoring: transfer != null);
             ctx.Notify = hud.Scenarios.Notify;
         }

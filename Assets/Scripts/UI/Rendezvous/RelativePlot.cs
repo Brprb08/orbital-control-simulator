@@ -168,7 +168,7 @@ public sealed class RelativePlot : MaskableGraphic, IPointerEnterHandler, IPoint
             ? $"Range<pos=29%>{Distance(low)}   –   {Distance(top)}"
             : $"{y}<pos=55%>{Distance(division)} / div";
         key = graph ? "Now<pos=62%>Time →" :
-            "<color=#67D5F0>You</color>    <color=#FFC166>Target</color>" +
+            "<color=#62EED8>You</color>    <color=#FFC570>Target</color>" +
             (burns ? "    <color=#FF978D>Burn</color>" : "") + "<pos=75%>Ahead →";
     }
 

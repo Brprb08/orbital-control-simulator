@@ -4,24 +4,58 @@ using UnityEngine.UI;
 // Common finishes for serialized controls and the panels created on demand.
 internal static class FlightTheme
 {
-    internal static readonly Color32 Canvas = new(9, 15, 24, 255);
-    internal static readonly Color32 Surface = new(18, 28, 41, 255);
-    internal static readonly Color32 Shelf = new(24, 37, 52, 255);
-    internal static readonly Color32 Control = new(36, 53, 72, 255);
-    internal static readonly Color32 Line = new(52, 73, 94, 255);
-    internal static readonly Color32 Field = new(11, 20, 32, 255);
-    internal static readonly Color32 Active = new(24, 79, 102, 255);
-    internal static readonly Color32 Primary = new(16, 104, 135, 255);
-    internal static readonly Color32 Ink = new(237, 244, 250, 255);
-    internal static readonly Color32 Muted = new(166, 187, 207, 255);
-    internal static readonly Color32 Accent = new(103, 213, 240, 255);
-    internal static readonly Color32 Good = new(119, 230, 174, 255);
+    internal static readonly Color32 Canvas = new(6, 11, 19, 255);
+    internal static readonly Color32 Surface = new(16, 25, 38, 244);
+    internal static readonly Color32 Shelf = new(25, 38, 54, 255);
+    internal static readonly Color32 Control = new(38, 55, 75, 255);
+    internal static readonly Color32 Line = new(62, 84, 107, 255);
+    internal static readonly Color32 Field = new(8, 16, 27, 255);
+    internal static readonly Color32 Active = new(22, 75, 84, 255);
+    internal static readonly Color32 Primary = new(9, 107, 112, 255);
+    internal static readonly Color32 Ink = new(242, 247, 252, 255);
+    internal static readonly Color32 Muted = new(173, 193, 214, 255);
+    internal static readonly Color32 Glass = new(51, 73, 98, 216);
+    internal static readonly Color32 GlassActive = new(36, 130, 135, 255);
+    internal static readonly Color32 Accent = new(98, 238, 216, 255);
+    internal static readonly Color32 Good = new(125, 238, 178, 255);
     internal static readonly Color32 Member = new(220, 169, 255, 255);
-    internal static readonly Color32 Amber = new(255, 193, 102, 255);
+    internal static readonly Color32 Amber = new(255, 197, 112, 255);
     internal static readonly Color32 Danger = new(97, 44, 54, 255);
     internal static readonly Color32 Coral = new(255, 151, 141, 255);
 
-    internal static readonly Color DisabledTint = new(.46f, .46f, .46f, .42f);
+    internal static readonly Color DisabledTint = new(.48f, .48f, .48f, .46f);
+
+    // The same nine-slice artwork is assigned directly on the scene and prefab controls.
+    private static Sprite controlSprite, panelSprite, glassSprite;
+
+    internal static void Toolbar(Button button)
+    {
+        if (!glassSprite) glassSprite = Resources.Load<Sprite>("Flight glass");
+        button.image.sprite = glassSprite;
+        button.image.type = Image.Type.Sliced;
+        button.image.color = Color.white;
+        var colors = ColorBlock.defaultColorBlock;
+        colors.normalColor = Glass;
+        colors.highlightedColor = new Color32(78, 131, 156, 255);
+        colors.pressedColor = new Color32(34, 103, 117, 255);
+        colors.selectedColor = new Color32(67, 103, 130, 237);
+        colors.disabledColor = new Color32(41, 56, 77, 189);
+        colors.fadeDuration = .11f;
+        button.colors = colors;
+    }
+
+    internal static void Finish(Image image, Color color, bool panel = false)
+    {
+        if (!image) return;
+        ref Sprite sprite = ref (panel ? ref panelSprite : ref controlSprite);
+        if (!sprite) sprite = Resources.Load<Sprite>(panel ? "Flight panel" : "Flight control");
+        image.sprite = sprite;
+        image.type = Image.Type.Sliced;
+        image.color = color;
+    }
+
+    internal static void Panel(RectTransform rect) =>
+        Finish(rect.gameObject.AddComponent<Image>(), Surface, panel: true);
 
     internal static void OverlayTint(Button target, bool visible)
     {
@@ -42,14 +76,6 @@ internal static class FlightTheme
         colors.fadeDuration = .08f;
         control.transition = Selectable.Transition.ColorTint;
         control.colors = colors;
-    }
-
-    internal static void Flat(Image image, Color32 color)
-    {
-        if (!image) return;
-        image.sprite = null;
-        image.type = Image.Type.Simple;
-        image.color = color;
     }
 
     private static Image Plate(Transform parent, string name, Color32 color)

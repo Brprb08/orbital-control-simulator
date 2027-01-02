@@ -24,6 +24,8 @@ internal sealed partial class GroundTrackMap
     private readonly RawImage earth, heatLayer;
     private readonly GroundTrackPlot plot;
     private readonly TMP_Text bodyName, telemetry, station, clock, footprint, legend;
+    private readonly Button analysisAction, surveyActionButton;
+    private Button communicationsAction;
     private readonly GroundTrackSelection selection = new();
     private IReadOnlyList<NBody> bodies => selection.Visible;
     private IReadOnlyList<NBody> fleet => selection.Fleet;
@@ -93,18 +95,21 @@ internal sealed partial class GroundTrackMap
         timeParent = controls.parent;
         timeIndex = controls.GetSiblingIndex();
         sun = context.Sky?.Sun ?? SimulationSky.FindSun();
-        root = Box(canvas.transform, "Ground Track", 0, 0, 0, 0);
-        root.anchorMin = Vector2.zero;
-        root.anchorMax = Vector2.one;
-        root.gameObject.AddComponent<Image>().color = FlightTheme.Canvas;
+        root = OperationsScreen(canvas.transform, "Ground Track");
         frame = Box(root, "Map frame", 0, 0, 1720, 1040);
-        Text(frame, "GROUND TRACK", -669, 531, 198, 23, TextAlignmentOptions.MidlineLeft);
-        clock = Text(frame, "", -491, 531, 148, 17, TextAlignmentOptions.MidlineLeft);
-        Button("Analysis", -342, 531, 128, ToggleAnalysis);
-        if (!ctx.IsMission) surveyButton = Button("Survey", -204, 531, 128, ToggleSurvey);
-        if (ctx.CanEditOrbits) Button("Edit orbit", -62, 531, 136, () => OpenEditor(Selected));
-        if (stations.Editable) Button("Network setup", 96, 531, 160, OpenNetwork);
-        mapExit=Button("Close   [M]", 441, 531, 134, Toggle);
+        FlightGlyph.Add(frame, FlightGlyph.Symbol.Globe, 108, 30, FlightTheme.Accent, 531);
+        var heading = Text(frame, "Ground Track", -642, 531, 178, 26, TextAlignmentOptions.MidlineLeft);
+        heading.fontStyle = FontStyles.Bold;
+        clock = Text(frame, "", -480, 531, 124, 17, TextAlignmentOptions.MidlineLeft);
+        analysisAction = MapAction("Analysis", -342, 128, ToggleAnalysis).GetComponentInParent<Button>();
+        if (!ctx.IsMission)
+        {
+            surveyButton = MapAction("Survey", -204, 128, ToggleSurvey);
+            surveyActionButton = surveyButton.GetComponentInParent<Button>();
+        }
+        if (ctx.CanEditOrbits) MapAction("Edit orbit", -62, 136, () => OpenEditor(Selected));
+        if (stations.Editable) MapAction("Network setup", 96, 160, OpenNetwork);
+        mapExit = MapAction("Close   [M]", 441, 134, Toggle);
         filter = MenuButton("Satellites on map", -619, 298, MapMenu.Scope);
         bodyName = MenuButton("Find satellite", -279, 358, MapMenu.Satellite);
         linkButton = MenuButton("Station lines", 53, 282, MapMenu.Links);
@@ -171,6 +176,13 @@ internal sealed partial class GroundTrackMap
 
     private TMP_Text Button(string caption, float x, float y, float width, UnityEngine.Events.UnityAction click, Transform parent = null)
         => MakeButton(caption, x, y, width, click, parent ?? frame);
+
+    private TMP_Text MapAction(string caption, float x, float width, UnityEngine.Events.UnityAction click)
+    {
+        var label = Button(caption, x, 531, width, click);
+        FlightTheme.Toolbar(label.GetComponentInParent<Button>());
+        return label;
+    }
 
     // Pop just the top tool. In particular, leaving a station draft uses the
     // exact same apply/discard guard as the network's Back button.
@@ -318,6 +330,7 @@ internal sealed partial class GroundTrackMap
         {
             if (SurveyOpen || !stations.TryPlace(direction)) return;
             plot.ActiveSite = stations.Count - 1;
+            ctx.TutorialController?.Record(RequirementType.GroundStation);
             ctx.Changes.Modified();
         }
         nextRefresh = 0;
@@ -437,11 +450,14 @@ internal sealed partial class GroundTrackMap
         if (heatLayer.enabled) heatLayer.texture = plot.RefreshHeatmap();
         UpdateLinks();
         analysis.Tick();
+        FlightHud.SetToolbarActive(analysisAction, analysis.Visible);
+        FlightHud.SetToolbarActive(surveyActionButton, SurveyOpen);
+        FlightHud.SetToolbarActive(communicationsAction, panel.gameObject.activeSelf);
         footprint.text = coverage == 3 ? "Link heatmap" : coverage == 1 ? "Selected footprint" : coverage == 2 ? "All footprints" : "None";
         bodyName.text = Selected.name;
         string status = ctx.TimeController.ActiveTimeScale > 0 ? "LIVE" : "PAUSED";
         clock.text = ctx.UIRoot?.ApproachPending == true
-            ? "<color=#FFC166>Approach   [M]</color>"
+            ? "<color=#FFC570>Approach   [M]</color>"
             : $"{Cyan}{status}</color>   {bodies.Count}/{fleet.Count}";
         var position = Selected.state.position - central.state.position;
         var velocity = Selected.state.velocity - central.state.velocity;

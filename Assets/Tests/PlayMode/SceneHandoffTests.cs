@@ -55,6 +55,133 @@ public sealed class SceneHandoffTests
     }
 
     [UnityTest]
+    public IEnumerator FirstFlightMeasuresARealBurnAndReturnsToAHideableHud()
+    {
+        var hud = Object.FindFirstObjectByType<UIRoot>();
+        var guide = Object.FindFirstObjectByType<TutorialController>();
+        var engine = Object.FindFirstObjectByType<ThrustController>();
+        var bodies = Object.FindFirstObjectByType<BodyService>();
+        var camera = Object.FindFirstObjectByType<CameraController>();
+        var clock = Object.FindFirstObjectByType<TimeController>();
+        if (clock.Paused) clock.TogglePause();
+
+        guide.StartFirstFlight();
+        yield return null;
+        Assert.True(guide.IsOpen && guide.FirstBurn);
+        Assert.True(hud.References.flight.attitudeControlPanel.activeInHierarchy);
+        var body = camera.CurrentBody;
+        float initial = BodyOrbit.Parameters(body, bodies).apogeeRadius;
+        var result = Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None)
+            .Single(t => t.text.Contains("APOGEE GAIN"));
+        Assert.False(result.text.Contains("complete"));
+
+        engine.StartForwardThrust();
+        try
+        {
+            yield return Until(() => (BodyOrbit.Parameters(body, bodies).apogeeRadius - initial)
+                * SimulationUnits.KilometersPerUnit >= 50, "Prograde burn never raised apogee by 50 km.");
+            StringAssert.Contains("Release thrust", result.text);
+        }
+        finally { engine.StopForwardThrust(); }
+        yield return null;
+        StringAssert.Contains("First burn complete", result.text);
+
+        hud.TutorialUI.MinimizeTutorial();
+        hud.ToggleHud();
+        yield return null;
+        Assert.True(hud.HudHidden);
+        Assert.AreEqual(0, hud.SimulationButton.GetComponentInParent<Canvas>().rootCanvas.GetComponent<CanvasGroup>().alpha);
+        hud.ToggleHud();
+        hud.TutorialUI.OpenTutorial();
+        StringAssert.Contains("First burn complete", result.text);
+    }
+
+    [UnityTest]
+    public IEnumerator ScenarioMenuPrefabBindsAndDismissesWithoutChangingFlight()
+    {
+        var hud = Object.FindFirstObjectByType<UIRoot>();
+        var clock = Object.FindFirstObjectByType<TimeController>();
+        var camera = Object.FindFirstObjectByType<CameraController>();
+        var tracked = camera.CurrentBody;
+        hud.SimulationButton.onClick.Invoke();
+        yield return null;
+        Assert.True(hud.Scenarios.Open && clock.IsPlanningHeld);
+        hud.Scenarios.GetComponentsInChildren<Button>().Single(b => b.name == "Save as...").onClick.Invoke();
+        yield return null;
+        Assert.IsNotNull(hud.Scenarios.GetComponentInChildren<TMPro.TMP_InputField>());
+        hud.Scenarios.GetComponentsInChildren<Button>().Single(b => b.name == "Cancel").onClick.Invoke();
+        yield return null;
+        hud.Scenarios.GetComponentsInChildren<Button>().Single(b => b.name == "Resume").onClick.Invoke();
+        yield return null;
+        Assert.False(hud.Scenarios.Open || clock.IsPlanningHeld);
+        Assert.AreSame(tracked, camera.CurrentBody);
+    }
+
+    [UnityTest]
+    public IEnumerator OrbitLessonSamplesBothEndsOfTheSameFlight()
+    {
+        var hud = Object.FindFirstObjectByType<UIRoot>();
+        var clock = Object.FindFirstObjectByType<TimeController>();
+        var bodies = Object.FindFirstObjectByType<BodyService>();
+        var runtime = Object.FindFirstObjectByType<BodyRuntimeCoordinator>();
+        var ship = bodies.Satellites.Single(b => b.name == "Sat1");
+        Object.FindFirstObjectByType<CameraController>().TrackBody(ship);
+        hud.TutorialUI.OpenTutorial();
+        var panel = hud.References.tutorial.tutorialPanel;
+        panel.GetComponentsInChildren<Button>().Single(b => b.name == "Read the orbit").onClick.Invoke();
+        var speeds = panel.GetComponentsInChildren<TMPro.TMP_Text>().Single(t => t.text.Contains("Awaiting warp"));
+
+        IEnumerator Visit(CoastStop.Event kind)
+        {
+            Assert.IsNull(CoastStop.Find(kind, ship, bodies.CentralBody, runtime.SimulationTimeSeconds, out double at));
+            Assert.True(clock.WarpTo(new CoastStop(kind, at, ship)));
+            yield return Until(() => clock.Destination == null, "Warp did not finish.");
+        }
+
+        yield return Visit(CoastStop.Event.Perigee);
+        StringAssert.Contains("m/s", speeds.text);
+        StringAssert.Contains("Awaiting warp", speeds.text);
+        hud.TutorialUI.MinimizeTutorial();
+        yield return Visit(CoastStop.Event.Apogee);
+        hud.TutorialUI.OpenTutorial();
+        StringAssert.DoesNotContain("Awaiting warp", speeds.text);
+        Assert.True(panel.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("faster at perigee")));
+    }
+
+    [UnityTest]
+    public IEnumerator ToolbarIconAndCaptionStayCenteredWhenLabelsChange()
+    {
+        var hud = Object.FindFirstObjectByType<UIRoot>();
+        var pause = hud.References.timeControls.pauseButton;
+        var tutorial = hud.References.tutorial.instructionsButton;
+
+        void AssertCentered(Button button)
+        {
+            Canvas.ForceUpdateCanvases();
+            var icon = button.GetComponentInChildren<FlightGlyph>().rectTransform;
+            var label = button.GetComponentInChildren<TMPro.TMP_Text>();
+            label.ForceMeshUpdate();
+            float left = icon.localPosition.x + icon.rect.xMin;
+            float right = label.rectTransform.localPosition.x + label.textBounds.max.x;
+            Assert.AreEqual(0, (left + right) / 2, 1, button.name);
+            Assert.AreEqual(icon.localPosition.y, label.rectTransform.localPosition.y, 1, button.name);
+            Assert.False(label.isTextTruncated, button.name);
+        }
+
+        yield return null;
+        AssertCentered(hud.SimulationButton);
+        AssertCentered(pause);
+        AssertCentered(tutorial);
+        pause.onClick.Invoke();
+        hud.TutorialUI.OpenTutorial();
+        yield return null;
+        AssertCentered(pause);
+        AssertCentered(tutorial);
+        hud.TutorialUI.MinimizeTutorial();
+        pause.onClick.Invoke();
+    }
+
+    [UnityTest]
     public IEnumerator GeoCloseUpKeepsTheDistantTargetOrbitAroundEarth()
     {
         var bodies = Object.FindFirstObjectByType<BodyService>();

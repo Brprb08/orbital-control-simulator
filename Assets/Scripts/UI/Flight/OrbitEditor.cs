@@ -60,7 +60,7 @@ internal sealed partial class OrbitEditor
         shield.anchorMax = Vector2.one;
         shield.gameObject.AddComponent<Image>();
         card = Box(shield, "Orbit parameters", 0, 0, 526, 1000);
-        card.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
+        FlightTheme.Panel(card);
         heading = Text(card, "", -90, 457, 292, 24, TextAlignmentOptions.MidlineLeft);
         heading.richText = false;
         compareButton = MakeButton("Show current", 153, 456, 166, () =>

@@ -35,7 +35,7 @@ public class TutorialUIController
     // for the orbit preview, the flight tools or the pair of encounter panels.
     internal enum Dock { Left, Flight, Rendezvous, Launch }
     private readonly Vector2[] offsets = new Vector2[4];
-    private (Dock dock, Vector2 canvas, int width) layout;
+    private (Dock dock, Vector2 canvas, int width, float height) layout;
     private Vector2 lastPlacement;
     private Vector2? originalReadout;
 
@@ -48,24 +48,24 @@ public class TutorialUIController
             return;
         }
 
-        var key = (dock, hud.rect.size, Screen.width);
+        var rect = (RectTransform)refs.tutorialPanel.transform;
+        var key = (dock, hud.rect.size, Screen.width, rect.rect.height);
         if (layout == key) return;
         if (layout.canvas != Vector2.zero) Remember();
 
-        var rect = (RectTransform)refs.tutorialPanel.transform;
         if (dock != Dock.Launch) RestoreReadout(readout);
         else if (readout) originalReadout ??= readout.anchoredPosition;
 
         var canvas = hud.rect;
         float zoom = Mathf.Clamp(.69f * canvas.width / Mathf.Max(Screen.width, 1), 1, 1.32f);
-        float top = canvas.yMax - 72;
+        float top = canvas.yMax - 86;
         float h = rect.rect.height;
         if (dock == Dock.Launch && readout)
         {
             // The readout's surface extends beyond its text block. Stack them
             // under the toolbar as a unit, including in a short 16:9 viewport.
             float block = readout.rect.height + 37;
-            zoom = Mathf.Min(zoom, (canvas.height - 72 - block - 26) / h);
+            zoom = Mathf.Min(zoom, (canvas.height - 86 - block - 26) / h);
             var home = originalReadout.Value;
             float y = Mathf.Min(home.y, top - h * zoom - 10 - block * .5f + 3.5f);
             readout.anchoredPosition = new Vector2(home.x, y);

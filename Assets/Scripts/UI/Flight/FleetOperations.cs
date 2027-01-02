@@ -19,6 +19,7 @@ internal sealed partial class FleetOperations
     private readonly RectTransform shade, board, axis;
     private readonly TMP_Text summary, counter, hint, title, subtitle, details, speedLabel, viewLabel, filterLabel;
     private readonly Button pause,groundLog;
+    private readonly FlightGlyph pauseIcon;
     private readonly Slider speed;
     private readonly TMP_InputField query;
     private readonly Button previous, next, back, forward, track, locate, toolsButton;
@@ -107,6 +108,7 @@ internal sealed partial class FleetOperations
     {
         var clock=Ctx.TimeController;
         Caption(pause).text=clock.Paused ? "Resume" : "Pause";
+        pauseIcon.SetSymbol(clock.Paused ? FlightGlyph.Symbol.Play : FlightGlyph.Symbol.Pause);
         pause.interactable=clock.CanTogglePause;
         speed.interactable=!clock.Paused && !clock.IsPlanningHeld;
         // Lower the value without triggering a warp request when the thrust limit changes.
@@ -114,8 +116,9 @@ internal sealed partial class FleetOperations
         if (speed.value>ceiling) speed.SetValueWithoutNotify(ceiling);
         speed.maxValue=ceiling;
         speed.SetValueWithoutNotify(TimeUI.SliderPosition(clock.RequestedScale));
-        speedLabel.text=clock.IsPlanningHeld ? "Clock held" : $"{clock.RequestedScale:0.#}x";
-        speedLabel.color=speed.interactable ? Accent : Muted;
+        speedLabel.text = clock.IsPlanningHeld ? "Clock held" : clock.Paused ? "Paused" :
+            clock.Destination != null ? "Warp" : $"{clock.RequestedScale:0.#}x";
+        speedLabel.color = Accent;
     }
 
     internal FleetOperations(SimContext context, Transform parent, ScenarioData.FleetView saved, Action<NBody> locateOnMap)
@@ -126,22 +129,25 @@ internal sealed partial class FleetOperations
         forecast = new FleetForecast(Ctx.BodyService, Ctx.Uplinks.Stations);
         Ctx.Uplinks.Stations.Changed += forecast.Stop;
         Ctx.BodyService.BodyRemoved += roster.Forget;
-        shade = Box(parent,"Fleet Operations",0,0,0,0);
-        shade.anchorMin = Vector2.zero;
-        shade.anchorMax = Vector2.one;
-        shade.gameObject.AddComponent<Image>().color = FlightTheme.Canvas;
+        shade = OperationsScreen(parent, "Fleet Operations");
         board = Box(shade,"Operations console",0,0,1640,1040);
-        Label("Fleet operations",Left,442,290,34);
-        summary=Label("",-491,442,267,19);
+        FlightGlyph.Add(board, FlightGlyph.Symbol.Fleet, 46, 34, Accent, 442);
+        Label("Fleet Operations", Left + 49, 442, 263, 30).fontStyle = FontStyles.Bold;
+        summary=Label("",-468,442,251,19);
         summary.color=Muted;
         groundLog=ActionButton("Ground log",-208,442,158,GroundLog,48);
         activityButton=ActionButton("Activity",-36,442,155,ToggleActivity,48);
-        activityButton.image.color=FlightTheme.Active;
+        FlightTheme.Toolbar(groundLog);
+        FlightTheme.Toolbar(activityButton);
         Label("Time scale",152,456,126,18).color=Muted;
         speedLabel=Label("",278,456,134,19);
         speedLabel.alignment=TextAlignmentOptions.MidlineRight;
-        pause=ActionButton("Pause",445,442,172,()=>{ Ctx.TimeController.TogglePause(); Refresh(); },48);
-        ActionButton("Close   [F]",635,442,157,Close,48).image.color=FlightTheme.Control;
+        pause = UnityEngine.Object.Instantiate(Resources.Load<Button>("Operations pause"), board, false);
+        pause.name = "Pause";
+        ((RectTransform)pause.transform).anchoredPosition = new Vector2(531, 442);
+        pause.onClick.AddListener(() => { Ctx.TimeController.TogglePause(); Refresh(); });
+        pauseIcon = pause.GetComponentInChildren<FlightGlyph>(true);
+        FlightTheme.Toolbar(ActionButton("Close   [F]",635,442,157,Close,48));
         scopeLabel=Caption(Toolbar("Fleet scope",Left,340,ChooseScope));
         var field=Box(board,"Search fleet",-226,344,410,52);
         var bg=field.gameObject.AddComponent<Image>();
@@ -213,7 +219,7 @@ internal sealed partial class FleetOperations
         hint=Label("",Left,-465,1584,19);
         hint.color=Muted;
 
-        Box(board,"Inspector",534,-65,516,716).gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(Box(board,"Inspector",534,-65,516,716));
         title=Label("",310,234,320,27);
         subtitle=Label("",310,190,448,19);
         subtitle.color=Muted;
@@ -495,7 +501,9 @@ internal sealed partial class FleetOperations
 
     private void FitBoard()
     {
-        float scale=Mathf.Min(shade.rect.width / board.rect.width,shade.rect.height / board.rect.height);
+        // Leave a margin even on tall and ultrawide canvases.
+        float scale = Mathf.Min(1.06f, Mathf.Min((shade.rect.width - 64) / board.rect.width,
+            (shade.rect.height - 32) / board.rect.height));
         if (!Mathf.Approximately(board.localScale.x,scale)) board.localScale=Vector3.one*scale;
     }
 

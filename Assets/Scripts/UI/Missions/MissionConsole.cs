@@ -40,7 +40,7 @@ public sealed partial class MissionConsole : MonoBehaviour
     internal GameObject TrackerBottom => !expanded.activeInHierarchy ? tracker :
         relayReadout && relayReadout.isActiveAndEnabled ? relayReadout.transform.parent.gameObject : expanded;
 
-    private const string Good = "#77E6AE", Warning = "#FF916E";
+    private const string Good = "#7DEEB2", Warning = "#FF916E";
     private static string Key(Objective task, Difficulty level) => $"Missions.{task}.{level}.";
     private string RecordKey => Key(definition.Task, definition.Level);
     private static bool Completed(Objective task, Difficulty level) =>
@@ -325,7 +325,7 @@ public sealed partial class MissionConsole : MonoBehaviour
 
     private string FlightHeadline()
     {
-        string prefix = $"<color=#67D5F0>{definition.Number:00}</color>";
+        string prefix = $"<color=#62EED8>{definition.Number:00}</color>";
         if (flight.Hold is { } hold)
         {
             string range = hold.RangeKm <= definition.Tolerance ? Good : "#FFFFFF";
@@ -555,7 +555,7 @@ public sealed partial class MissionConsole : MonoBehaviour
         string fuel = flight.UnlimitedFuel ? "Unlimited fuel" : $"{flight.FuelLeft:F2} kg remaining";
         if (!flight.UnlimitedFuel && flight.FuelLeft == 0) fuel = $"<color={Warning}>{fuel}</color>";
         else if (!flight.UnlimitedFuel && flight.Complete) fuel = $"<color={Good}>{fuel}</color>";
-        flightBand.text = $"<color=#FFC166>{flight.ShipName}</color>     /     {fuel}     /     " +
+        flightBand.text = $"<color=#FFC570>{flight.ShipName}</color>     /     {fuel}     /     " +
             $"{flight.ThrustNewtons / 1000:G5} kN     /     {flight.IspSeconds:G5} s ISP";
         string dv = $"{flight.DeltaV:F1} m/s";
         if (bestDeltaV) dv = $"<color={Good}>{dv}</color>";

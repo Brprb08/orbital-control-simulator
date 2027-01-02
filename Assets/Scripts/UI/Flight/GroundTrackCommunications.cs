@@ -84,7 +84,7 @@ internal sealed partial class GroundTrackMap
         if (!FlightCommunications) return;
         panel.gameObject.SetActive(false);
         panel.SetParent(frame,false);
-        panel.anchoredPosition=new Vector2(-522,66);
+        panel.anchoredPosition=new Vector2(-522,0);
     }
 
     internal void TickFlightCommunications(bool available)
@@ -105,7 +105,7 @@ internal sealed partial class GroundTrackMap
 
     private void BuildCommunications()
     {
-        Button("Communications", 275, 531, 178, () =>
+        communicationsAction = MapAction("Communications", 275, 178, () =>
         {
             CloseSurvey();
             analysis.Close();
@@ -114,12 +114,12 @@ internal sealed partial class GroundTrackMap
             {
                 // Choose a side once so the controls never move during a drag.
                 float x = GroundTrackPlot.Project(plot.Positions[plot.Selected]).x;
-                panel.anchoredPosition = new Vector2(x < 0 ? 522 : -522, 66);
+                panel.anchoredPosition = new Vector2(x < 0 ? 522 : -522, 0);
             }
             nextRefresh = 0;
-        });
-        panel = Box(frame, "Communications settings", -522, 66, 460, 674);
-        panel.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
+        }).GetComponentInParent<Button>();
+        panel = Box(frame, "Communications settings", -522, 0, 460, 674);
+        FlightTheme.Panel(panel);
         Text(panel, Cyan + "COMMUNICATIONS</color>    /    All satellites", 0, 254, 400, 23);
         beamValue = Text(panel, "", 0, 187, 400, 22);
         beam = Range("Beam width", 146, 1, 180, 180);

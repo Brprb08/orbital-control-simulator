@@ -6,7 +6,7 @@ using GuideDock = TutorialUIController.Dock;
 public partial class UIRoot
 {
     private RectTransform hud;
-    private Button hideHudButton;
+    [SerializeField] private Button hideHudButton;
     private CanvasGroup hudVisibility;
     internal bool HudHidden { get; private set; }
 
@@ -50,12 +50,13 @@ public partial class UIRoot
     [SerializeField] private TMP_Text[] compactValues, fullValues;
     [SerializeField] private CanvasGroup[] inspection, detailed;
     [SerializeField] private CanvasGroup removeAction;
-    private bool folded;
+    private bool folded = true;
     private int telemetry=1;
+    internal bool ShowingDetailedData => fullStrip && fullStrip.activeInHierarchy;
     private TMP_Text[] sources, values;
     private int displayedLevel=-1;
     private readonly string[] previousValues=new string[12];
-    private static readonly string[] modes={"Data   /   Hidden","Data   /   Compact","Data   /   Detailed"};
+    private static readonly string[] modes = { "Data  <size=85%>Off</size>", "Data  <size=85%>Compact</size>", "Data  <size=85%>Detailed</size>" };
 
     private static void Reveal(CanvasGroup g,bool visible)
     {
@@ -78,8 +79,8 @@ public partial class UIRoot
         if (!ctx.UsesWorkspace)
         {
             // Training flights omit Ground Track. Keep the other two tools centered.
-            ((RectTransform)dataMode.transform).anchoredPosition=new Vector2(-78,-39);
-            if (fitOrbit) ((RectTransform)fitOrbit.transform).anchoredPosition=new Vector2(108,-39);
+            ((RectTransform)dataMode.transform).anchoredPosition=new Vector2(-78,-43);
+            if (fitOrbit) ((RectTransform)fitOrbit.transform).anchoredPosition=new Vector2(108,-43);
         }
         if (ctx.IsMission && refs.tutorial.instructionsButton)
             ((RectTransform)refs.tutorial.instructionsButton.transform).anchoredPosition=
@@ -164,6 +165,7 @@ public partial class UIRoot
         if (meeting.IsModeActive && meeting.TargetBody)
             planned = BodyOrbit.Parameters(meeting.TargetBody, ctx.BodyService);
         ctx.CameraMovement.FitSelectedOrbit(area, planned);
+        tutorialController?.Record(RequirementType.FitOrbit);
     }
 
     private void UpdateWorkspace()
@@ -205,7 +207,7 @@ public partial class UIRoot
         bool encounter=flightUI.Rendezvous.IsModeActive;
         var guideDock = encounter ? GuideDock.Rendezvous :
             PendingManualPlacement ? GuideDock.Launch :
-            tracking && flightUI.PanelState != 0 ? GuideDock.Flight : GuideDock.Left;
+            tracking && flightUI.PanelState > 1 ? GuideDock.Flight : GuideDock.Left;
         tutorialUI?.FitGuide(hud, guideDock, velocityUI?.OrbitReadout);
         int layout=(findMember.gameObject.activeSelf?1:0) | (commsButton.gameObject.activeSelf?2:0) |
             (displayExpanded?4:0) | (editOrbitButton.gameObject.activeSelf?8:0) | (encounter?16:0) | (refs.navigation.constellationNavigationPanel.activeSelf?64:0) |
@@ -213,7 +215,7 @@ public partial class UIRoot
         if (visible && layout!=inspectorLayout)
         {
             inspectorLayout=layout;
-            FlightHud.Disclosure(inspector,"Satellite tools",!folded);
+            FlightHud.Disclosure(inspector, "Satellite tools", !folded, toolbar: true);
             LayoutInspector();
         }
         foreach (var g in inspection)

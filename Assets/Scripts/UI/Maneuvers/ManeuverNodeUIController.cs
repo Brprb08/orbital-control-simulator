@@ -32,7 +32,7 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         var attitude = burn.targetBody.GetComponent<AttitudeController>();
         double rate = attitude ? attitude.maxSlewRateDegPerSec : 0;
         string advice = rate > 0 ? $"Allow {Math.Ceiling(180 / rate):N0} s for a full turn." : "Slew rate is zero.";
-        return $"<color=#FFC166>{burn.ignitionErrorDegrees:0.#}° off at ignition. {advice}</color>";
+        return $"<color=#FFC570>{burn.ignitionErrorDegrees:0.#}° off at ignition. {advice}</color>";
     }
     [Header("Node UI")]
     public Slider nodeTimeSlider;
@@ -92,9 +92,9 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         string caption = error < 0 ? PlanCaption(count) : error == 0 ? "Auto · Aligned" :
             $"Auto · {error / 10f:0.#}° off";
         if (firing)
-            caption = error > 0 ? $"<color=#FFC166>Firing · {error / 10f:0.#}° off</color>" : "Firing · Aligned";
+            caption = error > 0 ? $"<color=#FFC570>Firing · {error / 10f:0.#}° off</color>" : "Firing · Aligned";
         else if (ignition > 0)
-            caption += $"\n<color=#FFC166>{ignition / 10f:0.#}° at ignition</color>";
+            caption += $"\n<color=#FFC570>{ignition / 10f:0.#}° at ignition</color>";
         burnPrompt.text = caption;
     }
 
@@ -123,12 +123,12 @@ public partial class ManeuverNodeUIController : MonoBehaviour
         visibleBurns = count;
         showingActiveBurn = firing;
 
-        timelineText.Clear().Append("<b><color=#67D5F0>BURN PLAN<pos=158>START IN<pos=271>SEC<pos=350>Δv m/s</color></b>");
+        timelineText.Clear().Append("<b><color=#62EED8>BURN PLAN<pos=158>START IN<pos=271>SEC<pos=350>Δv m/s</color></b>");
         for (int i = 0; i < count; i++)
         {
             var row = timelineRows[i];
             bool active = i == 0 && firing;
-            timelineText.Append('\n').Append(i == 0 ? "<color=#77E6AE>" : "<color=#EDF4FA>")
+            timelineText.Append('\n').Append(i == 0 ? "<color=#7DEEB2>" : "<color=#F2F7FC>")
                 .Append(i + 1).Append("  ").Append(row.vector ? "Vector" : row.direction.ToDisplayName())
                 .Append("<pos=158>").Append(active ? "FIRING" : UIHelpers.FormatCountdown(row.seconds))
                 .Append("<pos=271>").Append(row.duration.ToString("0.###", CultureInfo.InvariantCulture))

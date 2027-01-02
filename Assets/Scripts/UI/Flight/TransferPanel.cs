@@ -35,7 +35,7 @@ internal sealed class TransferPanel
     {
         card=Box(parent,"Constellation transfer",0,0,Width,310);
         card.anchorMin=card.anchorMax=card.pivot=new Vector2(0,1);
-        card.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(card);
         content=Box(card,"Transfer details",0,0,Width,310);
         content.anchorMin=content.anchorMax=content.pivot=new Vector2(.5f,1);
 

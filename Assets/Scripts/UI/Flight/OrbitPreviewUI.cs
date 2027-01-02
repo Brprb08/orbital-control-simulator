@@ -35,7 +35,7 @@ public class OrbitPreviewUI : MonoBehaviour
         if (queued && previewCountdown)
         {
             previewCountdown.text = fuelRemainingKg is double kg
-                ? $"<color=#67D5F0>Fuel left</color><pos=124>{kg:N2} kg"
+                ? $"<color=#62EED8>Fuel left</color><pos=124>{kg:N2} kg"
                 : string.Empty;
             lastSecond = -1;
         }
@@ -45,8 +45,8 @@ public class OrbitPreviewUI : MonoBehaviour
         if (previewHeading != null)
             previewHeading.text = fuelLimitSeconds.HasValue
                 ? $"<b><color=#FF978D>FUEL EMPTY AT {fuelLimitSeconds.Value:0.00} s</color><pos=272>CHANGE</b>"
-                : queued ? "<b><color=#67D5F0>FINAL ORBIT</color><pos=272>LAST BURN Δ</b>"
-                : "<b><color=#FFC166>AFTER BURN</color><pos=272>CHANGE</b>";
+                : queued ? "<b><color=#62EED8>FINAL ORBIT</color><pos=272>LAST BURN Δ</b>"
+                : "<b><color=#FFC570>AFTER BURN</color><pos=272>CHANGE</b>";
 
         Altitude(previewPeriapsisLabel, "Perigee", after.perigeeRadius, before.perigeeRadius, before.isValid);
         if (bound)
@@ -75,7 +75,7 @@ public class OrbitPreviewUI : MonoBehaviour
     }
 
     private static string Row(string name, string value, string change) =>
-        $"{name}<pos=124>{value}<pos=272><color=#A6BBCF>{change}</color>";
+        $"{name}<pos=124>{value}<pos=272><color=#ADC1D6>{change}</color>";
 
     private static string Distance(float km) => km >= 1000000
         ? $"{km / 1000000:0.###}M km" : Mathf.Abs(km) < 10000 ? $"{km:N1} km" : $"{km:N0} km";
@@ -107,7 +107,7 @@ public class OrbitPreviewUI : MonoBehaviour
         string cost = draftDeltaV is double dv
             ? dv < 10000 ? $"<pos=272>Δv {dv:0.00} m/s" : $"<pos=272>Δv {dv / 1000:0.00} km/s"
             : string.Empty;
-        previewCountdown.text = $"<color=#67D5F0>Ignition in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}{cost}";
+        previewCountdown.text = $"<color=#62EED8>Ignition in</color><pos=124>{UIHelpers.FormatCountdown(remaining)}{cost}";
     }
 
     public void Clear()

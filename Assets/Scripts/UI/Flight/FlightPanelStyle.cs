@@ -25,7 +25,7 @@ internal static class FlightPanelStyle
         var rect = (RectTransform)new GameObject(name, typeof(RectTransform), typeof(Image)).transform;
         rect.SetParent(parent, false);
         rect.SetAsFirstSibling();
-        rect.GetComponent<Image>().color = Surface;
+        FlightTheme.Finish(rect.GetComponent<Image>(), Surface, panel: true);
         return rect;
     }
 
@@ -53,14 +53,14 @@ internal static class FlightPanelStyle
         var colors = ColorBlock.defaultColorBlock;
         colors.normalColor = destructive ? FlightTheme.Danger : primary ? Primary : Secondary;
         colors.highlightedColor = colors.selectedColor = destructive
-            ? new Color32(140, 55, 65, 255) : primary ? new Color32(25, 131, 163, 255) : FlightTheme.Line;
-        colors.pressedColor = destructive ? new Color32(88, 41, 49, 255) : new Color32(10, 122, 146, 255);
+            ? new Color32(140, 55, 65, 255) : primary ? new Color32(18, 132, 134, 255) : FlightTheme.Line;
+        colors.pressedColor = destructive ? new Color32(88, 41, 49, 255) : new Color32(8, 94, 100, 255);
         colors.disabledColor = FlightTheme.Shelf;
         colors.fadeDuration = .08f;
         button.colors = colors;
         if (button.image)
         {
-            FlightTheme.Flat(button.image, Color.white);
+            FlightTheme.Finish(button.image, Color.white);
         }
         var edge = button.transform.Find("Edge");
         if (edge) edge.gameObject.SetActive(false);
@@ -78,14 +78,14 @@ internal static class FlightPanelStyle
     {
         if (!dropdown) return;
         FlightTheme.Feedback(dropdown);
-        FlightTheme.Flat(dropdown.image, FlightTheme.Control);
+        FlightTheme.Finish(dropdown.image, FlightTheme.Control);
         if (dropdown.template)
         {
-            FlightTheme.Flat(dropdown.template.GetComponent<Image>(), FlightTheme.Shelf);
+            FlightTheme.Finish(dropdown.template.GetComponent<Image>(), FlightTheme.Shelf);
             var item = dropdown.template.GetComponentInChildren<Toggle>(true);
             if (item)
             {
-                FlightTheme.Flat(item.image, FlightTheme.Control);
+                FlightTheme.Finish(item.image, FlightTheme.Control);
                 FlightTheme.Feedback(item);
                 if (item.graphic && item.graphic != item.targetGraphic) item.graphic.color = Accent;
             }
@@ -134,7 +134,7 @@ internal static class FlightPanelStyle
     private static void Input(TMP_InputField input)
     {
         if (!input) return;
-        FlightTheme.Flat(input.image, Color.white);
+        FlightTheme.Finish(input.image, Color.white);
         var colors = ColorBlock.defaultColorBlock;
         colors.normalColor = FlightTheme.Field;
         colors.selectedColor = FlightTheme.Active;

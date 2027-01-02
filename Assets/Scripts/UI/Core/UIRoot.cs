@@ -174,10 +174,6 @@ public partial class UIRoot : MonoBehaviour
             groundTrack.ToggleFlightCommunications();
             EventSystem.current?.SetSelectedGameObject(null);
         });
-        hideHudButton = Instantiate(displayButton, displayButton.transform.parent, false);
-        hideHudButton.name = "Hide HUD";
-        var hideLabel = hideHudButton.GetComponentInChildren<TMPro.TMP_Text>(true);
-        if (hideLabel) hideLabel.text = "Hide HUD   [H]";
         buttons.Bind(hideHudButton, ToggleHud);
         buttons.Bind(displayButton, () =>
         {
@@ -515,6 +511,8 @@ public partial class UIRoot : MonoBehaviour
         }
         UIHelpers.SetInteractable(refs.navigation.freeCamButton, view.FlightTabs && !view.BurnActive);
         UIHelpers.SetInteractable(refs.navigation.trackCamButton, view.Placement && !view.Manual && !view.BurnActive);
+        FlightHud.SetActive(refs.navigation.freeCamButton, view.Free);
+        FlightHud.SetActive(refs.navigation.trackCamButton, !view.Free);
         timeUI.SetPauseButtonInteractable(ctx.TimeController?.CanTogglePause ?? !view.BurnActive);
         UIHelpers.SetInteractable(refs.navigation.trackedSatellites, !view.BurnActive);
         ctx.ManeuverNodeManager?.SetSetupNodeButtonInteractable(!view.BurnActive);

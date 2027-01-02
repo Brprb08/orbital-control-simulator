@@ -109,9 +109,9 @@ internal sealed class NetworkWorkspace
         focus=Math.Max(0,activeSite);
         budget=radio.Stations.Budget;
         next=radio.Stations.NextId;
-        board=Box(parent,"Network planner",0,12,1720,1100);
-        board.gameObject.AddComponent<Image>().color=FlightTheme.Canvas;
-        Label(board,"GROUND NETWORK",-792,482,363,28).color=Aqua;
+        board = OperationsLayer(parent, "Network planner", 12, 1720, 1100);
+        FlightGlyph.Add(board, FlightGlyph.Symbol.Radio, 84, 31, Aqua, 482);
+        Label(board, "Ground Network", -750, 482, 262, 28).fontStyle = FontStyles.Bold;
         scopeButton=Btn(board,"Scope",-333,482,286,SelectScope);
         meta=Label(board,"",-172,482,286,17);
         Btn(board,"Presets",205,482,152,()=>{if (FlushEdit()) Library(0);},true);
@@ -175,7 +175,7 @@ internal sealed class NetworkWorkspace
         pendingEdit=null;
         redraw=null;
         pane=Box(board,"Station details",486,5,614,854);
-        pane.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(pane);
         Label(pane,title,-277,382,554,24).color=Aqua;
     }
 

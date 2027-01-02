@@ -47,7 +47,7 @@ internal sealed class FleetMenu
         dismiss.image.color=new Color32(1,8,16,174);
         dismiss.onClick.AddListener(() => dismissMenu());
         menuCard=Box(menuRoot,"Choices",0,0,664,684);
-        menuCard.gameObject.AddComponent<Image>().color=FlightTheme.Surface;
+        FlightTheme.Panel(menuCard);
         menuTitle=LeftLabel("",-306,0,480,24,menuCard);
         menuTitle.color=FlightTheme.Accent;
 

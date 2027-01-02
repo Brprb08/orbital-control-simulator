@@ -5,6 +5,7 @@ using UnityEngine.UI;
 public sealed class UIReferences : MonoBehaviour
 {
     [SerializeField] private MissionConsole missions;
+    [SerializeField] internal ScenarioMenu simulationMenu;
     public MissionConsole Missions => missions;
     public Navigation navigation = new();
     public Flight flight = new();

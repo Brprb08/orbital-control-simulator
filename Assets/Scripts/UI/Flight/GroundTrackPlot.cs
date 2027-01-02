@@ -307,7 +307,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
             Line(mesh, new Vector2(-768,y), new Vector2(768,y), y == 0 ? 2 : 1, new Color32(176, 221, 247, 72));
 
         if (Survey != null || Region.HasValue) DrawSurvey(mesh);
-        float pixel = 1 / Mathf.Max(.05f, transform.lossyScale.x);
+        float pixel = LocalPixelWidth();
         for (int i = 1; i < OriginalTrack.Count; i += 2)
             Segment(mesh, OriginalTrack[i-1], OriginalTrack[i], 3, new Color32(255, 203, 128, 190), pixel);
         for (int i = 1; i < Track.Count; i++)
@@ -409,6 +409,16 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         Diamond(mesh, center, 5, Color.white);
     }
 
+    // A camera canvas uses world units for its transform. Convert through
+    // the root so the antialiasing fringe stays one pixel at any map scale.
+    private float LocalPixelWidth()
+    {
+        if (!canvas) return 1;
+        var root = canvas.rootCanvas;
+        var unit = root.transform.InverseTransformVector(transform.TransformVector(Vector3.right));
+        return 1 / Mathf.Max(.05f, unit.magnitude * root.scaleFactor);
+    }
+
     private void Footprint(VertexHelper mesh, Vector3 satellite, float limit, int steps, Color32 tint, float width, bool dashed = false)
     {
         if (satellite.magnitude <= Radius) return;
@@ -420,7 +430,7 @@ public sealed class GroundTrackPlot : MaskableGraphic, IPointerClickHandler
         float sin = Mathf.Sqrt(1 - cos * cos);
         var last = Project(outward * cos + u * sin);
         // Keep dense fleet footprints on the cheaper four-vertex path.
-        float pixel = steps > 64 ? 1 / Mathf.Max(.05f, transform.lossyScale.x) : 0;
+        float pixel = steps > 64 ? LocalPixelWidth() : 0;
         for (int i = 1; i <= steps; i++)
         {
             float t = i * 2 * Mathf.PI / steps;

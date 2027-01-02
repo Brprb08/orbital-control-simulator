@@ -328,5 +328,3 @@ The script writes ZIPs and SHA-256 checksums to `Builds/Releases`. Reusing a lab
 Each archive contains the player, its data, the native physics plugin (see `Assets/Plugins/Source/SourceAndBuildInfo.md`) and a short getting-started note. The script checks for `CoreRuntime.dll`, `OrbitalMath.dll`, the scene bootstrap and the platform plugin. On the host platform it also starts the player and checks that a satellite advances in orbit. It then tests the archive.
 
 When the host platform is a build target, the script runs its player in batch mode. This test advances the sandbox by one simulated second and checks for satellite motion. It bypasses the startup save and disables autosaves. Logs are under `Builds`.
-
-Before publishing, test the graphics and controls on each OS. For Mac downloads, [sign and notarize the application](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) with your Apple Developer ID. The build script has no publishing or Developer ID credentials.

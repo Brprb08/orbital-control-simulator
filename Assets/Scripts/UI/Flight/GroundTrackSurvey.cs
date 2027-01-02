@@ -21,7 +21,7 @@ internal sealed partial class GroundTrackMap
     private void BuildSurvey()
     {
         surveyPanel = Box(frame, "Surface survey", 504, 0, 504, 636);
-        surveyPanel.gameObject.AddComponent<Image>().color = new Color32(4, 20, 35, 253);
+        FlightTheme.Panel(surveyPanel);
         TMP_Text Row(string name, int y, int height, int size)
         {
             var row = Text(surveyPanel, "", 0, y, 456, size, TextAlignmentOptions.MidlineLeft);
@@ -150,7 +150,7 @@ internal sealed partial class GroundTrackMap
                 "Change the map filter to pick who flies.";
             surveyRadio.text = "Each satellite checks the grid every 5 s.\nA station needs 5 s to receive an update.\nFlight commands get the channel first.";
             surveyDetail.text = stations.Count == 0
-                ? "<color=#FFC166>No ground stations</color>\nImages stay aboard until you add a site.\nOpen Network setup to place one."
+                ? "<color=#FFC570>No ground stations</color>\nImages stay aboard until you add a site.\nOpen Network setup to place one."
                 : $"{Cyan}{stations.Count} ground stations</color>\nThe survey runs with the map closed.\nUse Fleet to change assignments.";
             surveyOption.text = "North Atlantic";
             surveyAction.text = "Start survey";
@@ -171,20 +171,20 @@ internal sealed partial class GroundTrackMap
             $"<color=#{color}>{label}</color><pos=62%>{count,3}<pos=80%>{100d * count / SurveyRegion.Cells:F1}%";
         surveySummary.text = $"Last {window}     /     {ships} assigned\n" +
             Stat("6DE9BD", "Received", run.Received) + "\n" +
-            Stat("FFC166", "In orbit only", run.InOrbit) + "\n" +
+            Stat("FFC570", "In orbit only", run.InOrbit) + "\n" +
             Stat("A9BDD5", "No fresh pass", SurveyRegion.Cells - run.Received - run.InOrbit);
         surveyRadio.text = $"{Cyan}Downlinks</color>    {sending} active    /    {pending} waiting\n" +
-            (stations.Count == 0 ? "<color=#FFC166>No stations. Open Network setup.</color>" :
+            (stations.Count == 0 ? "<color=#FFC570>No stations. Open Network setup.</color>" :
             run.Deliveries == 0 ? "Waiting for the first complete packet." :
             $"GS{run.LastStation:00}   /   {SurveyName(run.LastSender)}   /   {Age(ctx.BodyRuntimeCoordinator.SimulationTimeSeconds - run.LastReceipt)} ago") +
             $"\n{run.Deliveries:N0} packets    /    {run.Interruptions:N0} interrupted";
         surveyOption.text = confirmEnd ? "Keep surveying" : "Window    /    " + window;
         surveyAction.text = confirmEnd ? "Clear data" : "End survey";
         surveyDetail.text = confirmEnd
-            ? "<color=#FFC166>End survey and clear this grid?</color>\nThis removes the recorded observations.\nYour fleet and stations stay in place."
+            ? "<color=#FFC570>End survey and clear this grid?</color>\nThis removes the recorded observations.\nYour fleet and stations stay in place."
             : plot.SurveyCell >= 0 ? SurveyCellDetail(run, plot.SurveyCell) :
             SurveyOutlook(run);
-        legend.text = $"LAST {window.ToUpperInvariant()}      /      <color=#6DE9BD>Received</color>        <color=#FFC166>In orbit only</color>        <color=#A9BDD5>No fresh pass</color>      /      Age starts at observation";
+        legend.text = $"LAST {window.ToUpperInvariant()}      /      <color=#6DE9BD>Received</color>        <color=#FFC570>In orbit only</color>        <color=#A9BDD5>No fresh pass</color>      /      Age starts at observation";
     }
 
     private string SurveyOutlook(SurfaceSurvey run)

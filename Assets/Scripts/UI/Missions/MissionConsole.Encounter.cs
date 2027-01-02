@@ -76,7 +76,7 @@ public sealed partial class MissionConsole
     private void RefreshEncounter()
     {
         var e = flight.Encounter;
-        headline.text = $"<color=#67D5F0>{definition.Number:00}</color>   {definition.Title}    /    ≥ {definition.Target:N0} m    /    ≤ {definition.AvoidanceBudget} m/s";
+        headline.text = $"<color=#62EED8>{definition.Number:00}</color>   {definition.Title}    /    ≥ {definition.Target:N0} m    /    ≤ {definition.AvoidanceBudget} m/s";
         string reading = flight.Time > EncounterFlight.PassTime ? "Closest " + ConjunctionPanel.Range(e.Minimum)
             : "T+" + Clock(flight.Time);
         live.text = $"{reading}    /    {EncounterStatus()}";

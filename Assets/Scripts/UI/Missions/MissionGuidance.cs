@@ -3,9 +3,9 @@ using Difficulty = MissionDefinition.Difficulty;
 
 internal static class MissionGuidance
 {
-    internal const string InnerColor = "#48EBD8";
-    internal const string OuterColor = "#FFC166";
-    internal const string SingleColor = "#67D5F0";
+    internal const string InnerColor = "#87DCFF";
+    internal const string OuterColor = "#FFC570";
+    internal const string SingleColor = "#62EED8";
 
     // Shown before difficulty is chosen. Keep these true for all three starting orbits.
     public static string ShortGoal(this MissionDefinition mission) => mission.Task switch

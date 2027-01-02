@@ -42,7 +42,7 @@ internal sealed partial class GroundTrackMap
         close.image.color = new Color(0, 0, 0, .18f);
         close.onClick.AddListener(ClosePicker);
         picker = Box(pickerBlock, "Map choices", 0, 0, 464, 700);
-        picker.gameObject.AddComponent<Image>().color = FlightTheme.Surface;
+        FlightTheme.Panel(picker);
         pickerHeader = Text(picker, "", -44, 0, 342, 20, TextAlignmentOptions.MidlineLeft);
         Button("Done", 172, 0, 86, ClosePicker, picker);
         var field = Box(picker, "Satellite search", 0, 0, 430, 46);

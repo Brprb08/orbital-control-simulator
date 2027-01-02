@@ -8,8 +8,22 @@ using UnityEngine.UI;
 
 public sealed partial class ScenarioMenu
 {
-    private RectTransform shade, sheet, content, toastPanel;
-    private TMP_Text toast, titleText, subtitle, details;
+    [Header("Simulation menu")]
+    [SerializeField] private RectTransform shade, sheet, toastPanel;
+    [SerializeField] private TMP_Text brand, titleText, subtitle, details, toast;
+    [Header("Landing screen")]
+    [SerializeField] private GameObject landing;
+    [SerializeField] private MenuGlobe globe;
+    [SerializeField] private Button sandbox, tutorial, missions, watch, load, resume, reset, latest, settings, import, quit;
+    [SerializeField] private TMP_Text landingStatus;
+    [Header("Dynamic form templates")]
+    [SerializeField] private RectTransform form;
+    [SerializeField] private Button option;
+    [SerializeField] private TMP_Text caption;
+    [SerializeField] private TMP_InputField entry;
+
+    private RectTransform content;
+    private string latestPath;
     private Button launcher;
     private Action back;
     private int row;
@@ -17,109 +31,79 @@ public sealed partial class ScenarioMenu
     private static readonly int[] slotChoices={1,3,5,10};
     private static readonly string[] startChoices={"Main menu","Sandbox","Most recent save"};
     private static readonly Color32 blue=FlightTheme.Control, teal=FlightTheme.Primary, red=FlightTheme.Danger;
-    private TMP_Text brand;
-    private bool landing;
 
-    private static RectTransform Rect(Transform parent,string name,float x,float y,float w,float h)
+    private TMP_Text Label(Transform parent, string value, float x, float y, float w, float h, float size, bool center = false)
     {
-        var rect=(RectTransform)new GameObject(name,typeof(RectTransform)).transform;
-        rect.SetParent(parent,false);
-        rect.anchoredPosition=new Vector2(x,y);
-        rect.sizeDelta=new Vector2(w,h);
-        return rect;
-    }
-
-    private static TMP_Text Label(Transform parent,string value,float x,float y,float w,float h,float size,bool center=false)
-    {
-        var label=Rect(parent,"Label",x,y,w,h).gameObject.AddComponent<TextMeshProUGUI>();
-        label.raycastTarget=false;
-        label.alignment=center?TextAlignmentOptions.Center:TextAlignmentOptions.MidlineLeft;
-        label.richText=false;
-        label.enableAutoSizing=true;
-        label.fontSizeMin=14;
-        label.fontSizeMax=size;
-        label.textWrappingMode=TextWrappingModes.NoWrap;
-        label.overflowMode=TextOverflowModes.Truncate;
-        label.color=FlightTheme.Ink;
-        label.text=value;
+        var label = Instantiate(caption, parent, false);
+        FlightPanelStyle.Place(label, x, y, w, h);
+        label.alignment = center ? TextAlignmentOptions.Center : TextAlignmentOptions.MidlineLeft;
+        label.fontSizeMax = size;
+        label.text = value;
         return label;
     }
 
-    private static Button MakeButton(Transform parent,string caption,float x,float y,float width,float height,Action click,Color32 color)
+    private Button MakeButton(Transform parent, string text, float x, float y, float width, float height, Action click, Color32 color)
     {
-        var r=Rect(parent,caption,x,y,width,height);
-        var bg=r.gameObject.AddComponent<Image>();
-        bg.color=color;
-        var button=r.gameObject.AddComponent<Button>();
-        button.targetGraphic=bg;
-        FlightTheme.Feedback(button);
-        button.onClick.AddListener(()=>click());
-        Label(r,caption,0,0,width-20,height-4,21,true);
+        var button = Instantiate(option, parent, false);
+        button.name = text;
+        FlightPanelStyle.Place(button, x, y, width, height);
+        button.image.color = color;
+        button.onClick.AddListener(click.Invoke);
+        FlightControls.Caption(button).text = text;
         return button;
     }
 
-    private void Build()
+    private void BindView()
     {
-        launcher=ctx.UIRoot.SimulationButton;
+        launcher = ctx.UIRoot.SimulationButton;
         launcher.onClick.AddListener(OpenMenu);
-        var canvas=new GameObject("Scenario navigation",typeof(RectTransform),typeof(Canvas),typeof(CanvasScaler),typeof(GraphicRaycaster));
-        canvas.transform.SetParent(transform,false);
-        var overlay=canvas.GetComponent<Canvas>();
-        overlay.renderMode=RenderMode.ScreenSpaceOverlay;
-        overlay.sortingOrder=30000;
-        var scaler=canvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode=CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution=new Vector2(1920,1080);
-        scaler.screenMatchMode=CanvasScaler.ScreenMatchMode.Expand;
-        shade=Rect(canvas.transform,"Scenario menu",0,0,0,0);
-        shade.anchorMin=Vector2.zero;
-        shade.anchorMax=Vector2.one;
-        shade.gameObject.AddComponent<Image>();
-        sheet=Rect(shade,"Scenarios",0,0,790,924);
-        sheet.gameObject.AddComponent<Image>();
-        brand=Label(sheet,"ORBITAL CONTROL SIMULATOR",0,403,690,32,18);
-        brand.characterSpacing=9;
-        brand.color=FlightTheme.Accent;
-        titleText=Label(sheet,"",0,340,690,70,43);
-        subtitle=Label(sheet,"",0,286,690,44,21);
-        subtitle.color=FlightTheme.Muted;
-        details=Label(sheet,"",0,-346,690,182,19);
-        details.color=FlightTheme.Muted;
-        details.textWrappingMode=TextWrappingModes.Normal;
-        shade.gameObject.SetActive(false);
-        toastPanel=Rect(canvas.transform,"Flight notification",0,-172,760,46);
-        toastPanel.anchorMin=toastPanel.anchorMax=new Vector2(.5f,1);
-        var backing=toastPanel.gameObject.AddComponent<Image>();
-        backing.color=new Color32(7,15,24,222);
-        backing.raycastTarget=false;
-        toast=Label(toastPanel,"",0,0,760,44,20,true);
-        toastPanel.gameObject.SetActive(false);
+        var central = ctx.BodyService.CentralBody;
+        if (central && central.TryGetComponent<MeshRenderer>(out var renderer) && renderer.sharedMaterial)
+            globe.texture = renderer.sharedMaterial.mainTexture;
+
+        sandbox.onClick.AddListener(() => FirstFlight(false));
+        tutorial.onClick.AddListener(() => FirstFlight(true));
+        missions.onClick.AddListener(() =>
+        {
+            FirstFlight(false);
+            ctx.UIRoot.References.Missions.Browse();
+        });
+        watch.onClick.AddListener(WatchBrief);
+        load.onClick.AddListener(() => Library());
+        resume.onClick.AddListener(Close);
+        reset.onClick.AddListener(() => Guard("Reset simulation", () => Switch(null, null, false)));
+        latest.onClick.AddListener(() => Guard("Load latest", () => Read(latestPath)));
+        settings.onClick.AddListener(Settings);
+        import.onClick.AddListener(() => Library(2));
+        quit.onClick.AddListener(RequestQuit);
+        if (Application.isEditor) FlightControls.Caption(quit).text = "Stop Play Mode";
     }
 
-    private void Page(string title,string sub,string info,Action previous)
+    private void ClearForm()
     {
         EventSystem.current?.SetSelectedGameObject(null);
-        if (content) { content.gameObject.SetActive(false); Destroy(content.gameObject); }
-        landing=false;
-        shade.GetComponent<Image>().color=new Color32(3,7,13,208);
-        sheet.GetComponent<Image>().color=FlightTheme.Surface;
-        sheet.anchoredPosition=Vector2.zero;
-        brand.gameObject.SetActive(true);
-        titleText.gameObject.SetActive(true);
-        subtitle.gameObject.SetActive(true);
-        sheet.sizeDelta=new Vector2(790,924);
-        FlightPanelStyle.Place(details,0,-346,690,182);
-        content=Rect(sheet,"Actions",0,0,700,900);
-        titleText.text=title;
-        subtitle.text=sub;
-        details.text=info;
-        row=0;
-        back=previous;
+        if (!content) return;
+        content.gameObject.SetActive(false);
+        Destroy(content.gameObject);
+        content = null;
+    }
+
+    private void Page(string title, string sub, string info, Action previous)
+    {
+        ClearForm();
+        landing.SetActive(false);
+        shade.GetComponent<Image>().color = new Color32(3, 7, 13, 164);
+        sheet.gameObject.SetActive(true);
+        content = Instantiate(form, sheet, false);
+        titleText.text = title;
+        subtitle.text = sub;
+        details.text = info;
+        row = 0;
+        back = previous;
     }
 
     private float Y()
     {
-        if (landing) return 76-64*row++;
         float y=220-65*row++;
         // Short forms and confirmations keep the same header and footer insets as the library.
         float inset=Mathf.Max(0,7-row)*32.5f;
@@ -133,27 +117,18 @@ public sealed partial class ScenarioMenu
         FlightPanelStyle.Place(details,0,-346+inset+trim*.35f,690,182-trim*1.6f);
         return y;
     }
-    private Button Option(string text,Action action,bool danger=false)
+
+    private Button Option(string text, Action action, bool danger = false)
     {
-        float y=Y();
-        if (!landing) return MakeButton(content,text,0,y,690,54,action,danger?red:row==1?teal:blue);
-        bool primary=row==1;
-        var option=MakeButton(content,text,0,y,600,58,action,danger?FlightTheme.Surface:primary?FlightTheme.Accent:FlightTheme.Shelf);
-        var label=option.GetComponentInChildren<TMP_Text>(true);
-        label.alignment=TextAlignmentOptions.MidlineLeft;
-        label.fontSizeMax=23;
-        label.color=primary?FlightTheme.Canvas:danger?FlightTheme.Muted:FlightTheme.Ink;
-        FlightTheme.Stretch(label.rectTransform,24,0,56);
-        if (primary) label.fontStyle=FontStyles.Bold;
-        if (!danger) FlightGlyph.Add(option.transform,FlightGlyph.Symbol.Arrow,-32,24,primary?FlightTheme.Canvas:FlightTheme.Muted);
-        return option;
+        float y = Y();
+        return MakeButton(content, text, 0, y, 690, 54, action, danger ? red : row == 1 ? teal : blue);
     }
-    private (Button left, Button right) Pair(string first,Action a,string second,Action b)
+
+    private (Button left, Button right) Pair(string first, Action a, string second, Action b)
     {
-        float y=Y();
-        float w=landing?293:338, x=w/2+7, h=landing?58:54;
-        return (MakeButton(content,first,-x,y,w,h,a,landing?FlightTheme.Shelf:blue),
-            MakeButton(content,second,x,y,w,h,b,landing?FlightTheme.Shelf:blue));
+        float y = Y();
+        return (MakeButton(content, first, -176, y, 338, 54, a, blue),
+            MakeButton(content, second, 176, y, 338, 54, b, blue));
     }
 
     private void Home()
@@ -172,79 +147,38 @@ public sealed partial class ScenarioMenu
         Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
     }
 
-    private void Landing()
-    {
-        landing=true;
-        shade.GetComponent<Image>().color=FlightTheme.Canvas;
-        sheet.GetComponent<Image>().color=Color.clear;
-        sheet.anchoredPosition=new Vector2(-480,0);
-        brand.gameObject.SetActive(false);
-        titleText.gameObject.SetActive(false);
-        subtitle.gameObject.SetActive(false);
-        FlightPanelStyle.Place(details,0,-453,600,88);
-        var mark=Rect(content,"Orbital mark",0,366,600,64);
-        FlightGlyph.Add(mark,FlightGlyph.Symbol.Orbit,33,68,FlightTheme.Accent);
-        var title=Label(content,"Orbital Control",0,270,604,92,80);
-        title.fontStyle=FontStyles.Bold;
-        title.characterSpacing=-2;
-        Label(content,"Simulator",0,178,604,92,80).color=FlightTheme.Muted;
-
-        var central=ctx.BodyService.CentralBody;
-        if (central && central.TryGetComponent<MeshRenderer>(out var renderer) &&
-            renderer.sharedMaterial && renderer.sharedMaterial.mainTexture)
-        {
-            var earth=Rect(content,"Earth",865,0,508,508).gameObject.AddComponent<MenuGlobe>();
-            earth.raycastTarget=false;
-            earth.texture=renderer.sharedMaterial.mainTexture;
-        }
-        FlightGlyph.Add(Rect(content,"Orbits",865,0,960,960),FlightGlyph.Symbol.Chart,480,960,FlightTheme.Accent);
-    }
-
     private void Main()
     {
-        Page("Orbital Control Simulator","Choose a starting point",status ?? (Application.isEditor ? "" : "F11    Toggle fullscreen"),
-            startupScreen ? null : (Action)Home);
-        Landing();
-        if (!startupScreen) Option("Return to sandbox",Close);
-        string latest=null;
-        try { latest=store.Latest(); }
-        catch (Exception ex) { details.text="Cannot list saved scenarios. "+ex.Message; }
-        if (latest!=null)
+        ClearForm();
+        back = startupScreen ? null : (Action)Home;
+        sheet.gameObject.SetActive(false);
+        shade.GetComponent<Image>().color = FlightTheme.Canvas;
+        landingStatus.text = status ?? (Application.isEditor ? "" : "F11    Toggle fullscreen");
+        latestPath = null;
+        try { latestPath = store.Latest(); }
+        catch (Exception ex) { landingStatus.text = "Cannot list saved scenarios. " + ex.Message; }
+        if (latestPath != null)
         {
-            string name=Path.GetFileNameWithoutExtension(latest);
-            if (name.Length>36) name=name.Substring(0,35)+"…";
-            Option("Continue latest save    /    "+name,()=>Guard("Load latest",()=>Read(latest)))
-                .GetComponentInChildren<TMP_Text>().richText=false;
+            string name = Path.GetFileNameWithoutExtension(latestPath);
+            if (name.Length > 36) name = name.Substring(0, 35) + "…";
+            FlightControls.Caption(latest).text = "Continue    /    " + name;
         }
+        latest.gameObject.SetActive(latestPath != null);
+        sandbox.gameObject.SetActive(startupScreen);
+        missions.gameObject.SetActive(startupScreen && ctx.UIRoot.References.Missions);
+        tutorial.gameObject.SetActive(startupScreen && ctx.TutorialController);
+        resume.gameObject.SetActive(!startupScreen);
+        reset.gameObject.SetActive(!startupScreen);
+        landing.SetActive(true);
+    }
 
-        void FirstFlight(bool tutorial)
-        {
-            ctx.Sky.Set(DateTime.UtcNow,true,true);
-            startupScreen=false;
-            Close();
-            ctx.CameraMovement.FrameOpeningView();
-            if (tutorial)
-            {
-                ctx.TutorialController.OpenTutorial();
-                ctx.UIRoot.TutorialUI.Apply();
-            }
-        }
-        if (startupScreen)
-        {
-            Option("Start sandbox",()=>FirstFlight(false));
-            var missions=ctx.UIRoot.References.Missions;
-            if (missions) Option("Missions",()=>
-            {
-                FirstFlight(false);
-                missions.Browse();
-            });
-            if (ctx.TutorialController) Option("Start with tutorial",()=>FirstFlight(true));
-        }
-        else Option("Reset simulation",()=>Guard("Reset simulation",()=>Switch(null,null,false)));
-        Option("Atlantic Watch    /    Sandbox flight", WatchBrief);
-        Option("Load scenario",()=>Library());
-        Pair("Save settings",Settings,"Import JSON",()=>Library(2));
-        Option(Application.isEditor?"Stop Play Mode":"Quit",RequestQuit,true);
+    private void FirstFlight(bool withTutorial)
+    {
+        ctx.Sky.Set(DateTime.UtcNow, true, true);
+        startupScreen = false;
+        Close();
+        if (withTutorial) ctx.TutorialController.StartFirstFlight();
+        else ctx.CameraMovement.FrameOpeningView();
     }
 
     private void WatchBrief()
@@ -457,28 +391,10 @@ public sealed partial class ScenarioMenu
 
     private TMP_InputField TextEntry(string name, string value)
     {
-        var r=Rect(content,name,0,Y(),690,54);
-        r.gameObject.SetActive(false);
-        var bg=r.gameObject.AddComponent<Image>();
-        bg.color=FlightTheme.Field;
-        FlightTheme.Rule(r,FlightTheme.Line,false);
-        var viewport=Rect(r,"Viewport",0,0,662,46);
-        viewport.gameObject.AddComponent<RectMask2D>();
-        var label=Label(viewport,"",0,0,662,46,23);
-        label.enableAutoSizing=false;
-        label.fontSize=23;
-        label.overflowMode=TextOverflowModes.Overflow;
-        var input=r.gameObject.AddComponent<TMP_InputField>();
-        input.textViewport=viewport;
-        input.textComponent=label;
-        input.targetGraphic=bg;
-        input.characterLimit=60;
-        input.richText=false;
-        input.customCaretColor=true;
-        input.caretColor=Color.cyan;
-        input.caretWidth=3;
-        r.gameObject.SetActive(true);
-        input.text=value;
+        var input = Instantiate(entry, content, false);
+        input.name = name;
+        FlightPanelStyle.Place(input, 0, Y(), 690, 54);
+        input.text = value;
         return input;
     }
 }

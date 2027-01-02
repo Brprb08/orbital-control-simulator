@@ -2,10 +2,27 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// Shared construction of runtime controls. The caller owns the parent and the action.
+// The map and fleet screens share editable templates. The caller supplies the live data.
 internal static class FlightControls
 {
-    internal const string Cyan = "<color=#72E7FF>";
+    internal const string Cyan = "<color=#62EED8>";
+    private static TMP_Text labelTemplate;
+    private static Button buttonTemplate;
+
+    internal static RectTransform OperationsScreen(Transform parent, string title)
+    {
+        var sky = Object.Instantiate(Resources.Load<RawImage>("Operations backdrop"), parent, false);
+        sky.name = title;
+        return sky.rectTransform;
+    }
+
+    internal static RectTransform OperationsLayer(Transform parent, string title, float y, float w, float h)
+    {
+        var layer = OperationsScreen(parent, title);
+        layer.anchorMin = layer.anchorMax = new Vector2(.5f, .5f);
+        FlightPanelStyle.Place(layer, 0, y, w, h);
+        return layer;
+    }
 
     internal static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
     {
@@ -19,15 +36,12 @@ internal static class FlightControls
     internal static TMP_Text Text(Transform parent, string value, float x, float y, float width, float size,
         TextAlignmentOptions alignment = TextAlignmentOptions.Center)
     {
-        var label = Box(parent, "Label", x, y, width, size * 2.7f).gameObject.AddComponent<TextMeshProUGUI>();
-        label.color = FlightTheme.Ink;
+        if (!labelTemplate) labelTemplate = Resources.Load<TMP_Text>("Operations label");
+        var label = Object.Instantiate(labelTemplate, parent, false);
+        label.name = "Label";
+        FlightPanelStyle.Place(label, x, y, width, size * 2.7f);
         label.alignment = alignment;
-        label.raycastTarget = false;
-        label.enableAutoSizing = true;
         label.fontSizeMax = size;
-        label.fontSizeMin = 13;
-        label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.overflowMode = TextOverflowModes.Truncate;
         label.text = value;
         return label;
     }
@@ -60,21 +74,22 @@ internal static class FlightControls
 
     internal static TMP_Text MakeButton(string caption, float x, float y, float width, UnityEngine.Events.UnityAction click, Transform parent)
     {
-        var rect = Box(parent, caption.Length > 0 ? caption : "Coverage", x, y, width, 52);
-        var image = rect.gameObject.AddComponent<Image>();
-        image.color = FlightTheme.Control;
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        // Tint on top of the current fill so active filters keep their own colors.
-        FlightTheme.Feedback(button);
+        if (!buttonTemplate) buttonTemplate = Resources.Load<Button>("Operations button");
+        var button = Object.Instantiate(buttonTemplate, parent, false);
+        button.name = caption.Length > 0 ? caption : "Coverage";
+        FlightPanelStyle.Place(button, x, y, width, 52);
         button.onClick.AddListener(click);
-        return Text(rect, caption, 0, 0, width - 12, 20);
+        var label = Caption(button);
+        label.rectTransform.sizeDelta = new Vector2(width - 12, 54);
+        label.text = caption;
+        return label;
     }
 
     internal static TMP_InputField CreateInput(RectTransform field, RectTransform viewport, Image background, TMP_Text label)
     {
         // TMP creates the caret in OnEnable only when its text component is already assigned.
         field.gameObject.SetActive(false);
+        FlightTheme.Finish(background, background.color);
         var input = field.gameObject.AddComponent<TMP_InputField>();
         input.targetGraphic = background;
         input.textViewport = viewport;

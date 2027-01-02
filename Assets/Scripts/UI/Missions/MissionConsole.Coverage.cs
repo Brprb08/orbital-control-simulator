@@ -60,7 +60,7 @@ public sealed partial class MissionConsole
     {
         var score = Survey;
         int hour = score.CurrentHour;
-        headline.text = $"<color=#67D5F0>{definition.Number:00}</color>   Hour {hour + 1}/24    {score.Percent(hour):F1}% / {definition.Target}%";
+        headline.text = $"<color=#62EED8>{definition.Number:00}</color>   Hour {hour + 1}/24    {score.Percent(hour):F1}% / {definition.Target}%";
         string worst = score.FinishedHours > 0 ? $"{score.Percent(score.WorstHour):F1}%" : "—";
         string links = flight.Time < score.ContactStart ? "Outage at 01:00" : $"Contact {score.Reached}/{score.Total}";
         live.text = $"Worst {worst}    /    {links}    /    {Clock(flight.Time)}";
